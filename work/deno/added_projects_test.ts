@@ -6,7 +6,8 @@
  */
 import { assert, assertEquals } from './_assert.ts';
 import { AddedProjects, NO_PARENT_TTL_MS, STORE_VERSION } from '../../app/server/desktop/added_projects.ts';
-import { FolderPresence } from '../../app/server/desktop/folder_presence.ts';
+import { defaultHooks, FolderPresence } from '../../app/server/desktop/folder_presence.ts';
+import { FakeWslHost } from './_wsl_fake.ts';
 import { projectKey } from '../../app/server/desktop/project_delete.ts';
 import { worktreeParent } from '../../app/server/desktop/folders.ts';
 import { makeContext, WebServer } from '../../app/server/web/server.ts';
@@ -275,6 +276,58 @@ Deno.test('an added project whose folder is gone is flagged (with fix/drop-gone-
     await Deno.rename(s.beta + '-away', s.beta);
     assert((await s.get('/api/live/list')).projectsRevision !== after);
     assertEquals((await s.prefs())[projectKey(s.beta)].gone, undefined);
+  } finally {
+    await s.close();
+  }
+});
+
+Deno.test('a WSL project is gone only when its RUNNING distro says the folder is missing; a distro that is off is not gone', async () => {
+  const s = await aib();
+  try {
+    const host = new FakeWslHost('unused', 'Ubuntu');
+    const here = j(s.root, 'wslmap', 'Here');
+    Deno.mkdirSync(here, { recursive: true });
+    host.folders.set('/home/u/Here', here);
+    const now = { t: 0 };
+    const asked = () => host.calls.filter(([m]) => m === 'fs.stat').length;
+    s.ctx.folderPresence = new FolderPresence({
+      stat: defaultHooks.stat,
+      now: () => now.t,
+      wslStat: (_d, p) => host.state !== 'ready' ? Promise.resolve(null) : host.call('fs.stat', { path: p }).then((st) => st.exists && st.isDir),
+    }, 30_000);
+    await s.post('project-add', { paths: ['wsl://ubuntu/home/u/Here', 'wsl://ubuntu/home/u/Missing'] });
+    const flag = async (path: string) => Object.values(await s.prefs()).find((a) => a.path === path)?.gone === true;
+    const settle = async () => {
+      await pause(20);
+      await s.get('/api/live/list');
+    };
+    await settle();
+    assertEquals([await flag('wsl://ubuntu/home/u/Here'), await flag('wsl://ubuntu/home/u/Missing')], [false, true], 'the distro says Missing is not there');
+    assertEquals(Object.keys(await s.prefs()).length, 2, 'both stay added: nothing is removed');
+    const n = asked();
+    await s.get('/api/live/list');
+    await s.get('/api/live/list');
+    assertEquals(asked(), n, 'cached: polls inside the recheck time ask the distro nothing');
+    // the folder is created in the running distro: the old answer stands until the recheck, then the project returns
+    host.folders.set('/home/u/Missing', here);
+    await s.get('/api/live/list');
+    assertEquals(await flag('wsl://ubuntu/home/u/Missing'), true, 'inside the recheck time the old answer stands');
+    now.t += 31_000;
+    await settle();
+    await settle();
+    assertEquals(await flag('wsl://ubuntu/home/u/Missing'), false, 'returns after the recheck');
+    assertEquals(Object.keys(await s.prefs()).length, 2, 'never removed');
+    // gone again; then the distro goes off: unknown, so present
+    host.folders.delete('/home/u/Missing');
+    now.t += 31_000;
+    await settle();
+    await settle();
+    assertEquals(await flag('wsl://ubuntu/home/u/Missing'), true);
+    host.state = 'stopped';
+    now.t += 31_000;
+    await settle();
+    await settle();
+    assertEquals(await flag('wsl://ubuntu/home/u/Missing'), false, 'a distro that is off does not hide its projects');
   } finally {
     await s.close();
   }
