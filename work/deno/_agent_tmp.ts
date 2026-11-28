@@ -3,11 +3,13 @@
  * temp folder, which sits inside it on Windows): the Python helper this replaced was agent_mkdtemp, now retired. Claude Code walks the parent
  * folders of its working folder for CLAUDE.md, so a project under the user's temp folder would load the owner's ~/.claude/CLAUDE.md.
  *
- * The one test root: tools/test.ts creates C:\aib-test-tmp\<run-id>\ (Windows) or /tmp/aib-test-<run-id>/ (elsewhere), passes it in
+ * The one test root: tools/test.ts creates <winBase()>\<run-id>\ (Windows; D:\aib-test when a D: drive exists) or /tmp/aib-test-<run-id>/ (elsewhere), passes it in
  * AIB_TEST_AGENT_TMP and removes it when the run ends (tools/test_root.ts). A test started by hand (no runner) makes its own such root,
  * with the marker file, and removes it when the process ends; a crash leaves it for the next runner's stale sweep (older than 4 hours).
  * Tests and probes never create folders anywhere else outside the OS temp folder, and clean their own folders in finally blocks.
  */
+import { winBase } from '../../tools/test_root.ts';
+
 const MARKER = '.aib-test-root';
 let own: string | null = null;
 
@@ -20,7 +22,7 @@ export function agentTempRoot(): string {
   if (!own) {
     const win = Deno.build.os === 'windows';
     const stamp = `${new Date().toISOString().replace(/\D/g, '').slice(0, 14)}-${crypto.randomUUID().slice(0, 6)}`;
-    const base = win ? 'C:\\aib-test-tmp' : '/tmp';
+    const base = win ? winBase() : '/tmp';
     const root = win ? `${base}\\adhoc-${stamp}` : `${base}/aib-test-adhoc-${stamp}`;
     Deno.mkdirSync(root, { recursive: true });
     Deno.writeTextFileSync(root + (win ? '\\' : '/') + MARKER, `${Date.now()}\n`);

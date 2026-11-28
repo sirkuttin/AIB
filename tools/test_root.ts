@@ -1,7 +1,7 @@
 /**
  * The test root: the one folder outside the user's home folder (and outside the OS temp folder) where tests, fakes and probes put
  * what must live there (real-CLI project folders: Claude Code walks the parent folders for CLAUDE.md, so they cannot sit under the
- * home folder). C:\aib-test-tmp\<run-id>\ on Windows, /tmp/aib-test-<run-id>/ elsewhere. The runner (tools/test.ts) creates it, hands
+ * home folder). <winBase()>\<run-id>\ on Windows (D:\aib-test when a D: drive exists), /tmp/aib-test-<run-id>/ elsewhere. The runner (tools/test.ts) creates it, hands
  * it to every test process in AIB_TEST_AGENT_TMP (work/deno/_agent_tmp.ts reads it), and removes it when the run ends. A run first
  * sweeps roots of earlier runs that are older than STALE_HOURS. Only folders that hold our marker file are ever touched.
  */
@@ -9,11 +9,22 @@ const WIN = Deno.build.os === 'windows';
 const SEP = WIN ? '\\' : '/';
 export const MARKER = '.aib-test-root';
 export const STALE_HOURS = 4;
-/** Windows: the one folder at the drive root that is ours. Elsewhere roots are /tmp/aib-test-<run-id> (prefix below). */
-export const WIN_BASE = 'C:\\aib-test-tmp';
+/**
+ * Windows: the one folder that is ours, kept off the system drive when there is another (the owner's C: was 96% full, 2026-11-28):
+ * AIB_TEST_BASE if set, else D:\aib-test when a D: drive exists, else C:\aib-test-tmp. Elsewhere roots are /tmp/aib-test-<run-id>.
+ */
+export function winBase(): string {
+  const given = Deno.env.get('AIB_TEST_BASE');
+  if (given) return given;
+  try {
+    if (Deno.statSync('D:\\').isDirectory) return 'D:\\aib-test';
+  } catch { /* no D: drive */ }
+  return 'C:\\aib-test-tmp';
+}
+export const WIN_BASE = Deno.build.os === 'windows' ? winBase() : '';
 export const POSIX_PREFIX = 'aib-test-';
 /** Names at the drive root that are never ours to report. */
-const NOT_OURS = new Set(['$recycle.bin', 'system volume information', '.claude', '.trash-1000', 'aib-test-tmp']);
+const NOT_OURS = new Set(['$recycle.bin', 'system volume information', '.claude', '.trash-1000', 'aib-test-tmp', 'aib-test']);
 
 function base(): string {
   return WIN ? WIN_BASE : '/tmp';
