@@ -2,9 +2,9 @@
  *  the demo AIB (work/demo-studio/start.py, port 8860) runs as 0.1.0-beta.8 (AIB_UPDATE_CURRENT), finds beta.9, shows the Update button;
  *  then restarts as beta.9 on the same data (--keep) and opens the notes tab. No real update, nothing installed. */
 import { APP_VERSION } from '../../app/server/core/app.ts';
-import { Browser, clickText, desk, shot, sleep, THEMES } from './lib.ts';
+import { Browser, clickText, DEMO, desk, shot, sleep, THEMES } from './lib.ts';
 
-const PORT = 8860, DIR = 'C:/aib-test-tmp/demo', PY = 'python';
+const PORT = 8860, DIR = DEMO, PY = 'python'; // DEMO: SHOTS_DEMO, else <test root base>/demo
 const START = new URL('../demo-studio/start.py', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
 const OLD = '0.1.0-beta.8', OLDER = '0.1.0-beta.7';
 const hash = async (d: Uint8Array) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', d as Uint8Array<ArrayBuffer>))].map((b) => b.toString(16).padStart(2, '0')).join('');

@@ -250,3 +250,67 @@ Deno.test('landed: a truly unlanded branch still counts as unlanded after a rena
     r.done();
   }
 });
+
+/** The 2026-11-28 case: the folder moved (outputs/agent-studio -> app, page files -> app/page) and studio.ts was split into aib.ts + aib_*.ts. */
+function movedRepo() {
+  const r = repo();
+  r.write('outputs/agent-studio/chat.js', lines(20, 'chat'));
+  r.write('outputs/agent-studio/server/host/studio.ts', lines(30, 'studio') + 'class Studio {\n  end() {}\n}\n');
+  r.commit('add old layout');
+  return r;
+}
+const block = (tag: string) => [
+  `if (name === '${tag}') { // internal: a merged helper's worktree goes`,
+  `  const path = String(body.path ?? '${tag}');`,
+  `  const record = path && this.worktrees ? await this.#worktreeRecord(path, null) : null;`,
+  `  if (!record) return [200, { ok: true, result: 'gone ${tag}' }];`,
+  `  const branch = String(record.branch ?? '${tag}');`,
+  `  return [200, { ok: true, result: await this.#removeWorktree({ ...record }, false) }];`,
+  `}`,
+].join('\n') + '\n';
+/** main moves the folder and splits studio.ts: its text goes to aib.ts and aib_ops.ts, private `#` marks become `$`. */
+function moveAndSplit(r: ReturnType<typeof repo>, extra: string) {
+  Deno.mkdirSync(`${r.dir}/app/page`, { recursive: true });
+  Deno.mkdirSync(`${r.dir}/app/server/host`, { recursive: true });
+  git(r.dir, 'mv', 'outputs/agent-studio/chat.js', 'app/page/chat.js');
+  git(r.dir, 'mv', 'outputs/agent-studio/server/host/studio.ts', 'app/server/host/aib.ts');
+  r.write('app/server/host/aib_ops.ts', "op('x', async function (body) {\n" + extra + '});\n');
+  r.commit('move and split studio.ts');
+}
+
+Deno.test('landed: work moved by the folder move AND a class split counts as landed (lines found in the split modules)', async () => {
+  const r = movedRepo();
+  try {
+    builder(r, 'studio/sub-20', () => {
+      r.write('outputs/agent-studio/chat.js', lines(20, 'chat') + 'REPORT_TAIL = 800;\nholdingStates();\n');
+      const old = Deno.readTextFileSync(`${r.dir}/outputs/agent-studio/server/host/studio.ts`);
+      r.write('outputs/agent-studio/server/host/studio.ts', old.replace('class Studio {', block('helper-release') + 'class Studio {'));
+      r.commit('Helpers batch A: the 7 bugs');
+    });
+    // landed by hand, under other commits: chat.js got its lines, studio.ts's block went into the split module
+    moveAndSplit(r, block('helper-release').replaceAll('#', '$'));
+    r.write('app/page/chat.js', lines(20, 'chat') + 'REPORT_TAIL = 800;\nholdingStates();\nlater();\n');
+    r.commit('chat lines landed another way');
+    const v = await branchLanded(r.dir, 'studio/sub-20', 'main', { title: 'unrelated title' });
+    assertEquals([v.landed, v.why, v.files], [true, 'lines', []], JSON.stringify(v));
+  } finally {
+    r.done();
+  }
+});
+
+Deno.test('landed: after the move and the split, a really unlanded change is still reported', async () => {
+  const r = movedRepo();
+  try {
+    builder(r, 'studio/sub-21', () => {
+      const old = Deno.readTextFileSync(`${r.dir}/outputs/agent-studio/server/host/studio.ts`);
+      r.write('outputs/agent-studio/server/host/studio.ts', old.replace('class Studio {', block('never-landed-op') + 'class Studio {'));
+      r.commit('A change that never landed');
+    });
+    moveAndSplit(r, block('helper-release').replaceAll('#', '$')); // a different block landed
+    const v = await branchLanded(r.dir, 'studio/sub-21', 'main', { title: 'unrelated title' });
+    assertEquals([v.landed, v.why], [false, 'unlanded'], JSON.stringify(v));
+    assertEquals(v.files, ['outputs/agent-studio/server/host/studio.ts']);
+  } finally {
+    r.done();
+  }
+});

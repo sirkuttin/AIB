@@ -132,13 +132,38 @@ async function linesStillIn(repo: string, base: string, shas: string[], paths: s
   const ok = new Set<string>();
   for (const path of paths) {
     const file = await out(repo, ['show', `${base}:${mapped.get(path) ?? path}`]); // null: the path is not in main
-    const have = new Set((file ?? '').split('\n').map((l) => l.trim()));
+    const linesOf = (text: string) => new Set(text.split('\n').map((l) => l.trim()));
+    let have = linesOf(file ?? '');
     const add = [...(added.get(path) ?? [])], rem = [...(removed.get(path) ?? [])].filter((l) => !(added.get(path)?.has(l)));
+    const enough = (h: Set<string>) => add.filter((l) => h.has(l)).length >= Math.ceil(add.length * 0.9);
     if (add.length) {
-      if (file !== null && add.filter((l) => have.has(l)).length >= Math.ceil(add.length * 0.9)) ok.add(path);
+      if (file !== null && enough(have)) ok.add(path);
+      else {
+        // main may have split the file into several (studio.ts -> aib.ts + aib_*.ts): the lines may be in its siblings
+        const sibs = await siblingsOf(repo, base, mapped.get(path) !== path || file !== null ? mapped.get(path) ?? path : (movedCandidates(path)[0] ?? path));
+        // (a class split turns this.#x into this.$x: private marks are not compared there)
+        const plain = (l: string) => l.replace(/[#$]/g, '');
+        for (const sib of sibs) {
+          const text = await out(repo, ['show', `${base}:${sib}`]);
+          if (text !== null) for (const l of linesOf(text)) have.add(l);
+        }
+        const all = new Set([...have].map(plain));
+        if (sibs.length && add.filter((l) => all.has(plain(l))).length >= Math.ceil(add.length * 0.9)) ok.add(path);
+      }
     } else if (file === null || rem.filter((l) => have.has(l)).length <= Math.floor(rem.length * 0.1)) ok.add(path);
   }
   return ok;
+}
+
+/** The files of main next to `path` that share its name's stem (aib.ts: aib.ts, aib_routes.ts, ...), at most 60, `path` itself left out. */
+async function siblingsOf(repo: string, base: string, path: string): Promise<string[]> {
+  const slash = path.lastIndexOf('/');
+  const dir = slash < 0 ? '' : path.slice(0, slash + 1);
+  const stem = path.slice(slash + 1).split(/[._]/)[0];
+  if (!stem) return [];
+  const text = await out(repo, ['ls-tree', '--name-only', '-z', base, ...(dir ? [dir] : [])]);
+  if (text === null) return [];
+  return nul(text).filter((p) => p !== path && p.slice(dir.length).startsWith(stem) && /^[._]/.test(p.slice(dir.length + stem.length))).slice(0, 60);
 }
 
 /**

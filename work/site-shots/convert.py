@@ -1,11 +1,20 @@
-"""Turn the raw captures (C:/aib-test-tmp/demo/raw/<name>-<dark|light>.png, 3200x1800 at device scale 2) into the site's images in
+"""Turn the raw captures (<demo folder>/raw/<name>-<dark|light>.png, 3200x1800 at device scale 2) into the site's images in
 site/src/assets/shots/: <final>.png (teal dark) and <final>-light.png (teal light), palette-optimised PNG, each under about 400 KB.
   python work/site-shots/convert.py            convert everything in SPECS that has a raw file
 A spec is  final: (raw base, crop in display px of the 2000-wide view as x0,y0,x1,y1 or None)  or a 'tile' of three raws."""
-import pathlib, sys
+import os, pathlib, sys
 from PIL import Image
 
-RAW = pathlib.Path('C:/aib-test-tmp/demo/raw')
+
+def demo_base() -> str:
+    """The demo folder as lib.ts DEMO has it: SHOTS_DEMO, else <test root base>/demo (AIB_TEST_BASE, D:/aib-test when a D: drive exists, else C:/aib-test-tmp)."""
+    if os.environ.get('SHOTS_DEMO'):
+        return os.environ['SHOTS_DEMO']
+    base = os.environ.get('AIB_TEST_BASE') or ('D:/aib-test' if os.path.isdir('D:/') else 'C:/aib-test-tmp')
+    return base.replace('\\', '/') + '/demo'
+
+
+RAW = pathlib.Path(os.environ.get('SHOTS_RAW') or demo_base() + '/raw')
 OUT = pathlib.Path(__file__).resolve().parents[2] / 'site' / 'src' / 'assets' / 'shots'
 K = 1.6  # display px -> pixels
 SPECS = {

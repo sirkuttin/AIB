@@ -2,10 +2,13 @@
  * Run with AIB_PAGE_KEY set to the demo AIB's launch key (<demo>/page-key.txt, work/demo-studio/start.py): the page gets its
  * token only with it (server/web/page_access.ts), and Page.goto puts it in the link. */
 import { Browser, Page, sleep } from '../deno/_doc_browser.ts';
+import { winBase } from '../../tools/test_root.ts';
 export { Browser, Page, sleep };
 
 export const OUT = new URL('../../site/src/assets/shots/', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
-export const RAW = Deno.env.get('SHOTS_RAW') ?? 'C:/aib-test-tmp/demo/raw';
+/** The demo AIB's folder: SHOTS_DEMO, else <the test root's base>\demo (tools/test_root.ts winBase(): D:\aib-test when a D: drive exists). */
+export const DEMO = Deno.env.get('SHOTS_DEMO') ?? (Deno.build.os === 'windows' ? `${winBase()}\\demo`.replaceAll('\\', '/') : '/tmp/aib-test-demo');
+export const RAW = Deno.env.get('SHOTS_RAW') ?? `${DEMO}/raw`;
 
 export type Theme = 'teal-dark' | 'teal-light';
 export const THEMES: Theme[] = ['teal-dark', 'teal-light'];
