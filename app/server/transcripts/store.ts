@@ -7,6 +7,7 @@ import { claudeBase } from '../agents/claude_family.ts';
 import { clip, isDict, pyIsPrintable, pyStr, pyStrip, ValueError } from '../core/py.ts';
 import { isNetworkPath } from '../web/security.ts';
 import { isForeignPath } from '../platform/location.ts';
+import { reportOfTranscript } from '../subagents/handback.ts';
 import {
   cleanPrompt,
   contentText,
@@ -483,7 +484,11 @@ export class Store {
       completed = failed || ['end_turn', 'stop_sequence', 'max_tokens'].includes(dget(msg, 'stop_reason') as string);
       break;
     }
-    const hints = { firstPrompt: clip(prompt, 300), failed, completed, tokens: usageTokens(tail) };
+    // Claude Code 2.1.271+: a subagent that reports through the SubagentHandback tool ends on that call, not on an end_turn text: its
+    // report is the call's message (subagents/handback.ts)
+    const handed = reportOfTranscript(new TextDecoder().decode(tail));
+    if (handed.handedBack) completed = true;
+    const hints = { firstPrompt: clip(prompt, 300), failed, completed, tokens: usageTokens(tail), report: handed.handedBack ? clip(handed.report, 2000) : '' };
     if (this.hintCache.size > 2000) this.hintCache.clear();
     this.hintCache.set(path, [sig, hints]);
     return hints;
@@ -522,7 +527,7 @@ export class Store {
             ['failed', 'error', 'errored'].includes(pyStr(or(dget(side, 'status'), dget(side, 'state'), '')).toLowerCase());
           item.completedMarker = extra.completed;
           item.tokens = extra.tokens ?? null;
-          item.result = clip(pyStrip(or(dget(or(item.last, {}) as Dict, 'text'), '') as string), 200);
+          item.result = clip(pyStrip(or(extra.report, dget(or(item.last, {}) as Dict, 'text'), '') as string), 200);
           if (pyStrip(described)) item.name = clip(splitlines(pyStrip(described))[0], 120);
           else if (extra.firstPrompt) item.name = clip(splitlines(extra.firstPrompt as string)[0], 120);
         }

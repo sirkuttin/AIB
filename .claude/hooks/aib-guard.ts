@@ -3,7 +3,7 @@
 //   deno run ... aib-guard.ts stop   SubagentStop: a builder may not finish while its own background shells run, with uncommitted
 //                                    work, or with commits but no .test-logs log for HEAD
 // Fails open: any error, unreadable input or unknown shape -> exit 0, no output (the call or the stop goes ahead).
-// Escape hatch for stop: the builder's final message contains "[stop-anyway: <why>]". Loop guard: at most 3 blocks per agent and
+// Escape hatch for stop: the builder's final message (last_assistant_message, or its SubagentHandback message in Claude Code 2.1.271+) contains "[stop-anyway: <why>]". Loop guard: at most 3 blocks per agent and
 // reason, counted in <tmp>/aib-guard/<agent_id>.json (Claude's own cap of 8 resets on every tool call, so it is not enough alone).
 
 const OWNER_PORTS = /(--port[= ]|\bport=|\bPORT=|localhost:|127\.0\.0\.1:|\[::1\]:)\s*(8767|8768|8777|8778)\b/i;
@@ -75,13 +75,38 @@ function budget(agent: string, reason: string): boolean {
   return true;
 }
 
+/**
+ * What the builder's final message says. Claude Code 2.1.271+ delivers a subagent's report as the message of its SubagentHandback tool
+ * call, and SubagentStop's last_assistant_message "is not the delivered report" then; older versions have only last_assistant_message.
+ * Both are read (the tag counts in either), plus the newest hand-back call in the agent's own transcript.
+ */
+export function reportTexts(input: Json, transcript: string): string {
+  const out = [String(input.last_assistant_message ?? '')];
+  const ti = input.tool_input as Json | undefined;
+  if (ti && typeof ti === 'object' && typeof ti.message === 'string') out.push(ti.message);
+  const hb = input.handback as Json | undefined;
+  if (hb && typeof hb === 'object' && typeof hb.message === 'string') out.push(hb.message);
+  const lines = transcript.split('\n').filter((l) => l.includes('"SubagentHandback"'));
+  for (const line of lines.slice(-3)) {
+    try {
+      const row = JSON.parse(line) as Json;
+      const content = ((row.message as Json | undefined)?.content ?? []) as Json[];
+      for (const b of Array.isArray(content) ? content : []) {
+        const m = (b?.input as Json | undefined)?.message;
+        if (b?.type === 'tool_use' && b.name === 'SubagentHandback' && typeof m === 'string') out.push(m);
+      }
+    } catch { /* not a whole JSON line */ }
+  }
+  return out.join('\n');
+}
+
 async function stop(input: Json): Promise<void> {
   const agent = String(input.agent_id ?? '');
   const type = String(input.agent_type ?? '');
   if (!agent || !type || /^(Explore|Plan|claude-code-guide|statusline-setup|web-fetch)$/.test(type)) return;
-  if (/\[stop-anyway:[^\]]+\]/i.test(String(input.last_assistant_message ?? ''))) return;
   let transcript = '';
   try { transcript = Deno.readTextFileSync(String(input.agent_transcript_path ?? '')); } catch { /* none: skip that check */ }
+  if (/\[stop-anyway:[^\]]+\]/i.test(reportTexts(input, transcript))) return;
   const block = (key: string, reason: string) => {
     if (budget(agent, key)) out({ decision: 'block', reason: `aib-guard: ${reason} If you truly must stop now, end your message with [stop-anyway: <why>].` });
   };
@@ -118,7 +143,7 @@ async function stop(input: Json): Promise<void> {
   }
 }
 
-try {
+if (import.meta.main) try {
   const input = JSON.parse(await new Response(Deno.stdin.readable).text()) as Json;
   if (Deno.args[0] === 'pre') await pre(input);
   else if (Deno.args[0] === 'stop') await stop(input);
