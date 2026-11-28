@@ -151,7 +151,6 @@
     function row(d) {
       const b = el('button', 'dt-row' + (fresh.has(d.name) ? ' dt-new' : '') + (cur && cur.name === d.name ? ' on' : ''));
       b.type = 'button';
-      b.setAttribute('role', 'listitem');
       b.dataset.doc = d.name;
       const head = el('span', 'dt-row-head');
       head.append(el('span', 'dt-row-title', d.title || d.name));
@@ -173,7 +172,16 @@
       if (t && t.title) b.append(el('span', 'dt-chat', t.title));
       b.setAttribute('aria-label', (d.title || d.name) + ', ' + metaText(d, Date.now()) + (w ? ', ' + writingText(w) : ''));
       b.addEventListener('click', () => open({ name: d.name, title: d.title || d.name }));
-      return b;
+      // a small always-visible ↗ beside the row (a button cannot hold a button): pops the doc out without opening it first
+      const item = el('div', 'dt-item');
+      item.setAttribute('role', 'listitem');
+      const p = el('button', 'dt-row-pop', '↗');
+      p.type = 'button';
+      p.title = 'Pop out this doc into its own window';
+      p.setAttribute('aria-label', 'Pop out ' + (d.title || d.name) + ' into its own window');
+      p.addEventListener('click', () => popOutDoc({ name: d.name, title: d.title || d.name }));
+      item.append(b, p);
+      return item;
     }
     function newRow() {
       if (!naming) {
@@ -359,9 +367,11 @@
     });
     // Same move as "Pop out this doc" on a middle tab (doc-links popOut): the doc goes to its own window and leaves this panel.
     pop.addEventListener('click', () => {
+      if (cur) popOutDoc(cur);
+    });
+    function popOutDoc(d) {
       const D = DL();
-      if (!cur || !project || !D || !D.popOut) return;
-      const d = cur;
+      if (!d || !project || !D || !D.popOut) return;
       D.popOut({
         project,
         name: d.name,
@@ -372,7 +382,7 @@
           refresh(true);
         },
       });
-    });
+    }
     list.addEventListener('scroll', () => {
       if (cur || restore) return; // a repaint that clamps the scroll is not the owner's scroll
       listScroll = list.scrollTop;

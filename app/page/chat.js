@@ -7473,7 +7473,10 @@
     note: findNote,
     visible: () => !!curKey() && viewOf() === 'prompts',
   });
-  setInterval(() => window.ChatViewsUI?.tickLive(), 1000); // the live line's clock: text only, never a repaint
+  setInterval(() => {
+    window.ChatViewsUI?.tickLive(); // the live line's clock: text only, never a repaint
+    window.PlanUI?.tickAges?.(); // the plan card's "updated 3h ago", same way
+  }, 1000);
   // ---- Show thinking is a right-click menu item (built elsewhere); this is its switch. Remembered in this browser.
   try {
     if (localStorage.getItem('studio-show-thinking') === '1') $('thinking').checked = true;

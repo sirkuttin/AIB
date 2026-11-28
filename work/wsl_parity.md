@@ -34,7 +34,7 @@ Last audit: 2026-11-17 (0.13.0 item 1).
 | Phone (chats, new chat) | works | `remote/newchat.ts`, `phone.js` | `audit_wsl_remote_test.ts`, `remote_newchat_wsl_test.ts` |
 | Allow rules | works | `allow/linux.ts` | `allow_wsl_test.ts`, `allow_wsl_chat_test.ts`, `wsl_allow_e2e_test.ts` |
 | History / reopen (saved sessions, transcript, Continue) | works | `wsl/transcripts.ts`, helper transcripts.* | `wsl_sessions_e2e_test.ts`, `audit_wsl_history_test.ts` |
-| Pictures in a saved WSL chat's history | **not** (says so: 404 `wsl_image`) | `wsl/transcripts.ts` wslTranscriptGet | `wsl_bgtasks_test.ts` (the plain refusal) |
+| Pictures in a saved WSL chat's history | works (helper transcripts.read with path /api/transcript/image; an older helper: 404 `wsl_image`) | `wsl/transcripts.ts` wslTranscriptGet, helper `transcripts.read` | `wsl_saved_image_test.ts` |
 | Background tasks of saved sessions | works for Claude Code; not Codex (as on Windows) / OMP hints | `wsl/transcripts.ts` wslTaskGet | `wsl_bgtasks_test.ts`, `wsl_bgtasks_e2e_test.ts` |
 | Project removal cleanup (trash in the distro, unsaved editor text) | works | `web/project_routes.ts` wslCheck/wslTrash, `files/live_files.ts` forgetProject | `wsl_phase2_test.ts`, `wsl_phase2_e2e_test.ts`, `file_editor_wsl_test.ts` (forgetProject) |
 | Agent sign-in in the terminal | partly: Claude Code and Codex only | `web/terminal_routes.ts` | `wsl_linking_routes_test.ts` |
@@ -46,6 +46,5 @@ Last audit: 2026-11-17 (0.13.0 item 1).
   made in the distro), the real-distro run of `wsl_subagents_e2e_test.ts` (AIB_WSL_E2E), and a finished empty subagent of a closed WSL
   chat (the swarm's #dropEmptyOrphan skips WSL records: its worktree goes when the chat is opened again and it lands as empty).
 - Open in... for other editors (JetBrains etc.) and workspace files in WSL: medium.
-- Pictures of saved WSL chats: medium (a helper `transcripts.image` method plus the route branch).
 - "Open in new window" for a WSL project in the real desktop app: the owner reports it fails; the page and route layers pass for WSL
   (`wsl_new_window_e2e_test.ts`), so what is left is the real-binary layer (see the 0.13.0 report).

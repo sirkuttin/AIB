@@ -202,13 +202,38 @@ async function wslTaskGet(
  * The viewer's GET for a saved WSL session (the page reads its history as for any saved chat): /api/transcript is answered by the
  * distro's helper (the distro is started for it), the background-task reads by wslTaskGet. null when the key is not a WSL one.
  */
-export async function wslTranscriptGet(path: string, args: Map<string, string[]>): Promise<{ status: number; body: unknown } | null> {
+export async function wslTranscriptGet(path: string, args: Map<string, string[]>): Promise<{ status: number; body: unknown; contentType?: string } | null> {
   const key = args.get(path === '/api/transcript' || path === '/api/transcript/image' ? 'key' : 'session')?.[0];
   const wsl = parseWslSessionKey(key);
   if (!wsl) return null;
   if (path === '/api/agents' || path === '/api/commands' || path === '/api/command') return await wslTaskGet(path, wsl, args);
-  // a picture in a saved WSL chat: the helper has no method for it yet (it fell through to the Windows lookup before)
-  if (path === '/api/transcript/image') return { status: 404, body: { error: 'Pictures of saved WSL chats are not shown yet', code: 'wsl_image' } };
+  // a picture in a saved WSL chat: the bytes are inside the chat's transcript in the distro, so the helper decodes them (never the Windows lookup)
+  if (path === '/api/transcript/image') {
+    const none = { status: 404, body: { error: 'This picture of the saved WSL chat is not available', code: 'wsl_image' } };
+    try {
+      const test = wslTestHomeEnv();
+      const host = await hostWhenReady(wsl.distro, 60_000);
+      const passed: Record<string, string> = {};
+      for (const name of ['n', 'i', 'j']) {
+        const v = args.get(name)?.[0];
+        if (v !== undefined && v !== '') passed[name] = v;
+      }
+      const reply = await host.call('transcripts.read', {
+        provider: wsl.provider,
+        key: wsl.key,
+        path: '/api/transcript/image',
+        args: passed,
+        ...(test.CLAUDE_CONFIG_DIR ? { claudeDir: test.CLAUDE_CONFIG_DIR } : {}),
+      }, { timeoutMs: 30_000 });
+      const body = reply.body as { media?: unknown; data?: unknown } | null;
+      if (reply.status !== 200) return { status: reply.status, body: reply.body };
+      // a helper that predates this answers a transcript page: no picture
+      if (!body || typeof body.media !== 'string' || typeof body.data !== 'string' || !/^image\//.test(body.media)) return none;
+      return { status: 200, body: Uint8Array.from(atob(body.data), (c) => c.charCodeAt(0)), contentType: body.media };
+    } catch (error) {
+      return { status: 400, body: { error: error instanceof Error ? error.message : String(error) } };
+    }
+  }
   if (path !== '/api/transcript') return { status: 400, body: { error: 'Not available for WSL sessions yet' } };
   try {
     const test = wslTestHomeEnv();

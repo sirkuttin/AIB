@@ -483,6 +483,7 @@ function fakeDoc() {
     textContent: '',
     hidden: false,
     attrs: {},
+    dataset: {},
     listeners: {},
     append(...c) {
       this.children.push(...c);
@@ -571,6 +572,33 @@ test('an all-done card shows only the header and the "N done" line; no done line
   assert.equal(byCls(card, 'plan-done-text')[0].textContent, '4 done');
   assert.equal(byCls(card, 'plan-count')[0].textContent, '4/4 done');
   assert.equal(byCls(P.card(mkRow([W, I], 'nodone')), 'plan-done-fold').length, 0);
+  delete global.document;
+});
+
+test('the card header says when the plan last changed ("updated 3h ago", the row-age wording) and the tick keeps it current', () => {
+  const now = 1_000_000 * 1000;
+  assert.equal(P.updatedText(1_000_000 - 20, now), 'updated just now');
+  assert.equal(P.updatedText(1_000_000 - 12 * 60, now), 'updated 12m ago');
+  assert.equal(P.updatedText(1_000_000 - 3 * 3600, now), 'updated 3h ago');
+  assert.equal(P.updatedText(1_000_000 - 2 * 86400, now), 'updated 2d ago');
+  assert.equal(P.updatedText(0, now), '');
+  /* fold: the card's `updated` is the LAST plan update, `time` stays the first */
+  const out = P.fold([user('go'), live([{ content: 'a', status: 'in_progress' }], 100), live([{ content: 'a', status: 'completed' }], 400)]);
+  assert.equal(out[1].time, 100);
+  assert.equal(out[1].updated, 400);
+  /* a replayed row (time 0) shows no age */
+  assert.equal(P.fold([user('go'), live([{ content: 'a', status: 'pending' }], 0)])[1].updated, undefined);
+  fakeDoc();
+  const card = P.card({ ...mkRow([C, W], 'age'), updated: Math.floor(Date.now() / 1000) - 3 * 3600 });
+  const head = byCls(card, 'plan-updated');
+  assert.equal(head.length, 1);
+  assert.equal(head[0].textContent, 'updated 3h ago');
+  assert.equal(byCls(card, 'plan-count')[0].textContent, '1/2 done'); // the count stays where it was
+  assert.equal(byCls(P.card(mkRow([C], 'noage')), 'plan-updated').length, 0);
+  head[0].textContent = 'stale';
+  global.document.querySelectorAll = () => [head[0]];
+  assert.equal(P.tickAges(), 1);
+  assert.equal(head[0].textContent, 'updated 3h ago');
   delete global.document;
 });
 

@@ -152,6 +152,17 @@ test('the Docs tab lists the project docs newest first with a writing chip and a
   assert.deepEqual(UI.sortDocs(docs).map((d) => d.name), ['launch-notes', 'old']);
   assert.equal(UI.metaText(docs[1], 6000), '3 pages \u00b7 edited by Claude Code \u00b7 just now');
   assert.equal(UI.metaText(docs[0], 1000 + 5 * 60000), '1 page \u00b7 edited by Codex \u00b7 5 min ago');
+  // each row has its own always-visible pop-out (a sibling of the row button): it pops that doc out without opening it first
+  const pops = shell.byId.docsView.querySelectorAll('.dt-row-pop');
+  assert.equal(pops.length, 2, 'a pop-out on every row');
+  assert.equal(pops[0].textContent, '↗');
+  const asked = [];
+  ctx.AgentDocLinks.popOut = (o) => (asked.push(o), Promise.resolve(true));
+  pops[1].click();
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].name, 'old');
+  assert.equal(asked[0].project, 'p1');
+  assert.equal(UI.state().doc, null, 'the doc was not opened in the panel');
   // an agent made one while you watch: marked new, nothing opens, nothing is revealed
   assert.equal(UI.open({ name: 'fresh', title: 'Fresh' }, { background: true }), true);
   assert.equal(UI.state().doc, null);

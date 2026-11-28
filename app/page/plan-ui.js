@@ -246,6 +246,7 @@
           role: 'plan',
           label: 'Plan',
           time: row.time,
+          ...(row.time ? { updated: row.time } : {}), // when the plan last changed (seconds); the card says "updated 3h ago"
           turn,
           entries,
           sources: [src.raw],
@@ -257,6 +258,7 @@
         latest = cur;
       } else {
         cur.entries = entries;
+        if (row.time) cur.updated = row.time;
         cur.sources = [...cur.sources, src.raw];
         cur.value = checklist(entries);
       }
@@ -334,6 +336,32 @@
     }
     return box;
   }
+  /* "updated 3h ago": the sidebar's row-age wording (now, 5m, 3h, 2d, 6w); `at` is in seconds. */
+  function updatedText(at, now) {
+    const t = Number(at) || 0;
+    if (!t) return '';
+    const n = Math.max(0, Math.floor((now || Date.now()) / 1000 - t));
+    const age =
+      n < 60
+        ? 'now'
+        : n < 3600
+          ? Math.floor(n / 60) + 'm'
+          : n < 86400
+            ? Math.floor(n / 3600) + 'h'
+            : n < 7 * 86400
+              ? Math.floor(n / 86400) + 'd'
+              : Math.floor(n / (7 * 86400)) + 'w';
+    return age === 'now' ? 'updated just now' : 'updated ' + age + ' ago';
+  }
+  /* The page's existing once-a-second tick calls this: text only, never a redraw. */
+  function tickAges(now) {
+    const nodes = typeof document !== 'undefined' && document.querySelectorAll ? document.querySelectorAll('.plan-updated') : [];
+    for (const n of nodes) {
+      const s = updatedText(n.dataset.at, now);
+      if (s && n.textContent !== s) n.textContent = s;
+    }
+    return nodes.length;
+  }
   const counts = (entries) => ({ done: entries.filter((e) => e.status === 'completed').length, total: entries.length });
   /* Folds the user opened stay open for the page session, across redraws: keyed by the plan's turn and first appearance. */
   const OPEN = new Set();
@@ -350,6 +378,11 @@
       box = make('article', '', 'bubble plan');
     const head = make('div', '', 'bubble-head');
     head.append(make('strong', 'Plan'), make('span', c.done + '/' + c.total + ' done', 'plan-count'));
+    if (Number(row.updated) > 0) {
+      const up = make('span', updatedText(row.updated), 'plan-count plan-updated');
+      up.dataset.at = String(row.updated);
+      head.append(up);
+    }
     const list = make('ul', '', 'plan-list');
     const firstActive = entries.find((x) => x.status === 'in_progress');
     const item = (e) => {
@@ -397,6 +430,6 @@
     box.append(head, list);
     return box;
   }
-  root.PlanUI = { fold, card, nextStep, nextStepCard, applyPatch, source, clean, state, checklist, isPlanTool };
+  root.PlanUI = { updatedText, tickAges, fold, card, nextStep, nextStepCard, applyPatch, source, clean, state, checklist, isPlanTool };
   if (typeof module !== 'undefined') module.exports = root.PlanUI;
 })(typeof window !== 'undefined' ? window : globalThis);

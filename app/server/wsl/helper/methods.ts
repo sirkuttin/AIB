@@ -573,6 +573,16 @@ function phaseOne(ctx: HelperContext): Handlers {
       if (!store) return { status: 400, body: { error: 'Unknown transcript' } };
       const args = new URLSearchParams({ key });
       const given = p.args && typeof p.args === 'object' && !Array.isArray(p.args) ? p.args as Record<string, unknown> : {};
+      // path '/api/transcript/image': one picture of the saved chat (the bytes are inside its transcript), answered as {media, data (base64)}
+      if (str(p, 'path', true) === '/api/transcript/image') {
+        for (const name of ['n', 'i', 'j']) if (typeof given[name] === 'string') args.set(name, given[name] as string);
+        const shot = await handleGet(store, '/api/transcript/image', args.toString());
+        if (shot.status !== 200 || !(shot.body instanceof Uint8Array)) return { status: shot.status, body: shot.body };
+        if (shot.body.length > READ_BYTES_MAX) return { status: 413, body: { error: 'The picture is too big to show' } };
+        let bin = '';
+        for (let at = 0; at < shot.body.length; at += 0x8000) bin += String.fromCharCode(...shot.body.subarray(at, at + 0x8000));
+        return { status: 200, body: { media: shot.contentType, data: btoa(bin) } };
+      }
       for (const name of TRANSCRIPT_ARGS) if (typeof given[name] === 'string') args.set(name, given[name] as string);
       const reply = await handleGet(store, '/api/transcript', args.toString());
       return { status: reply.status, body: reply.body };

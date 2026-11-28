@@ -474,6 +474,7 @@ export async function handleGet(source: Source, path: string, query: string, opt
         if (arg('running') === '1') commands = commands.filter((t) => RUNNING.includes(t.status as string));
         return json(200, { ...body, commands, running });
       }
+      if (wsl.contentType) return { status: wsl.status, body: wsl.body, contentType: wsl.contentType }; // a picture: its bytes
       return json(wsl.status, wsl.body);
     }
     if (path === '/api/sessions') {

@@ -198,6 +198,29 @@ e2e('the Docs tab header has an always-visible pop-out: the doc moves to its own
   chat.end();
 });
 
+e2e('every row of the Docs list has an always-visible pop-out: one click pops that doc out without opening it in the panel', async (lab) => {
+  const page = lab.page;
+  const chat = await openChat(lab);
+  const a = await makeDoc(lab, chat, 'Row pop one', 'One.\n');
+  const b = await makeDoc(lab, chat, 'Row pop two', 'Two.\n');
+  await page.eval(`(() => { window.__asks = []; const f = window.fetch; window.fetch = (u, o) => {
+    if (String(u).includes('/api/live/desktop/windows')) { window.__asks.push(JSON.parse(o.body)); return Promise.resolve(new Response(JSON.stringify({ ok: true, w: 'w2' }), { status: 200, headers: { 'Content-Type': 'application/json' } })); }
+    return f.call(window, u, o); }; })()`);
+  await tab(page, 'docs');
+  await page.waitFor(`document.querySelectorAll('#docsPane .dt-row').length === 2`, 15000, 'two rows');
+  assertEquals(await page.eval<number>(`[...document.querySelectorAll('#docsPane .dt-item .dt-row-pop')].filter((n) => { const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0; }).length`), 2, 'a visible ↗ on each row, no hover needed');
+  assertEquals(await page.eval<number>(`document.querySelectorAll('#docsPane .dt-row .dt-row-pop').length`), 0, 'not a button inside a button');
+  await page.eval(`document.querySelector('#docsPane .dt-row[data-doc="${a}"]').parentNode.querySelector('.dt-row-pop').click()`);
+  await page.waitFor(`window.__asks.length === 1`, 10000, 'the doc window was asked for');
+  const ask = await page.eval<Record<string, unknown>>(`window.__asks[0]`);
+  assertEquals(ask.op, 'popout');
+  assertEquals((ask.doc as Record<string, unknown>).name, a, 'that row\'s doc');
+  assert(b !== a);
+  assertEquals(await openName(page), '', 'the doc did not open in the panel');
+  assertEquals(await page.eval<number>(`document.querySelectorAll('#docsPane iframe').length`), 0, 'no frame');
+  chat.end();
+});
+
 e2e('the Docs list is newest edited first, "+ New doc" makes and opens one, and a writing chip is live while an agent writes', async (lab) => {
   const page = lab.page;
   const chat = await openChat(lab);

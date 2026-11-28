@@ -99,6 +99,16 @@ Deno.test({
       await page.click('#docsPane .dt-wide');
       await page.waitFor(`document.querySelectorAll('.sf-ftab').length === 1`, 10000, 'a middle tab after ⤢');
       assertEquals(await page.eval<number>(`document.querySelectorAll('#docsPane iframe').length`), 0, 'the panel is back to its list');
+      // the row's own pop-out (WSL parity): asks for that doc's window by project key and name, opens nothing in the panel
+      await page.eval(`(() => { window.__asks = []; const f = window.fetch; window.fetch = (u, o) => {
+        if (String(u).includes('/api/live/desktop/windows')) { window.__asks.push(JSON.parse(o.body)); return Promise.resolve(new Response(JSON.stringify({ ok: true, w: 'w2' }), { status: 200, headers: { 'Content-Type': 'application/json' } })); }
+        return f.call(window, u, o); }; })()`);
+      await page.eval(`document.querySelector('#docsPane .dt-row[data-doc="linux-notes"]').parentNode.querySelector('.dt-row-pop').click()`);
+      await page.waitFor(`window.__asks.length === 1`, 10000, 'the pop-out ask for the distro doc');
+      const ask = await page.eval<Record<string, unknown>>(`window.__asks[0]`);
+      assertEquals(ask.op, 'popout');
+      assertEquals((ask.doc as Record<string, unknown>).name, 'linux-notes');
+      assertEquals(await page.eval<number>(`document.querySelectorAll('#docsPane iframe').length`), 0, 'nothing opened in the panel');
       assertEquals(page.errors.length, 0, `console errors: ${page.errors.join(' | ')}`);
     } finally {
       await browser.close();

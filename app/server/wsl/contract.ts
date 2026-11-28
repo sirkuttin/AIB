@@ -380,9 +380,13 @@ export interface HelperMethods {
    * environment win), as transcripts/store.ts lists them on Windows: items with key, sessionId, cwd (a Linux path), title, mtime.
    */
   'transcripts.sessions': { params: { provider: 'claude' | 'codex'; limit?: number; claudeDir?: string }; result: { sessions: Record<string, unknown>[] } };
-  /** A page of one saved session (key from transcripts.sessions; args: the page's limit, after, before, thinking, q, kind): the helper's /api/transcript answer. */
+  /**
+   * A page of one saved session (key from transcripts.sessions; args: the page's limit, after, before, thinking, q, kind): the helper's
+   * /api/transcript answer. With `path: '/api/transcript/image'` (args n, i, j) one picture of the chat: body {media, data (base64)};
+   * a helper that does not know `path` answers a page instead (no `data`), which AIB treats as "no picture".
+   */
   'transcripts.read': {
-    params: { provider: 'claude' | 'codex'; key: string; args?: Record<string, string>; claudeDir?: string };
+    params: { provider: 'claude' | 'codex'; key: string; path?: '/api/transcript/image'; args?: Record<string, string>; claudeDir?: string };
     result: { status: number; body: unknown };
   };
   /**
