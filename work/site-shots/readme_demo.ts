@@ -1,4 +1,4 @@
-/** Shots from the realistic demo (work/demo-studio/readme_shots.py --port 8851, TEMP=C:\aib-demo\tmp): split panes with two providers, inbox. */
+/** Shots from the realistic demo (work/demo-studio/readme_shots.py --port 8851, TEMP=C:\aib-test-tmp\demo\tmp): split panes with two providers, inbox. */
 import { closeTabs, openInbox, clickLeaf, Browser, clickText, clickExact, ctrlBackslash, eachTheme, shot, sleep } from './lib.ts';
 const URL = 'http://127.0.0.1:8851/chat.html';
 const only = Deno.args[0];

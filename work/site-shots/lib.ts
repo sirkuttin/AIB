@@ -5,7 +5,7 @@ import { Browser, Page, sleep } from '../deno/_doc_browser.ts';
 export { Browser, Page, sleep };
 
 export const OUT = new URL('../../site/src/assets/shots/', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
-export const RAW = Deno.env.get('SHOTS_RAW') ?? 'C:/aib-demo/raw';
+export const RAW = Deno.env.get('SHOTS_RAW') ?? 'C:/aib-test-tmp/demo/raw';
 
 export type Theme = 'teal-dark' | 'teal-light';
 export const THEMES: Theme[] = ['teal-dark', 'teal-light'];
@@ -54,7 +54,7 @@ export async function eachTheme(b: Browser, url: string, fn: (p: Page, t: Theme,
 
 /** Swap any path under a user folder (the demo launcher runs from a checkout) for a neutral demo path; no backslashes in the regex on purpose. */
 export async function neutralPaths(p: Page): Promise<void> {
-  const to = 'C:' + String.fromCharCode(92) + 'aib-demo' + String.fromCharCode(92) + 'bin' + String.fromCharCode(92) + 'claude.cmd';
+  const to = 'C:' + String.fromCharCode(92) + 'aib-test-tmp' + String.fromCharCode(92) + 'demo' + String.fromCharCode(92) + 'bin' + String.fromCharCode(92) + 'claude.cmd';
   await p.eval(`(() => { const re = new RegExp('[A-Za-z]:.Users[^ ]*?agent[.]py', 'g'); const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); let n;
     while ((n = w.nextNode())) n.nodeValue = n.nodeValue.replace(re, () => ${JSON.stringify(to)}); })()`);
 }

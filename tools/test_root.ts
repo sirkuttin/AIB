@@ -1,0 +1,114 @@
+/**
+ * The test root: the one folder outside the user's home folder (and outside the OS temp folder) where tests, fakes and probes put
+ * what must live there (real-CLI project folders: Claude Code walks the parent folders for CLAUDE.md, so they cannot sit under the
+ * home folder). C:\aib-test-tmp\<run-id>\ on Windows, /tmp/aib-test-<run-id>/ elsewhere. The runner (tools/test.ts) creates it, hands
+ * it to every test process in AIB_TEST_AGENT_TMP (work/deno/_agent_tmp.ts reads it), and removes it when the run ends. A run first
+ * sweeps roots of earlier runs that are older than STALE_HOURS. Only folders that hold our marker file are ever touched.
+ */
+const WIN = Deno.build.os === 'windows';
+const SEP = WIN ? '\\' : '/';
+export const MARKER = '.aib-test-root';
+export const STALE_HOURS = 4;
+/** Windows: the one folder at the drive root that is ours. Elsewhere roots are /tmp/aib-test-<run-id> (prefix below). */
+export const WIN_BASE = 'C:\\aib-test-tmp';
+export const POSIX_PREFIX = 'aib-test-';
+/** Names at the drive root that are never ours to report. */
+const NOT_OURS = new Set(['$recycle.bin', 'system volume information', '.claude', '.trash-1000', 'aib-test-tmp']);
+
+function base(): string {
+  return WIN ? WIN_BASE : '/tmp';
+}
+
+function isRoot(path: string): boolean {
+  try {
+    return Deno.statSync(path + SEP + MARKER).isFile;
+  } catch {
+    return false;
+  }
+}
+
+/** The root folders of earlier runs (marker present) older than `hours`, removed. Returns their names. */
+export function sweepStaleRoots(hours = STALE_HOURS, now = Date.now(), dir = base()): string[] {
+  const swept: string[] = [];
+  let entries: Deno.DirEntry[];
+  try {
+    entries = [...Deno.readDirSync(dir)];
+  } catch {
+    return swept;
+  }
+  for (const e of entries) {
+    if (!e.isDirectory || (!WIN && dir === "/tmp" && !e.name.startsWith(POSIX_PREFIX))) continue;
+    const path = dir + SEP + e.name;
+    if (!isRoot(path)) continue;
+    let age: number;
+    try {
+      age = now - Deno.statSync(path + SEP + MARKER).mtime!.getTime();
+    } catch {
+      continue;
+    }
+    if (age < hours * 3600_000) continue;
+    try {
+      Deno.removeSync(path, { recursive: true });
+      swept.push(e.name);
+    } catch { /* in use: the next run tries again */ }
+  }
+  return swept;
+}
+
+/** Names at the drive root (C:\ on Windows); empty elsewhere. */
+export function driveRootNames(): Set<string> {
+  const names = new Set<string>();
+  if (!WIN) return names;
+  try {
+    for (const e of Deno.readDirSync('C:\\')) names.add(e.name);
+  } catch { /* unreadable */ }
+  return names;
+}
+
+export class TestRoot {
+  readonly path: string;
+  readonly swept: string[];
+  readonly #before = driveRootNames();
+  readonly #warned = new Set<string>();
+
+  constructor(runId = `${new Date().toISOString().replace(/\D/g, '').slice(0, 14)}-${crypto.randomUUID().slice(0, 6)}`) {
+    this.swept = sweepStaleRoots();
+    this.path = base() + SEP + (WIN ? runId : POSIX_PREFIX + runId);
+    Deno.mkdirSync(this.path, { recursive: true });
+    Deno.writeTextFileSync(this.path + SEP + MARKER, `${Date.now()}\n`);
+    Deno.env.set('AIB_TEST_AGENT_TMP', this.path);
+  }
+
+  /** Names that appeared at the drive root since the run started (other than the test base folder) and were not reported before. */
+  newAtDriveRoot(): string[] {
+    const fresh: string[] = [];
+    for (const name of driveRootNames()) {
+      if (this.#before.has(name) || this.#warned.has(name) || NOT_OURS.has(name.toLowerCase())) continue;
+      this.#warned.add(name);
+      fresh.push(name);
+    }
+    return fresh;
+  }
+
+  /** Every name reported so far. */
+  get leaked(): string[] {
+    return [...this.#warned];
+  }
+
+  /** Removes the run's root (only while it still holds our marker), and the base folder when it is then empty. */
+  remove(): boolean {
+    if (!isRoot(this.path)) return false;
+    let ok = true;
+    try {
+      Deno.removeSync(this.path, { recursive: true });
+    } catch {
+      ok = false;
+    }
+    if (WIN) {
+      try {
+        Deno.removeSync(base()); // fails unless empty
+      } catch { /* not empty: other runs or old leftovers */ }
+    }
+    return ok;
+  }
+}

@@ -14,6 +14,7 @@
 import { assert, assertEquals, assertRejects } from './_assert.ts';
 import { fake } from './_connection.ts';
 import { FakeWslHost } from './_wsl_fake.ts';
+import { outsideHome } from './_agent_tmp.ts';
 import '../../app/page/agent-choice.js';
 import { baseAgent, claudeBase, isClaudeFamily, isCodexFamily, isModelServerId, isServerEntry, modelServerAgentId, sameAgent, serverIdOf } from '../../app/server/agents/claude_family.ts';
 import { isProvider } from '../../app/server/agents/agent_registry.ts';
@@ -50,16 +51,6 @@ const SEP = WIN ? '\\' : '/';
 Deno.env.set('AGENT_STUDIO_TEST', '1');
 
 const KEY = 'test-key-not-real-77aa31';
-
-/** A temp folder outside the home folder when it can be made there (C:\ on Windows), else the OS temp folder. */
-function outsideHome(prefix: string): string {
-  if (WIN) {
-    try {
-      return Deno.realPathSync(Deno.makeTempDirSync({ dir: 'C:\\', prefix }));
-    } catch { /* no write access at the drive root: the OS temp folder */ }
-  }
-  return Deno.realPathSync(Deno.makeTempDirSync({ prefix }));
-}
 
 class Lab {
   readonly dir = outsideHome('aib-modelserver-');

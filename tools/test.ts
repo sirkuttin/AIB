@@ -11,6 +11,7 @@
  * "timing-sensitive" in the summary (look at it, it is a latent race), and a file failing alone too fails the run.
  */
 import { ensureHiddenConsole } from '../app/server/platform/console.ts';
+import { TestRoot } from './test_root.ts';
 import { type Affected, affected, buildGraph, changedFiles, defaultBase, ROOT, why } from './affected.ts';
 
 // No console (a runner started by an agent, a service or a hidden launcher): give it a windowless one, so git, python, taskkill, deno
@@ -433,6 +434,24 @@ export class RunLog {
   readonly startedMs = Date.now();
   #file: Deno.FsFile | null = null;
   #enc = new TextEncoder();
+  /** This run's test root (tools/test_root.ts): created on the first test process, removed in close(). */
+  root: TestRoot | null = null;
+
+  /** Creates the test root once (stale roots of earlier runs are swept first) and says so. Its path reaches every test in AIB_TEST_AGENT_TMP. */
+  startRoot(): TestRoot {
+    if (!this.root) {
+      this.root = new TestRoot();
+      this.raw(`test root: ${this.root.path}${this.root.swept.length ? ` (swept ${this.root.swept.length} stale: ${this.root.swept.join(', ')})` : ''}
+`);
+    }
+    return this.root;
+  }
+
+  /** Warns, by name, about folders that appeared at the drive root since the run started (a test left them behind). */
+  guardDriveRoot(after: string): void {
+    const fresh = this.root?.newAtDriveRoot() ?? [];
+    if (fresh.length) this.say(`WARNING: new at the drive root after ${after}: ${fresh.join(', ')} (tests must use AIB_TEST_AGENT_TMP, _agent_tmp.ts)`);
+  }
 
   constructor(suite: string, enabled: boolean) {
     const d = new Date();
@@ -464,6 +483,13 @@ export class RunLog {
   }
 
   close(summary: string): void {
+    if (this.root) {
+      this.guardDriveRoot('the run');
+      const leaked = this.root.leaked;
+      const removed = this.root.remove();
+      summary += ` | test root ${removed ? 'removed' : 'NOT removed: ' + this.root.path}${leaked.length ? ` | ROOT LEAKS: ${leaked.join(', ')}` : ''}`;
+      this.root = null;
+    }
     if (!/\b(?:listed only|nothing to run)\b/.test(summary)) {
       const n = sweepOrphanKeepers(this.startedMs);
       summary += ` | orphan keepers swept: ${n}`;
@@ -745,6 +771,7 @@ async function runDeno(
         `----- output of ${r.file}${alone} -----\n${r.output}\n----- end of ${r.file}${alone} -----\n`,
       );}
   };
+  log.startRoot();
   const worker = async () => {
     for (let entry = queue.shift(); entry; entry = queue.shift()) {
       const result = await runFile(entry, extra, options.junit, {
@@ -753,6 +780,7 @@ async function runDeno(
       });
       results.push(result);
       report(result);
+      log.guardDriveRoot(result.file);
     }
   };
   await Promise.all(
@@ -1080,6 +1108,7 @@ async function main(): Promise<number> {
   const log = new RunLog(suite, options.log);
   if (options.serial) {
     const started = performance.now();
+    log.startRoot();
     const args = [
       'test',
       '-A',
