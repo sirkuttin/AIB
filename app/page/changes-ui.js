@@ -421,6 +421,9 @@
     expandBtn.hidden = true;
     tabs.append(tabActivity, tabChanges, tabArtifacts, tabDocs, expandBtn);
     pane.insertBefore(tabs, pane.firstChild);
+    /* The × that hides the panel lives at the right end of this row (owner 2026-11-28), not on a row of its own below it. */
+    const hideBtn = doc.getElementById('activityHide');
+    if (hideBtn) tabs.append(hideBtn);
 
     /* -- changes view -- */
     const view = el('section', 'changes-pane');

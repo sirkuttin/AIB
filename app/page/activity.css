@@ -827,16 +827,11 @@ body.subchat-open #activityBody {
   display: flex;
   flex-direction: column;
 }
-/* The × that hides Activity: the panel's top right, over the first section's header (or the empty note). It never moves. */
-#activityBody {
-  position: relative;
+/* The × that hides the panel: the right end of the tab row, vertically centred (changes-ui.js moves it there). */
+.pane-tabs > .activity-hide {
+  margin-left: auto;
+  align-self: center;
 }
-#activityBody > #activityHide {
-  position: absolute;
-  top: 4px;
-  right: 6px;
-  z-index: 2;
-}
-#projectActivity > .sp-grp:first-child > .sp-head {
-  padding-right: 40px;
+.pane-tabs > .pane-expand:not([hidden]) + .activity-hide {
+  margin-left: 0;
 }

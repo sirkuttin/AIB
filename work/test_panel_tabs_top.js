@@ -44,6 +44,7 @@ const PANE_TABS =
   PTAB('changes', 'Changes', '<span class="pane-badge">3</span>') +
   PTAB('artifacts', 'Artifacts', '<span class="pane-badge">2</span>') +
   PTAB('docs', 'Docs') +
+  '<button id="activityHide" type="button" class="activity-hide" aria-label="Hide Activity">×</button>' +
   '</div>';
 
 function pageHtml() {
@@ -57,6 +58,8 @@ function pageHtml() {
       TAB(false, 'b', "What's new in the release") +
       '</div></div>',
   );
+  // changes-ui.js moves the × into the tab row
+  html = html.replace(/<button id="activityHide"[^>]*>×<\/button>/, '');
   html = html.replace('<div id="activityBody">', PANE_TABS + '<div id="activityBody">');
   html = html.replace('id="title" tabindex="0">Your conversations<', 'id="title" tabindex="0">Ad-free streaming<');
   return html;
@@ -180,6 +183,8 @@ function measure() {
     paneVisible: getComputedStyle(pane).display !== 'none',
     tabs: r(document.getElementById('paneTabs')),
     first: r(document.getElementById('paneTab-activity')),
+    hide: r(document.querySelector('#paneTabs > .activity-hide')),
+    gap: r(document.getElementById('paneTab-changes')).x - r(document.getElementById('paneTab-activity')).right,
     strip: strip.hidden ? null : r(strip),
     header: r(document.querySelector('main > header')),
     body: r(document.getElementById('activityBody')),
@@ -205,6 +210,13 @@ for (const theme of ['teal-light', 'teal-dark']) {
     // split exactly at the panel's left edge: strip on the left, panel tabs on the right
     ok(m.tabs.x, m.pane.x, 'tabs start at the panel edge');
     ok(m.strip.right, m.pane.x, 'chat tab strip ends at the panel edge');
+    // today's spacing, unchanged: the first tab box starts 9 px from the panel's left edge (label text 12 px), 2 px between tabs
+    ok(m.first.x - m.pane.x, 9, 'first tab box: 1 px panel border + 8 px row padding (label text starts 12 px in)');
+    ok(m.gap, 2, 'gap between tabs');
+    // the hide button: in the tab row, right end, vertically centred
+    assert.ok(m.hide, 'hide button in the tab row');
+    ok(m.hide.y + m.hide.h / 2, m.tabs.y + m.tabs.h / 2, 'hide button centred');
+    assert.ok(m.tabs.right - m.hide.right <= 9, 'hide button at the right end');
     // the chat header spans only the chat column, below the top row
     assert.ok(m.header.right <= m.pane.x + 1, 'header ends at the panel edge');
     assert.ok(m.header.y >= m.strip.bottom - 1, 'header is under the top row');
