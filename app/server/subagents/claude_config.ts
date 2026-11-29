@@ -346,7 +346,9 @@ export function hookSettings(forwarder: string, addressFile: string, options: { 
 export const SUBAGENT_PROMPT = 'Subagents that edit files work in their own git worktree. AIB merges their changes into this folder when ' +
   'the subagent finishes, and tells you which files changed; do not merge, cherry-pick or copy files from a subagent\'s worktree yourself. ' +
   'aib-shared/ is shared and not part of a subagent\'s copy; AIB adds the rule for saving files there (a shell command, not Write or Edit) ' +
-  'to every subagent\'s brief itself.';
+  'to every subagent\'s brief itself. Claude Code refuses a worktree subagent\'s shell command as "too complex to verify" when something ' +
+  'comes before a here-doc in it (`cd x && cat > f <<\'EOF\'`, `echo a && cat <<\'EOF\'`); a here-doc command that starts the command ' +
+  '(`cat > aib-shared/<name> <<\'EOF\'`, alone or followed by more) is accepted, so tell a subagent to write its aib-shared file that way.';
 
 /**
  * The paragraph AIB's PreToolUse hook appends to an Agent call's prompt when the project has an aib-shared folder (hook 6). The

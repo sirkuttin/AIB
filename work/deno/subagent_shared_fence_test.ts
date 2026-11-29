@@ -265,3 +265,115 @@ Deno.test("Gemini fence: a main-folder aib-shared path is redirected into the wo
   assertEquals(relativeInside(`${folder}${sep}aib-shared${sep}..${sep}..${sep}x`, folder, wt), null);
   assertEquals(relativeInside(WIN ? 'C:\\other\\x' : '/other/x', folder, wt), null);
 });
+
+// ---- shell writes into aib-shared/ (heredoc, tee, redirect, cp, mkdir) ------------------------------------------------------------
+
+/** Shell commands a builder writes into aib-shared/ with, and the same aimed at the main folder, `..` or a second link. */
+function shellCases(lab: Lab, wt: string) {
+  const shared = fwd(lab.shared), main = fwd(lab.project), via = `${fwd(wt)}/aib-shared`;
+  const doc = (target: string, tag = "'EOF'") => `cat > ${target} <<${tag}\n# review\nnames ${main}/tracked.txt and $HOME in its text\nEOF`;
+  const allowed: [string, string][] = [
+    ['heredoc through the link', doc(`${via}/reviews/x.md`)],
+    ['heredoc by the main path', doc(`${shared}/x.md`)],
+    ['heredoc, double-quoted marker', doc(`${shared}/x.md`, '"EOF"')],
+    ['heredoc, marker first', `cat <<'EOF' > ${shared}/x.md\nbody ${main}/app\nEOF`],
+    ['tee with a heredoc', `tee ${shared}/x.md <<'EOF'\nbody ${main}/app\nEOF`],
+    ['tee -a', `tee -a ${shared}/x.md <<'EOF'\nbody ${main}/app\nEOF`],
+    ['redirect >', `echo hi > ${shared}/x.md`],
+    ['redirect >>', `echo hi >> ${via}/x.md`],
+    ['cp into it', `cp ${fwd(wt)}/scratch.md ${shared}/x.md`],
+    ['mv into it', `mv ${fwd(wt)}/scratch.md ${shared}/x.md`],
+    ['mkdir -p', `mkdir -p ${via}/reviews/new`],
+  ];
+  const refused: [string, string][] = [
+    ['heredoc into the main folder', doc(`${main}/tracked.txt`)],
+    ['heredoc into the main folder, marker first', `cat <<'EOF' > ${main}/tracked.txt\nbody\nEOF`],
+    ['heredoc, .. out of aib-shared', doc(`${shared}/../tracked.txt`)],
+    ['heredoc through a second link', doc(`${shared}/out/x.md`)],
+    ['heredoc, variable in the path', doc(`${shared}/$HOME/../x.md`)],
+    ['heredoc into a sibling that starts the same', doc(`${shared}-old/x.md`)],
+    ['tee into the main folder', `tee ${main}/tracked.txt <<'EOF'\nbody\nEOF`],
+    ['tee, one good and one main-folder file', `tee ${shared}/x.md ${main}/tracked.txt <<'EOF'\nbody\nEOF`],
+    ['redirect into the main folder', `echo hi > ${main}/tracked.txt`],
+    ['redirect, .. out', `echo hi >> ${shared}/../tracked.txt`],
+    ['cp into the main folder', `cp ${fwd(wt)}/scratch.md ${main}/tracked.txt`],
+    ['cp, .. out', `cp ${fwd(wt)}/scratch.md ${shared}/../tracked.txt`],
+    ['mkdir in the main folder', `mkdir -p ${main}/newdir`],
+    ['mkdir through a second link', `mkdir -p ${shared}/out/newdir`],
+    ['body that runs: bash heredoc names the main folder', `bash <<'EOF'\nrm ${main}/tracked.txt\nEOF`],
+    ['command after the body names the main folder', `cat > ${shared}/x.md <<'EOF'\nbody\nEOF\nrm ${main}/tracked.txt`],
+    ['unquoted marker with an expansion naming the main folder', `cat > ${shared}/x.md <<EOF\n$(rm ${main}/tracked.txt)\nEOF`],
+    ['no end marker', `cat > ${shared}/x.md <<'EOF'\nrm ${main}/tracked.txt`],
+  ];
+  return { allowed, refused };
+}
+
+Deno.test('namesFolder: shell writes into aib-shared/ pass (heredoc body is data); the main folder, .. and a second link are refused', async () => {
+  await using lab = new Lab('codex');
+  const wt = join(lab.dir, 'wt');
+  const { allowed, refused } = shellCases(lab, wt);
+  for (const [name, command] of allowed) assert(!namesFolder(command, [lab.project], wt, [lab.shared]), `allowed: ${name}`);
+  for (const [name, command] of refused) assert(namesFolder(command, [lab.project], wt, [lab.shared]), `refused: ${name}`);
+});
+
+Deno.test('Codex fence: heredoc, tee, redirect, cp and mkdir into aib-shared/ pass; the same into the main folder, .. or a second link are refused', async () => {
+  await using lab = new Lab('codex');
+  const call = async (body: Json) =>
+    JSON.parse((await codexHook(lab.svc, body.event as string, lab.chat, body)).body || '{}') as { hookSpecificOutput?: Json };
+  await call({ event: 'codex-pre-tool', tool_name: 'spawn_agent', tool_use_id: 'call_1', tool_input: { message: 'write the report' } });
+  await call({ event: 'codex-subagent-start', agent_id: 'cx1', agent_type: 'default' });
+  const rec = Object.values(readSubagents(lab.state))[0];
+  lab.linkInto(rec.path);
+  const { allowed, refused } = shellCases(lab, rec.path);
+  const denied = async (command: string) =>
+    (await call({ event: 'codex-pre-tool', agent_id: 'cx1', tool_name: 'Bash', tool_input: { command } })).hookSpecificOutput
+      ?.permissionDecision === 'deny';
+  for (const [name, command] of allowed) assert(!(await denied(command)), `allowed: ${name}`);
+  for (const [name, command] of refused) assert(await denied(command), `refused: ${name}`);
+});
+
+Deno.test('Qwen fence: heredoc, tee, redirect, cp and mkdir into aib-shared/ pass; the same into the main folder, .. or a second link are refused', async () => {
+  await using lab = new Lab('qwen');
+  const call = async (event: string, body: Json) =>
+    JSON.parse((await qwenHook(lab.svc, event, lab.chat, body)).body || '{}') as { hookSpecificOutput?: Json };
+  await call('qwen-pre-tool', {
+    tool_name: 'agent',
+    tool_call_id: 'call_one',
+    tool_input: { description: 'one', prompt: 'p', subagent_type: 'general-purpose' },
+  });
+  await call('qwen-subagent-start', { agent_id: 'general-purpose-call_one', agent_type: 'general-purpose' });
+  const rec = Object.values(readSubagents(lab.state))[0];
+  lab.linkInto(rec.path);
+  const { allowed, refused } = shellCases(lab, rec.path);
+  const denied = async (command: string) =>
+    (await call('qwen-pre-tool', { tool_name: 'run_shell_command', agent_id: 'general-purpose-call_one', tool_input: { command } }))
+      .hookSpecificOutput?.permissionDecision === 'deny';
+  for (const [name, command] of allowed) assert(!(await denied(command)), `allowed: ${name}`);
+  for (const [name, command] of refused) assert(await denied(command), `refused: ${name}`);
+});
+
+Deno.test('Antigravity fence: heredoc, tee, redirect, cp and mkdir into aib-shared/ pass; the same into the main folder, .. or a second link are refused', async () => {
+  await using lab = new Lab('antigravity');
+  const parent = '0f1e2d3c-aaaa-bbbb-cccc-111122223333', sub = 'aaaaaaaa-1111-2222-3333-444444444444';
+  const call = async (event: string, body: Json) => {
+    const a = await agyHook(lab.svc, event, lab.chat, body);
+    return a.body ? JSON.parse(a.body) as Json : {};
+  };
+  await call('agy-pre-tool', {
+    conversationId: parent,
+    cwd: lab.project,
+    toolCall: { id: 't0', name: 'invoke_subagent', args: { TypeName: 'builder', Role: 'Builder Agent', Prompt: 'write', Workspace: 'inherit' } },
+  });
+  const leaf = 'subagent-Builder-Agent-builder-57eaaf6f';
+  const wtp = join(worktreesRootOf(lab.gd), parent, leaf);
+  Deno.mkdirSync(join(worktreesRootOf(lab.gd), parent), { recursive: true });
+  git(lab.project, 'worktree', 'add', '-q', '-b', leaf, wtp);
+  await call('agy-session-start', { conversationId: sub, cwd: wtp });
+  lab.linkInto(wtp);
+  const { allowed, refused } = shellCases(lab, wtp);
+  const denied = async (CommandLine: string) =>
+    (await call('agy-pre-tool', { conversationId: sub, cwd: wtp, toolCall: { id: 't1', name: 'run_command', args: { CommandLine } } }))
+      .decision === 'deny';
+  for (const [name, command] of allowed) assert(!(await denied(command)), `allowed: ${name}`);
+  for (const [name, command] of refused) assert(await denied(command), `refused: ${name}`);
+});

@@ -61,6 +61,45 @@ export function inSharedFolder(path: string, shared: string, orIsIt = false): bo
   return rp.startsWith(rb + '\\') || (orIsIt && rp === rb);
 }
 
+/**
+ * `command` without the bodies of here-docs that only feed `cat` or `tee` (a report written with `cat > aib-shared/x.md <<'EOF'`): the
+ * body is data, so a path it mentions (a review that names the project folder) is not a use of that folder. The line that holds the
+ * `<<` stays, so its own targets are still checked. Not stripped (kept, so the main-folder check still reads it): a body whose marker
+ * is unquoted and that holds `$`, a backtick or a backslash (the shell would expand or run it), a here-doc feeding any other program
+ * (`bash <<EOF` runs its body), a line with more than a plain cat/tee and file words, an unclosed body.
+ */
+export function stripDataHeredocs(command: string): string {
+  const lines = command.split('\n');
+  const out: string[] = [];
+  const HEAD = /^\s*(?:cat|tee)(?:\s+(?:-a|[^\s;&|<>()$`'"-][^\s;&|<>()$`'"]*|>>?\s*[^\s;&|<>()$`'"]+))*\s*$/;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const docs = [...line.matchAll(/<<(?!<)(?:'([A-Za-z_][A-Za-z0-9_]*)'|"([A-Za-z_][A-Za-z0-9_]*)"|([A-Za-z_][A-Za-z0-9_]*))/g)];
+    if (docs.length !== 1) {
+      out.push(line);
+      continue;
+    }
+    const m = docs[0];
+    const tag = m[1] ?? m[2] ?? m[3];
+    const quoted = m[3] === undefined;
+    const head = line.slice(0, m.index) + line.slice(m.index! + m[0].length);
+    let end = -1;
+    for (let j = i + 1; j < lines.length; j++) if (lines[j] === tag) { end = j; break; }
+    if (end < 0 || !HEAD.test(head.replace(/\r$/, ''))) {
+      out.push(line);
+      continue;
+    }
+    const body = lines.slice(i + 1, end);
+    if (!quoted && body.some((l) => /[$`\\]/.test(l))) {
+      out.push(line);
+      continue;
+    }
+    out.push(line, tag);
+    i = end;
+  }
+  return out.join('\n');
+}
+
 const NAME_CHAR = /[A-Za-z0-9_.-]/;
 
 /**

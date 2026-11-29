@@ -39,7 +39,7 @@ import { pathOf } from '../state/paths.ts';
 import * as wt from '../worktrees/worktrees.ts';
 import { deny, type HookAnswer, type SubagentChat, type SubagentWorktrees } from './service.ts';
 import { codexTagPrefix } from './shell_tag.ts';
-import { inSharedFolder, maskShared, sharedFolderOf } from './shared_fence.ts';
+import { inSharedFolder, maskShared, sharedFolderOf, stripDataHeredocs } from './shared_fence.ts';
 
 type Json = Record<string, unknown>;
 
@@ -410,7 +410,7 @@ function canon(text: string): string {
  * below one of them, e.g. under the user's home). A heuristic: the shell is not parsed (design 1.4).
  */
 export function namesFolder(command: string, folders: string[], worktree: string, shared: string[] = []): boolean {
-  let text = canon(command);
+  let text = canon(stripDataHeredocs(command)); // a cat/tee here-doc body is data, not a use of the folder (shared_fence.ts)
   for (const own of [worktree, forward(worktree)]) text = text.split(canon(own)).join('\u0000');
   text = maskShared(text, shared); // the project's aib-shared/ by its main-folder path is allowed (shared_fence.ts)
   for (const folder of folders.filter((f) => !!f)) {
