@@ -12,32 +12,33 @@ body {
     transition: none;
   }
 }
-/* Wide: main spans all three columns (its tab strip crosses over Activity); everything under the strip except this column keeps clear of it.
-   The column starts below the tab strip, on the chat title's row (--tabs-h / --hd-h are measured by activity-ui.js). */
+/* Wide: main spans all three columns; everything in it, the tab strip included, keeps clear of the right column (owner 2026-11-28).
+   The column starts at the top of the window: its tab row (Activity | Changes | Artifacts | Docs) shares the top row with the chat
+   tabs, split at the column's left edge. The row's height is the tab strip's (--tabs-h, measured by activity-ui.js). */
 @media (min-width: 1100px) {
   html body > main {
     grid-column: 1 / 4;
   }
-  body > main > :not(#chatTabs) {
+  body > main > * {
     margin-right: var(--activity-w);
     transition: margin-right 0.18s ease;
   }
-  body.activity-off > main > :not(#chatTabs) {
+  body.activity-off > main > * {
     margin-right: 0;
   }
-  body.rs-dragging > main > :not(#chatTabs) {
+  body.rs-dragging > main > * {
     transition: none;
   }
 }
 @media (min-width: 1100px) and (prefers-reduced-motion: reduce) {
-  body > main > :not(#chatTabs) {
+  body > main > * {
     transition: none;
   }
 }
 #subagentsPane {
   grid-column: 3;
   grid-row: 1;
-  margin-top: var(--tabs-h, 40px);
+  margin-top: 0;
   z-index: 6;
   min-height: 0;
   min-width: 0;

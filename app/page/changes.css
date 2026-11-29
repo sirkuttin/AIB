@@ -178,9 +178,10 @@
 }
 @media (min-width: 1100px) {
   .pane-tabs {
-    /* the chat title's row height, but never a tall band when a narrowed chat column wraps its header to two rows (QA m9) */
-    height: min(var(--hd-h, 48px), 56px);
-    min-height: min(var(--hd-h, 48px), 56px);
+    /* the top row: exactly the chat tab strip's height, so the tabs line up with it across the window (owner 2026-11-28) */
+    height: var(--tabs-h, 40px);
+    min-height: var(--tabs-h, 40px);
+    background: var(--ws-bg);
   }
 }
 /* Changes replaces the Activity body while its tab is open. */

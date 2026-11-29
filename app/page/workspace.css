@@ -1910,7 +1910,7 @@ aside .connection.attn-unread:not(.selected) {
   width: 6px;
 }
 .rs-activity {
-  top: var(--tabs-h, 40px);
+  top: 0;
   right: calc(var(--activity-w, 280px) - 4px);
   transition: right 0.18s ease;
 }

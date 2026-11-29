@@ -27,19 +27,19 @@ html[data-ui-scaled]
 }
 /* The wide layout leaves --activity-w of room on the right of each chat-column block; a zoomed block multiplies its own margin. */
 @media (min-width: 1100px) {
-  html[data-ui-scaled] body > main > :not(#chatTabs):not(#chat) {
+  html[data-ui-scaled] body > main > :not(#chat) {
     margin-right: calc(var(--activity-w) / var(--ui-scale));
   }
-  html[data-ui-scaled] body.activity-off > main > :not(#chatTabs):not(#chat) {
+  html[data-ui-scaled] body.activity-off > main > :not(#chat) {
     margin-right: 0;
   }
 }
-/* The Activity tab row copies the chat title's height (--hd-h, measured on screen, so already zoomed): divided by the zoom it
+/* The panel's tab row copies the chat tab strip's height (--tabs-h, measured on screen, so already zoomed): divided by the zoom it
    is given again, or the row (and the tab underline) would sit far below the tabs. */
 @media (min-width: 1100px) {
   html[data-ui-scaled] .pane-tabs {
-    height: calc(var(--hd-h, 48px) / var(--ui-scale));
-    min-height: calc(var(--hd-h, 48px) / var(--ui-scale));
+    height: calc(var(--tabs-h, 40px) / var(--ui-scale));
+    min-height: calc(var(--tabs-h, 40px) / var(--ui-scale));
   }
 }
 /* Viewport-relative heights inside zoomed blocks would grow with the zoom; keep them a share of the window. */
