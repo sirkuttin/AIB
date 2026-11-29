@@ -19,6 +19,10 @@ import { portFree } from '../remote/port.ts';
 import { type Peer, PeerStore, type PublicPeer, publicPeer } from './peers.ts';
 import { SYNC_REASONS, SyncGate } from './gate.ts';
 import { type LinkHost, LinkManager, type LinkTimings } from './link.ts';
+import { CAP_WORK } from './frames.ts';
+import { WorkChannel, type WorkHooks, type WorkTimings } from './work/channel.ts';
+import { BlobError, type BlobRef, BlobStore, fetchBlob, MAX_BLOB_BYTES } from './work/blobs.ts';
+import type { BlobFetch } from './work/blobs.ts';
 import { type ProjectLink, ProjectSync, type SourceProject } from './projects.ts';
 import type { Area } from './frames.ts';
 import { type DocsHooks, FileSync, type FileTimings } from './files.ts';
@@ -95,6 +99,9 @@ export interface PcSyncOptions {
   docs?: DocsHooks;
   /** Device activity (slice V6): one call per received batch of files, for the activity line "ubuntu-pc synced 3 files to shop". */
   applied?: (peer: Peer, link: ProjectLink, area: Area, count: number) => void;
+  /** Work together mode: the capabilities announced in the hello (default `['work1']`; tests pass `[]` to play an older AIB). */
+  caps?: string[];
+  work?: { timings?: Partial<WorkTimings>; hooks?: WorkHooks; maxBlobBytes?: number; blobFetch?: BlobFetch; blobRetryMs?: number };
   /** Later slices: what a peer's batch frame goes to. */
   onBatch?: LinkHost['onBatch'];
   log?: (message: string) => void;
@@ -160,6 +167,10 @@ export class PcSync {
   #closed = false;
   readonly gate: SyncGate;
   readonly links: LinkManager;
+  /** Work together mode: the reliable message channel (outbox, acks, digests) and the per-PC switch. */
+  readonly work: WorkChannel;
+  /** Work together mode: large payloads published for one peer to download from /pcsync/blob/<id>. */
+  readonly blobs: BlobStore;
 
   constructor(readonly stateDir: string, readonly options: PcSyncOptions = {}) {
     this.peers = new PeerStore(stateDir);
@@ -174,12 +185,16 @@ export class PcSync {
       online: async () => new Map((await tailnetPcs(this.options.runner)).map((p) => [p.host, p.online])),
       touch: (peer) => this.peers.touch(peer.id),
       log: (message) => this.options.log?.(message),
+      caps: () => this.options.caps ?? [CAP_WORK],
+      onWork: (peer, frame) => this.work.onFrame(peer, frame),
       onUp: (peer) => {
+        this.work.onUp(peer);
         void this.projects.onUp(peer);
         this.files.onUp(peer);
         this.docsSync.onUp(peer);
       },
       onDown: (peer) => {
+        this.work.onDown(peer);
         this.files.onDown(peer);
         this.docsSync.onDown(peer);
       },
@@ -190,6 +205,19 @@ export class PcSync {
         this.options.onBatch?.(peer, batch);
       },
     }, options.link);
+    this.work = new WorkChannel(
+      stateDir,
+      {
+        peers: () => this.peers.list(),
+        send: (peerId, frame) => this.links.sendWork(peerId, frame),
+        connected: (peerId) => this.links.state(peerId) === 'connected',
+        caps: (peerId) => this.links.peerCaps(peerId),
+        log: (message) => this.options.log?.(message),
+      },
+      options.work?.timings,
+      options.work?.hooks,
+    );
+    this.blobs = new BlobStore(stateDir, options.work?.maxBlobBytes);
     this.projects = new ProjectSync(stateDir, {
       list: () => this.options.projects?.() ?? [],
       identity: (project) => (this.options.identity ?? projectIdentity)(project),
@@ -243,10 +271,12 @@ export class PcSync {
     if (this.peers.on && this.listening && !this.#closed) {
       this.links.start();
       this.links.ensure();
+      this.work.start();
       this.files.start();
       this.docsSync.start();
     } else {
       this.links.stop();
+      this.work.stop();
       this.files.stop();
       this.docsSync.stop();
     }
@@ -256,6 +286,7 @@ export class PcSync {
     this.#closed = true;
     this.#joinRun++;
     this.links.stop();
+    this.work.stop();
     this.files.stop();
     this.docsSync.stop();
     await this.#unlisten();
@@ -341,6 +372,7 @@ export class PcSync {
     this.#server = null;
     this.#port = 0;
     this.links.stop();
+    this.work.stop();
     this.files.stop();
     this.docsSync.stop();
     if (server) await server.shutdown().catch(() => {});
@@ -361,6 +393,7 @@ export class PcSync {
     const why = this.gate.check(request.headers, socketPath);
     if (why) return this.#json(SYNC_REASONS[why][0], { error: SYNC_REASONS[why][1], code: why });
     if (socketPath) return this.#socket(request);
+    if (url.pathname.startsWith('/pcsync/blob/')) return await this.#blob(request, url.pathname.slice('/pcsync/blob/'.length), remote);
     const login = (request.headers.get('Tailscale-User-Login') ?? '').trim();
     if (request.method !== 'POST') return this.#json(405, { error: 'POST only' });
     if (Number(request.headers.get('Content-Length') ?? '0') > MAX_BODY) return this.#json(413, { error: 'Too big' });
@@ -392,6 +425,7 @@ export class PcSync {
             return this.#json(200, { ok: true, name: this.#ts?.machine ?? '' });
           }
           this.peers.remove(peer.id);
+          this.work.dropPeer(peer.id);
           this.projects.dropPeer(peer.host);
           this.links.forget(peer.id);
           return this.#json(200, { ok: true });
@@ -403,6 +437,35 @@ export class PcSync {
       if (error instanceof PairingError) return this.#json(error.status, { error: error.message, code: error.code });
       throw error;
     }
+  }
+
+  /** `GET /pcsync/blob/<id>`: a file this PC published for the calling peer (work together mode). Same gate, plus the peer token. */
+  async #blob(request: Request, id: string, remote: string): Promise<Response> {
+    this.#source = (request.headers.get('X-Forwarded-For') ?? '').split(',')[0].trim().slice(0, 64) || remote || 'local';
+    const auth = /^Bearer ([A-Za-z0-9_-]{20,200})$/.exec(request.headers.get('Authorization') ?? '');
+    const peer = this.#authenticate(auth?.[1]);
+    if (peer instanceof Response) return peer;
+    return await this.blobs.serve(request, id, peer.id);
+  }
+
+  /**
+   * Download a blob a peer announced (`work.blob`): resumable, checked against its sha256, written to `dest` (a file in a folder this
+   * PC chose; the announcement never names a path). Retries interruptions from where they stopped.
+   */
+  async fetchBlob(peerId: string, ref: BlobRef, dest: string): Promise<{ resumedFrom: number; attempts: number }> {
+    const peer = this.peers.peers.get(peerId);
+    const token = peer ? this.peers.outToken(peer) : null;
+    if (!peer || !token) throw new BlobError('refused', 'That PC is not paired for sync.');
+    const base = this.options.peerUrl ? this.options.peerUrl(peer.host) : `https://${peer.host}:${SYNC_HTTPS_PORT}`;
+    return await fetchBlob({
+      fetch: this.options.work?.blobFetch ?? ((url, init) => fetch(url, init)),
+      url: `${base}/pcsync/blob/${ref.id}`,
+      token,
+      ref,
+      dest,
+      maxBytes: this.options.work?.maxBlobBytes ?? MAX_BLOB_BYTES,
+      retryMs: this.options.work?.blobRetryMs,
+    });
   }
 
   /** The sync WebSocket: only a GET upgrade; the token comes in the first frame (link.ts), so nothing is checked here beyond the gate. */
@@ -614,6 +677,7 @@ export class PcSync {
     const peer = typeof id === 'string' ? this.peers.remove(id) : null;
     if (!peer) return { removed: false, notified: false, name: '' };
     this.projects.dropPeer(peer.host);
+    this.work.dropPeer(peer.id);
     this.links.forget(peer.id);
     const token = this.peers.outToken(peer);
     let notified = false;

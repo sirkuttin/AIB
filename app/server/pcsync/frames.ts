@@ -3,12 +3,20 @@
  *   { t: 'hello', v: 1, token?, name, host }   the first frame each way (the dialing PC's carries its token, never a URL or header)
  *   { t: 'ping' } / { t: 'pong' }              keep-alive
  *   { t: 'batch', id, project?, items: [...] } a generic envelope later slices fill (project matching, file engine)
+ *   { t: 'work', m, ... }                      work together mode (pcsync/work/frames.ts): only ever sent to a peer whose hello listed `work1`
+ * The hello may carry `caps`: the optional features this AIB understands (an older AIB ignores the field).
  * Paths in a frame are only ever relative to one of a linked project's two folders, `aib-shared/` or `aib-docs/`, named by `area`.
  * A frame never carries a root, an absolute path or a drive: the receiver resolves the root from its own record of the project.
  * Anything that does not validate is refused and the link is closed.
  */
 
+import { checkWorkFrame, type WorkFrame } from './work/frames.ts';
+
 export const PROTOCOL = 1;
+/** The capability a peer announces in its hello when it understands `t:'work'` frames (work together mode, versioned). */
+export const CAP_WORK = 'work1';
+const CAP = /^[a-z][a-z0-9]{0,15}$/;
+const MAX_CAPS = 16;
 /** The first frame comes before the peer is known: it may only be this big. */
 export const MAX_HELLO_BYTES = 4096;
 /** Every later frame (V2: no file data travels yet; later slices raise this with their own transfer frames). */
@@ -29,10 +37,11 @@ export interface BatchItem {
 }
 
 export type Frame =
-  | { t: 'hello'; v: number; token?: string; name: string; host: string }
+  | { t: 'hello'; v: number; token?: string; name: string; host: string; caps?: string[] }
   | { t: 'ping' }
   | { t: 'pong' }
-  | { t: 'batch'; id: string; project?: string; items: BatchItem[] };
+  | { t: 'batch'; id: string; project?: string; items: BatchItem[] }
+  | WorkFrame;
 
 export type Checked<T> = { ok: true; value: T } | { ok: false; error: string };
 const bad = (error: string): { ok: false; error: string } => ({ ok: false, error });
@@ -224,7 +233,13 @@ export function parseFrame(text: unknown, first = false): Checked<Frame> {
       const host = typeof f.host === 'string' ? f.host.toLowerCase() : '';
       if (!HOST.test(host)) return bad('bad host');
       const name = typeof f.name === 'string' ? f.name.slice(0, 80) : '';
-      return { ok: true, value: { t: 'hello', v: PROTOCOL, token: f.token as string | undefined, name, host } };
+      let caps: string[] | undefined;
+      if (f.caps !== undefined) {
+        if (!Array.isArray(f.caps) || f.caps.length > MAX_CAPS) return bad('bad caps');
+        for (const c of f.caps) if (typeof c !== 'string' || !CAP.test(c)) return bad('bad caps');
+        caps = [...new Set(f.caps as string[])];
+      }
+      return { ok: true, value: { t: 'hello', v: PROTOCOL, token: f.token as string | undefined, name, host, ...(caps ? { caps } : {}) } };
     }
     case 'ping':
     case 'pong':
@@ -243,6 +258,8 @@ export function parseFrame(text: unknown, first = false): Checked<Frame> {
       }
       return { ok: true, value: { t: 'batch', id: f.id, project: f.project as string | undefined, items } };
     }
+    case 'work':
+      return checkWorkFrame(f);
     default:
       return bad('unknown frame');
   }

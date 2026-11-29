@@ -10,6 +10,7 @@ import { readRemotePort } from '../../app/server/remote/port.ts';
 import type { Runner } from '../../app/server/remote/tailscale.ts';
 import type { LinkTimings } from '../../app/server/pcsync/link.ts';
 import type { FileTimings } from '../../app/server/pcsync/files.ts';
+import type { PcSyncOptions } from '../../app/server/pcsync/service.ts';
 import { LOGIN, pc, raw, type RemoteAib, remoteAib, tailscaleStatus, tempDir } from './_remote_fixture.ts';
 
 export type Json = Record<string, unknown>;
@@ -51,7 +52,11 @@ export const TEST_LINK: Partial<LinkTimings> = {
 export const TEST_FILES: Partial<FileTimings> = { debounceMs: 80, rescanMs: 400, stallMs: 3000, retryMs: 300 };
 
 /** Two PCs on one tailnet, the same Tailscale login, each with the other as a peer in `tailscale status --json`. */
-export async function twoNodes(link: Partial<LinkTimings> = TEST_LINK, files: Partial<FileTimings> = TEST_FILES): Promise<[Node, Node]> {
+export async function twoNodes(
+  link: Partial<LinkTimings> = TEST_LINK,
+  files: Partial<FileTimings> = TEST_FILES,
+  extra: Partial<PcSyncOptions> = {},
+): Promise<[Node, Node]> {
   const urls = new Map<string, string>();
   const nodes: Node[] = [];
   const spec = [
@@ -104,7 +109,7 @@ export async function twoNodes(link: Partial<LinkTimings> = TEST_LINK, files: Pa
     const start = async (root?: string) => {
       node.s = await remoteAib({ runner }, root, {
         saved: true,
-        pcsync: { runner, port: 0, pollMs: 50, link, files, peerUrl: (host) => urls.get(host) ?? 'http://127.0.0.1:1' },
+        pcsync: { runner, port: 0, pollMs: 50, link, files, peerUrl: (host) => urls.get(host) ?? 'http://127.0.0.1:1', ...extra },
       });
       node.root = node.s.root;
     };
@@ -244,8 +249,8 @@ export async function approveAndWait(a: Node, b: Node, claim: string) {
 }
 
 /** Pair the two PCs completely (no assertions about the words). */
-export async function paired(files: Partial<FileTimings> = TEST_FILES): Promise<[Node, Node]> {
-  const [a, b] = await twoNodes(TEST_LINK, files);
+export async function paired(files: Partial<FileTimings> = TEST_FILES, extra: Partial<PcSyncOptions> = {}): Promise<[Node, Node]> {
+  const [a, b] = await twoNodes(TEST_LINK, files, extra);
   try {
     const { claim } = await pair(a, b);
     await approveAndWait(a, b, claim);

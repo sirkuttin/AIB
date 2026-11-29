@@ -10,7 +10,8 @@
  * A dial that fails is retried after 30 s, doubling to 5 min; a peer that Tailscale newly shows as online is dialed at once. A link
  * that stays quiet is pinged, and one that stays silent longer is dropped and dialed again.
  */
-import { type BatchItem, type Frame, MAX_FRAME_BYTES, MAX_HELLO_BYTES, parseFrame, PROTOCOL } from './frames.ts';
+import { type BatchItem, CAP_WORK, type Frame, MAX_FRAME_BYTES, MAX_HELLO_BYTES, parseFrame, PROTOCOL } from './frames.ts';
+import type { WorkFrame } from './work/frames.ts';
 import type { Peer } from './peers.ts';
 
 type Timer = ReturnType<typeof setTimeout>;
@@ -74,6 +75,10 @@ export interface LinkHost {
   onUp?(peer: Peer): void;
   /** The link to this peer ended (a close, an error, a drop, a stop). */
   onDown?(peer: Peer): void;
+  /** The optional features this AIB announces in its hello (`work1`: it understands work frames). Default: none. */
+  caps?(): string[];
+  /** A validated work frame from a peer that announced `work1` (work together mode). */
+  onWork?(peer: Peer, frame: WorkFrame): void;
   onBatch?(peer: Peer, batch: { id: string; project?: string; items: BatchItem[] }): void;
   log(message: string): void;
 }
@@ -87,6 +92,8 @@ interface Link {
   timer: Timer | undefined;
   probe: Timer | undefined;
   gone: boolean;
+  /** What the other PC's hello announced. */
+  caps: string[];
 }
 
 interface Dialer {
@@ -144,10 +151,30 @@ export class LinkManager {
     return [...this.#links.values()].map((l) => ({ peerId: l.peer.id, dir: l.dir }));
   }
 
+  /** What the peer's hello on the current link announced; null when there is no link. */
+  peerCaps(peerId: string): string[] | null {
+    return this.#links.get(peerId)?.caps ?? null;
+  }
+
+  /**
+   * Send a work frame. Only a peer whose hello listed `work1` ever gets one: an older AIB refuses an unknown frame and drops the
+   * whole link, file sync included.
+   */
+  sendWork(peerId: string, frame: WorkFrame): 'sent' | 'no_link' | 'no_cap' {
+    const link = this.#links.get(peerId);
+    if (!link) return 'no_link';
+    if (!link.caps.includes(CAP_WORK)) return 'no_cap';
+    return sendText(link.ws, frame) ? 'sent' : 'no_link';
+  }
+
   /** Send a batch to a peer; false when there is no link. */
   sendBatch(peerId: string, batch: { id: string; project?: string; items: BatchItem[] }): boolean {
     const link = this.#links.get(peerId);
     return !!link && sendText(link.ws, { t: 'batch', ...batch });
+  }
+
+  #caps(): string[] {
+    return this.host.caps?.() ?? [];
   }
 
   // ---- start, stop -------------------------------------------------------------------------------------------------------------
@@ -271,7 +298,7 @@ export class LinkManager {
         resolve(result);
       };
       ws.onopen = () => {
-        sendText(ws, { t: 'hello', v: PROTOCOL, token, name: own.name, host: own.host });
+        sendText(ws, { t: 'hello', v: PROTOCOL, token, name: own.name, host: own.host, caps: this.#caps() });
       };
       ws.onerror = () => done('failed');
       ws.onclose = (event) => {
@@ -283,7 +310,7 @@ export class LinkManager {
         if (typeof event.data !== 'string' || event.data.length > MAX_HELLO_BYTES) return done('failed', CLOSE.badFrame, 'bad hello');
         const frame = parseFrame(event.data, true);
         if (!frame.ok || frame.value.t !== 'hello' || frame.value.host !== peer.host) return done('failed', CLOSE.badFrame, 'bad hello');
-        const link = this.#register(peer, ws, 'out', own.host);
+        const link = this.#register(peer, ws, 'out', own.host, frame.value.caps ?? []);
         done(link ? 'linked' : 'duplicate', link ? 0 : CLOSE.duplicate, 'duplicate');
       };
     });
@@ -321,15 +348,15 @@ export class LinkManager {
       if (!own || !this.#running) return finish(null, CLOSE.off, 'sync is off');
       this.#pending.delete(ws);
       clearTimeout(timer);
-      const link = this.#register(peer, ws, 'in', own.host);
+      const link = this.#register(peer, ws, 'in', own.host, frame.value.caps ?? []);
       if (!link) return closeSocket(ws, CLOSE.duplicate, 'duplicate');
-      sendText(ws, { t: 'hello', v: PROTOCOL, name: own.name, host: own.host });
+      sendText(ws, { t: 'hello', v: PROTOCOL, name: own.name, host: own.host, caps: this.#caps() });
     };
   }
 
   // ---- links -------------------------------------------------------------------------------------------------------------------
   /** Keep exactly one link per peer. Returns the new link, or null when the existing one keeps its place. */
-  #register(peer: Peer, ws: WebSocket, dir: Direction, ownHost: string): Link | null {
+  #register(peer: Peer, ws: WebSocket, dir: Direction, ownHost: string, caps: string[]): Link | null {
     const existing = this.#links.get(peer.id);
     if (existing) {
       const winner: Direction = ownHost < peer.host ? 'out' : 'in';
@@ -340,7 +367,7 @@ export class LinkManager {
       this.#drop(existing, CLOSE.duplicate, 'replaced');
     }
     const now = Date.now();
-    const link: Link = { peer, ws, dir, since: now, lastRx: now, timer: undefined, probe: undefined, gone: false };
+    const link: Link = { peer, ws, dir, since: now, lastRx: now, timer: undefined, probe: undefined, gone: false, caps };
     this.#links.set(peer.id, link);
     const d = this.#dialers.get(peer.id);
     if (d) {
@@ -418,6 +445,11 @@ export class LinkManager {
         break;
       case 'batch':
         this.host.onBatch?.(link.peer, frame.value);
+        break;
+      case 'work':
+        // a peer that never announced work1 (or this AIB not announcing it) gets what any unknown frame gets
+        if (!link.caps.includes(CAP_WORK) || !this.#caps().includes(CAP_WORK)) return this.#drop(link, CLOSE.badFrame, 'unknown frame');
+        this.host.onWork?.(link.peer, frame.value);
         break;
     }
   }
