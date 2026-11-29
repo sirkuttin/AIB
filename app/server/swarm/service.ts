@@ -1545,6 +1545,9 @@ export class Swarm {
             cur?.landing ? { ...cur, landing: { ...cur.landing, waitsFor: '' }, sub: { ...cur.sub!, turn: ended } } : cur
           );
         }
+        // resumed (SendMessage) and finished again in the same worktree: its new commits land like the first finish's (the entry is
+        // reset to a fresh queued landing; the landing itself skips what is in the target already)
+        if (await this.#resumedAgain(rec, h)) continue;
         // its record's call was fixed after the entry was made (parallel Agent calls: subagents/service.ts swapCalls): its own name
         const title = titleOf(rec);
         if (h.title !== title && h.state !== 'merged' && (!h.landing || h.landing.stage === 'queued')) await this.registry.patch(h.id, { title });
@@ -1620,6 +1623,22 @@ export class Swarm {
     await this.#release(h ?? ({ id: rec.id, sub: { record: rec.id } } as unknown as Helper));
   }
 
+  /** A done record that finished again after this entry took it up (it was resumed): a new landing, queued the way the first one was. */
+  async #resumedAgain(rec: SubagentRecord, h: Helper): Promise<boolean> {
+    if (h.landing || this.#working.has(h.id) || rec.state !== 'done' || rec.userHook || !rec.doneAt) return false;
+    // an entry made before sub.doneAt existed: only a record that was continued since can be a second finish
+    if (h.sub?.doneAt === undefined ? !rec.continuedAt : rec.doneAt <= h.sub.doneAt) return false;
+    if (h.sub?.doneAt === undefined && h.state !== 'merged' && h.state !== 'failed' && h.state !== 'stopped') return false;
+    if (h.state === 'done') return false;
+    log.info('swarm: subagent %s finished again after being resumed; landing its new work', h.id);
+    await this.registry.update(h.id, (cur) =>
+      cur
+        ? { ...cur, state: 'done', reason: '', landing: newLanding('merge', 'tool', this.clock()), merge: null, sub: { ...cur.sub!, doneAt: rec.doneAt, kept: [], empty: false, landScratch: false } }
+        : null
+    );
+    return true;
+  }
+
   async #adoptSubagent(rec: SubagentRecord, parent: Json, ended: string): Promise<void> {
     const title = titleOf(rec);
     const userHook = !!rec.userHook;
@@ -1637,7 +1656,7 @@ export class Swarm {
     const fresh: Helper = {
       id: rec.id,
       kind: 'subagent',
-      sub: { record: rec.id, agentType: rec.agentType, folder, userHook, turn: ended, ...(rec.agentId ? { agentId: rec.agentId } : {}) },
+      sub: { record: rec.id, agentType: rec.agentType, folder, userHook, turn: ended, ...(rec.doneAt ? { doneAt: rec.doneAt } : {}), ...(rec.agentId ? { agentId: rec.agentId } : {}) },
       title,
       project: folder,
       parent: { live: s(parent.id), lasting: rec.lasting || lasting(parent) },

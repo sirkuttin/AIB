@@ -130,6 +130,8 @@ export interface SubagentLanding {
   turn: string;
   /** P3, Activity's line per subagent: its agentId (the adapter's child session id), files it landed, and "nothing to land". */
   agentId?: string;
+  /** The record's doneAt this entry last took up (seconds): a later one means the subagent was resumed and finished again, so it lands again. */
+  doneAt?: number;
   files?: number;
   empty?: boolean;
   /**

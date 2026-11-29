@@ -1126,3 +1126,37 @@ Deno.test({
     // The distro's helper runs this same ownWorkReason over /proc (wsl/helper/subagents.ts passes `own` to landSubagentWork).
   },
 });
+
+Deno.test({
+  ...T,
+  name: 'a subagent resumed (SendMessage) after its landing lands its new commit at its second finish, and is queued while the parent works',
+  async fn() {
+    await using box = new Box();
+    const main = await box.aib.connect('claude', box.project, null, {});
+    await settle(main);
+    // a scratch page kept in its worktree keeps the worktree (and the record) after the first landing: the resumed subagent works there
+    const { id, path } = box.subagent(main.id, 'first.txt', 'one\n', 'done', { files: { 'notes.md': 'scratch\n' } });
+    await box.swarm.poll();
+    await until(() => log(box.project).includes('AIB: subagent sub 1'), 'first finish landed', 15);
+    await until(() => box.swarm.registry.get(id)?.state === 'merged' && !box.swarm.registry.get(id)?.landing, 'first landing settled', 15);
+    assert(exists(path) && readSubagents(box.state)[id], 'its worktree and record stay (kept scratch file)');
+    // the main agent resumes it: running again, a new commit, finished again
+    box.setState(id, 'running');
+    const all = readSubagents(box.state);
+    all[id] = { ...all[id], continuedAt: Date.now() / 1000 };
+    Deno.writeTextFileSync(pathOf(box.state, 'subagent-worktrees.json'), JSON.stringify({ version: 1, subagents: all }));
+    await pause(20);
+    write(path, 'second.txt', 'two\n');
+    runGit(path, 'add', 'second.txt');
+    runGit(path, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'second work');
+    const release = await holdEdit(box, main); // the parent works: the new landing must at least be queued (and so listed)
+    box.setState(id, 'done');
+    await box.swarm.poll();
+    const queued = box.swarm.registry.get(id)!;
+    assertEquals(queued.landing?.stage, 'queued', 'the second finish is queued, not dropped');
+    await release();
+    await box.swarm.poll();
+    await until(() => exists(pathOf(box.project, 'second.txt')), 'second commit landed', 15);
+    assertEquals(read(box.project, 'second.txt'), 'two\n');
+  },
+});
