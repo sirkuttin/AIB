@@ -138,6 +138,46 @@ export function forgetState(project: string): void {
   cache.delete(projectKey(project));
 }
 
+// ---- the one-time note to the main agent ------------------------------------------------------------------------------------------
+
+const toldPath = (stateDir: string) => osp.join(stateDir, 'review-told.json');
+
+function readTold(stateDir: string): string[] {
+  try {
+    const v = JSON.parse(Deno.readTextFileSync(toldPath(stateDir)));
+    return Array.isArray(v) ? v.filter((k) => typeof k === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeTold(stateDir: string, keys: string[]): void {
+  Deno.mkdirSync(stateDir, { recursive: true });
+  const tmp = toldPath(stateDir) + '.tmp';
+  Deno.writeTextFileSync(tmp, JSON.stringify(keys));
+  Deno.renameSync(tmp, toldPath(stateDir));
+}
+
+const sizeText = (bytes: number): string => bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : `${Math.round(bytes / 1024 ** 2)} MB`;
+const limitText = (mb: number): string => mb >= 1024 && mb % 1024 === 0 ? `${mb / 1024} GB` : `${mb} MB`;
+
+/**
+ * The line for the project's main chats when aib-shared has just crossed its limit, else null. Once per crossing: it is remembered
+ * (review-told.json, so a restart does not say it again) until the size is back under the limit.
+ */
+export function crossingNote(stateDir: string, project: string, state: ReviewState): string | null {
+  const key = projectKey(project);
+  const told = readTold(stateDir);
+  const was = told.includes(key);
+  if (!state.over) {
+    if (was) writeTold(stateDir, told.filter((k) => k !== key));
+    return null;
+  }
+  if (was) return null;
+  writeTold(stateDir, [...told, key]);
+  return `aib-shared is ${sizeText(state.bytes)} (limit ${limitText(state.budgetMb)}): save screenshots and videos for the user in the Review folder ($AIB_REVIEW), not aib-shared. The user can move old media with Move… in Files.`;
+}
+
 // ---- the offer and the move -----------------------------------------------------------------------------------------------------
 
 export async function reviewPlan(project: string): Promise<{ dir: string; plan: store.Plan }> {

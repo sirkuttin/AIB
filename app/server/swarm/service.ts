@@ -57,6 +57,7 @@ import {
 } from '../wsl/helpers.ts';
 import { pathOf } from '../state/paths.ts';
 import { toolRef } from '../artifacts/tool_ref.ts';
+import { crossingNote, reviewState } from '../review/service.ts';
 
 const log = getLogger('swarm');
 
@@ -134,6 +135,8 @@ export const LANDING_REMIND_S = 1800;
 export const LANDING_STUCK_S = 900;
 /** How often worktrees with no record are looked for. */
 export const STRAY_EVERY_S = 600;
+/** How often each open project's aib-shared size is looked at (review/service.ts keeps the walk itself cached for 10 minutes). */
+export const BUDGET_EVERY_S = 60;
 /** A landing that waits for the user's files to be committed is tried again this often (the files may be committed by now). */
 export const LANDING_DIRTY_RETRY_S = 300;
 /** Merge refusals a later try may not meet (git busy, the branch moving, a chat in the folder working). */
@@ -2562,6 +2565,34 @@ export class Swarm {
     if (code === 200 && made.length) log.info('swarm: took up %d subagent worktree(s) that had no record: %s', made.length, made.join(', '));
   }
 
+  /**
+   * aib-shared's size against the project's limit (owner 2026-11-28): the first time a project crosses it, its main chats each get ONE
+   * line in front of their next prompt (prompt-context: no turn is started in an idle chat), told where to save media instead.
+   * Again only after the size has been back under the limit.
+   */
+  #budgetAt = 0;
+  async #watchBudget(): Promise<void> {
+    const now = this.clock() / 1000;
+    if (this.#budgetAt && now - this.#budgetAt < BUDGET_EVERY_S) return;
+    this.#budgetAt = now;
+    const listing = obj(await this.ctx.host.liveList());
+    if (listing.instanceId === 'host-unavailable' || listing.takingOver) return;
+    const chats = (Array.isArray(listing.connections) ? listing.connections : []).map(obj)
+      .filter((c) => !c.closed && !this.isHelper(s(c.id), s(c.cwd)));
+    const projects = new Map<string, Json[]>();
+    for (const c of chats) {
+      const at = s(c.projectRoot) || s(c.cwd);
+      if (at) projects.set(at, [...(projects.get(at) ?? []), c]);
+    }
+    for (const [project, mine] of projects) {
+      try {
+        const note = crossingNote(this.ctx.stateDir, project, await reviewState(this.ctx.stateDir, project));
+        if (!note) continue;
+        for (const c of mine) await this.ctx.host.liveCall('prompt-context', { id: s(c.id), line: note }).catch(() => [500, null]);
+      } catch { /* a WSL distro that is not running, a folder that is gone: looked at again next time */ }
+    }
+  }
+
   poll(): Promise<void> {
     if (this.#busy) return this.#busy;
     const run = this.#poll().catch((error) =>
@@ -2583,6 +2614,7 @@ export class Swarm {
       h.kind === 'subagent'
         ? !!h.landing || h.notes.some((n) => !n.delivered)
         : (h.state !== 'failed' && h.state !== 'discarded') || h.notes.some((n) => !n.delivered) || h.reports.some((r) => !r.delivered) || !!h.landing;
+    await this.#watchBudget().catch((error) => log.info('swarm: looking at aib-shared sizes failed (%s)', error instanceof Error ? error.message : error));
     await this.#adoptStrays().catch((error) => log.info('swarm: looking for worktrees with no record failed (%s)', error instanceof Error ? error.message : error));
     const subs = Object.values(readSubagents(this.ctx.stateDir));
     if (!subs.length && !this.registry.all().some(pending)) return;

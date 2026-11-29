@@ -428,3 +428,39 @@ test('decision 6: "Remove AIB\'s data from my repos" is found by uninstall and c
   assert.ok(ids('worktrees').includes('repo-cleanup'));
   assert.equal(S.INDEX.find((e) => e.id === 'repo-cleanup').section, 'server');
 });
+
+// ---- the aib-shared size limit row (Defaults > Per project) -------------------------------------------------------------
+test('aib-shared limit: a blank value is the default, a whole number of MB is kept, anything else is refused', () => {
+  assert.equal(S.parseSharedLimit(''), null);
+  assert.equal(S.parseSharedLimit('   '), null);
+  assert.equal(S.parseSharedLimit(' 750 '), 750);
+  for (const bad of ['0', '-5', '1.5', '2 GB', 'lots', '99999999999']) assert.equal(S.parseSharedLimit(bad), undefined, bad);
+  assert.equal(S.sharedLimitHint({ bytes: 4.9e9, over: true }), 'aib-shared is 4.9 GB, over the limit.');
+  assert.equal(S.sharedLimitHint({ bytes: 3e6, over: false, truncated: true }), 'aib-shared is at least 3 MB.');
+  assert.equal(S.sharedLimitHint(null), '');
+  assert.ok(S.filterIndex(S.INDEX, 'aib-shared').some((e) => e.id === 'default-projects'), 'found by search');
+});
+
+test('aib-shared limit: saving posts the budget op to the review route (blank = null) and refuses bad text without posting', async () => {
+  const calls = wired(payload());
+  await S.load();
+  const sent = [];
+  S._state.host.post = async (name, body) => {
+    sent.push([name, body]);
+    return { budgetMb: body.mb === null ? 500 : body.mb, over: body.mb !== null && body.mb < 4, bytes: 4e6 };
+  };
+  const a = await S.saveSharedLimit('C:/Repos/App', '2');
+  assert.deepEqual([a.budgetMb, a.over], [2, true], 'the warning appears');
+  const b = await S.saveSharedLimit('C:/Repos/App', '10');
+  assert.deepEqual([b.budgetMb, b.over], [10, false], 'and goes');
+  const c = await S.saveSharedLimit('C:/Repos/App', '');
+  assert.equal(c.budgetMb, 500);
+  assert.deepEqual(sent, [
+    ['review', { project: 'C:/Repos/App', op: 'budget', mb: 2 }],
+    ['review', { project: 'C:/Repos/App', op: 'budget', mb: 10 }],
+    ['review', { project: 'C:/Repos/App', op: 'budget', mb: null }],
+  ]);
+  await assert.rejects(() => S.saveSharedLimit('C:/Repos/App', 'lots'), /whole number of MB/);
+  assert.equal(sent.length, 3);
+  assert.deepEqual(calls.post, [], 'the settings file is untouched');
+});

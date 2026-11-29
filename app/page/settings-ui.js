@@ -175,7 +175,7 @@
       id: 'default-projects',
       section: 'defaults',
       label: 'Defaults per project',
-      keywords: ['project', 'folder', 'agent', 'model', 'mode', 'remember', 'last used'],
+      keywords: ['project', 'folder', 'agent', 'model', 'mode', 'remember', 'last used', 'aib-shared', 'size', 'limit', 'review', 'budget'],
     },
     {
       id: 'tool-servers',
@@ -1919,6 +1919,69 @@
       sel.className = 'st-add-project';
       box.append(sel);
     } else if (!withDefaults.length) box.append(note('No projects yet. Add one with + above the chat list.'));
+    renderSharedLimit(box, projects);
+  }
+
+  // ---- the aib-shared size limit (server review/service.ts; the Files tab warns when aib-shared is over it) --------------
+  const SHARED_DEFAULT_MB = 500;
+  /** The typed limit in MB: '' is the default (null), a whole number of MB is kept, anything else is refused (undefined). */
+  function parseSharedLimit(text) {
+    const t = String(text == null ? '' : text).trim();
+    if (!t) return null;
+    if (!/^\d+$/.test(t)) return undefined;
+    const n = Number(t);
+    return n >= 1 && n <= 10000000 ? n : undefined;
+  }
+  function sharedLimitHint(state) {
+    if (!state || typeof state.bytes !== 'number') return '';
+    const size = state.bytes >= 1e9 ? (state.bytes / 1e9).toFixed(1) + ' GB' : Math.max(1, Math.round(state.bytes / 1e6)) + ' MB';
+    return 'aib-shared is ' + (state.truncated ? 'at least ' : '') + size + (state.over ? ', over the limit.' : '.');
+  }
+  /** Saves one project's limit through the review route; resolves with the project's new state (budgetMb, over). */
+  function saveSharedLimit(project, text) {
+    const mb = parseSharedLimit(text);
+    if (mb === undefined) return Promise.reject(new Error('Use a whole number of MB, or leave it empty for ' + SHARED_DEFAULT_MB + ' MB.'));
+    return Promise.resolve(S.host.post('review', { project, op: 'budget', mb }));
+  }
+  function renderSharedLimit(box, projects) {
+    if (!projects.length || !S.host || !S.host.get) return;
+    const sel = select(
+      projects.map((p) => [p.path, p.name]),
+      projects[0].path,
+      () => load(),
+      'Project for the aib-shared size limit',
+    );
+    const input = el('input');
+    input.type = 'text';
+    input.inputMode = 'numeric';
+    input.placeholder = String(SHARED_DEFAULT_MB);
+    input.setAttribute('aria-label', 'aib-shared size limit in MB');
+    input.className = 'st-shared-limit';
+    const hint = el('span', '', 'st-hint');
+    const set = (state) => {
+      input.value = state && state.budgetMb !== SHARED_DEFAULT_MB ? String(state.budgetMb) : '';
+      hint.textContent = sharedLimitHint(state);
+    };
+    function load() {
+      hint.textContent = '';
+      return Promise.resolve(S.host.get('/api/live/review', { project: sel.value }))
+        .then(set)
+        .catch(() => {
+          hint.textContent = '';
+        });
+    }
+    input.addEventListener('change', () => {
+      saveSharedLimit(sel.value, input.value)
+        .then(set)
+        .catch((e) => {
+          hint.textContent = (e && e.message) || 'Could not save the limit';
+        });
+    });
+    const row = field('aib-shared size limit (MB)', input, 'Files warns when a project’s aib-shared is bigger than this. Empty: ' + SHARED_DEFAULT_MB + ' MB.');
+    const line = el('div', null, 'st-line');
+    line.append(el('strong', 'aib-shared size limit', 'st-line-name'), field('Project', sel), row, hint);
+    box.append(line);
+    load();
   }
 
   // ---- Notifications / Editors / Keyboard / Appearance ----------------------------------------------------------
@@ -3330,6 +3393,9 @@
     SECTIONS,
     INDEX,
     serverRestartText,
+    parseSharedLimit,
+    sharedLimitHint,
+    saveSharedLimit,
     _state: S,
   };
   root.AgentSettingsUI = api;
