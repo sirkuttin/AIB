@@ -287,7 +287,7 @@
   // folder or docs/ is listed again.
   function docsOf(scope) {
     const D = DL();
-    if (!D || !scope || scope.root === 'outside' || scope.root === 'project') return null;
+    if (!D || !scope || scope.root === 'outside' || scope.root === 'project' || scope.root === 'review') return null;
     const now = D.cached(scope.id, scope.root);
     if (!now) loadDocs(scope, false);
     if (!now || scope.root !== 'chat') return now;
@@ -308,7 +308,7 @@
   }
   function loadDocs(scope, force) {
     const D = DL();
-    if (!D || !scope || scope.root === 'outside' || scope.root === 'project') return Promise.resolve([]);
+    if (!D || !scope || scope.root === 'outside' || scope.root === 'project' || scope.root === 'review') return Promise.resolve([]);
     // A chat's copy lists the project's docs, which are in the main folder: asked again together (docsOf merges them).
     const both = scope.root === 'chat' ? D.listFor(scope.id, 'main', force) : Promise.resolve();
     return Promise.all([D.listFor(scope.id, scope.root, force), both]).then(([docs]) => {
@@ -457,6 +457,127 @@
     };
     localTimer = (root.setTimeout || setTimeout)(tick, LOCAL_POLL_MS);
     if (localTimer && localTimer.unref) localTimer.unref();
+  }
+  // ---- aib-shared budget and Move to Review (server review/service.ts; work together phase P1a) -----------------------------
+  // The size is asked about at most every 10 minutes per project (the server caches it too). Over budget: a pill and Move… on the
+  // aib-shared row. Move… opens the offer under the tree: what moves and what stays; Move to Review or Not now. Nothing is deleted.
+  const BUDGET_MS = 10 * 60 * 1000;
+  const budget = { path: '', at: 0, state: null, loading: false, offer: null, busy: false, note: '' };
+  const bytesText = (n) => (n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n >= 1e6 ? Math.round(n / 1e6) + ' MB' : Math.max(1, Math.round(n / 1e3)) + ' KB');
+  const countText = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  function loadBudget(force) {
+    const p = projectPathNow();
+    if (!host || !host.getJson || !p) return;
+    if (budget.path !== p) Object.assign(budget, { path: p, at: 0, state: null, offer: null, note: '' });
+    if (budget.loading || (!force && budget.at && Date.now() - budget.at < BUDGET_MS)) return;
+    budget.loading = true;
+    budget.at = Date.now();
+    Promise.resolve()
+      .then(() => host.getJson('/api/live/review', { project: p }))
+      .then((s) => {
+        if (budget.path === p && s && typeof s.bytes === 'number') budget.state = s;
+      })
+      .catch(() => {})
+      .then(() => {
+        budget.loading = false;
+        paint();
+      });
+  }
+  function openOffer() {
+    const p = budget.path;
+    if (!host || !p || budget.busy) return;
+    budget.busy = true;
+    budget.note = 'Looking at what would move…';
+    paint();
+    Promise.resolve()
+      .then(() => host.getJson('/api/live/review', { project: p, plan: '1' }))
+      .then((s) => {
+        if (budget.path !== p) return;
+        budget.state = s;
+        budget.offer = s.plan || null;
+        budget.note = '';
+      })
+      .catch((e) => {
+        budget.note = (e && e.message) || 'Could not look at aib-shared';
+      })
+      .then(() => {
+        budget.busy = false;
+        paint();
+      });
+  }
+  function reviewPost(body, doing, done) {
+    const p = budget.path;
+    if (!host || !p || budget.busy) return;
+    budget.busy = true;
+    budget.note = doing;
+    paint();
+    Promise.resolve()
+      .then(() => host.post('review', Object.assign({ project: p }, body)))
+      .then((r) => {
+        budget.offer = null;
+        if (r && r.state) budget.state = r.state;
+        budget.note = done(r || {});
+        budget.at = Date.now();
+        exists.clear();
+        for (const t of trees.values()) t.cache = {};
+        for (const s of [currentScope()]) if (s) listDir(s, '');
+      })
+      .catch((e) => {
+        budget.note = (e && e.message) || 'That did not work';
+      })
+      .then(() => {
+        budget.busy = false;
+        paint();
+      });
+  }
+  function paintOffer() {
+    const box = els && els.offer;
+    if (!box) return;
+    const s = budget.state, o = budget.offer, last = s && s.moves && s.moves[0];
+    box.replaceChildren();
+    box.hidden = !(o || budget.note || last);
+    if (box.hidden) return;
+    if (o) {
+      const top = Object.keys(o.byFolder || {})
+        .sort((a, b) => o.byFolder[b].bytes - o.byFolder[a].bytes)
+        .slice(0, 3)
+        .map((k) => (k || 'top level') + ' ' + countText(o.byFolder[k].files));
+      const types = Object.keys(o.byType || {})
+        .sort((a, b) => o.byType[b].files - o.byType[a].files)
+        .slice(0, 4)
+        .map((k) => countText(o.byType[k].files) + ' ' + k.toUpperCase());
+      box.append(
+        el('b', o.moves ? 'Moves ' + countText(o.moves) + ' files, ' + bytesText(o.moveBytes) : 'Nothing to move', 'fx-offer-h'),
+        el('span', (types.length ? types.join(', ') + '. ' : '') + (top.length ? 'From ' + top.join(', ') + '. ' : '') +
+          'Stays: ' + countText(o.stays) + ' files, ' + bytesText(o.stayBytes) + ' (notes, briefs, data). Files changed in the last 24 hours stay. Nothing is deleted.', 'fx-offer-t'),
+      );
+      const row = el('div', null, 'fx-offer-row');
+      if (o.moves) {
+        const go = btn('Move to Review', 'fx-offer-go', 'Move these files into the project\'s Review folder, keeping their paths');
+        go.onclick = () =>
+          reviewPost({ op: 'move' }, 'Moving to Review…', (r) =>
+            'Moved ' + countText(r.moved || 0) + ' files (' + bytesText(r.bytes || 0) + ') to Review' + (r.failed && r.failed.length ? '; ' + r.failed.length + ' stayed' : ''));
+        row.append(go);
+      }
+      const no = btn('Not now', 'fx-offer-no');
+      no.onclick = () => {
+        budget.offer = null;
+        paint();
+      };
+      row.append(no);
+      box.append(row);
+      return;
+    }
+    if (budget.note) box.append(el('span', budget.note, 'fx-offer-t'));
+    if (last && !budget.busy) {
+      const row = el('div', null, 'fx-offer-row');
+      const back = btn('Move back', 'fx-offer-back',
+        'Puts all ' + countText(last.files) + ' files (' + bytesText(last.bytes) + ') back in aib-shared where they were. Offered for 30 days.');
+      back.onclick = () =>
+        reviewPost({ op: 'undo', id: last.id }, 'Moving back…', (r) => 'Put back ' + countText(r.restored || 0) + ' files' + (r.skipped && r.skipped.length ? '; ' + r.skipped.length + ' stayed in Review' : ''));
+      row.append(el('span', 'Last move: ' + countText(last.files) + ' files, ' + bytesText(last.bytes) + ' in Review', 'fx-offer-t'), back);
+      box.append(row);
+    }
   }
   // "Git exclude" (owner decision 3): applied at once; the foot offers Undo for 10 s. A refusal is said in the foot too.
   const UNDO_MS = 10000;
@@ -786,9 +907,11 @@
     undoBtn.hidden = true;
     undoBtn.onclick = () => undoExclude();
     foot.append(footText, undoBtn, ignoredBtn);
-    pane.append(scopeRow, filterRow, tree, foot);
+    const offer = el('div', null, 'fx-offer');
+    offer.hidden = true;
+    pane.append(scopeRow, filterRow, tree, offer, foot);
     list.after(pane);
-    els = { sw, chatsBtn, chatsN, filesBtn, pane, scopeBtn, filter, changed, tree, footText, ignoredBtn, undoBtn };
+    els = { sw, chatsBtn, chatsN, filesBtn, pane, scopeBtn, filter, changed, tree, offer, footText, ignoredBtn, undoBtn };
     const span = find.querySelector('span');
     if (span) span.textContent = 'Find chat or file…';
     find.setAttribute('aria-label', 'Find chat or file, Ctrl+K');
@@ -818,7 +941,7 @@
         artifacts: arts,
         showIgnored,
         docs,
-        newDoc: !!DL() && scope.root !== 'outside' && scope.root !== 'project',
+        newDoc: !!DL() && scope.root !== 'outside' && scope.root !== 'project' && scope.root !== 'review',
         localNote: F().localNote(t.lo),
       });
     return { rows, scope, tree: t, changes };
@@ -884,6 +1007,8 @@
     els.footText.classList.toggle('fx-foot-err', !!(footNote && footNote.error));
     els.footText.title = footNote ? footNote.tip || footNote.text : '';
     els.undoBtn.hidden = !(footNote && footNote.undo);
+    if (rows.some((r) => r.sharedFolder) || (budget.state && budget.state.moves.length)) loadBudget(false);
+    paintOffer();
   }
   function rowNode(r, scope) {
     if (r.kind === 'doc') return docRowNode(r, scope);
@@ -947,6 +1072,20 @@
     if (r.ignored) n.append(el('span', 'ignored', 'fx-tag'));
     // the pill only on the entry itself (a folder or file marked local only), not on every file inside it
     if (r.local && !F().isLocalRel(lo, F().dirOf(r.path))) n.append(el('span', 'local only', 'fx-local'));
+    // aib-shared over its budget: always-visible pill and a Move… button (the offer shows what moves first; nothing moves unasked)
+    if (r.sharedFolder && budget.state && budget.state.over) {
+      const b = budget.state, size = bytesText(b.bytes) + (b.truncated ? '+' : '');
+      const tag = el('span', size, 'fx-tag fx-tag-warn');
+      tag.title = 'aib-shared is ' + size + ', over its ' + b.budgetMb + ' MB budget';
+      const mv = btn('Move…', 'fx-sharedmove', 'aib-shared is ' + size + ', over its ' + b.budgetMb + ' MB budget. Move review images and videos to Review (preview first)');
+      mv.dataset.act = 'review-move';
+      mv.tabIndex = -1;
+      mv.onclick = (e) => {
+        e.stopPropagation();
+        openOffer();
+      };
+      n.append(tag, mv);
+    }
     if (r.localWarn) n.append(el('span', 'not ignored', 'fx-tag fx-tag-warn'));
     if (r.docsFolder && (r.docCount || r.changed)) {
       // "3 docs · 1 changed": the doc count muted, the changed part in the usual colour
@@ -3214,7 +3353,7 @@
     if (!scope || !q) return Promise.resolve({ scope, matches: [] });
     return Promise.all([
       host.getJson('/api/live/files/search', Object.assign(F().scopeArgs(scope), { q })),
-      DL() && scope.root !== 'project' ? DL().listFor(scope.id, scope.root) : Promise.resolve([]),
+      DL() && scope.root !== 'project' && scope.root !== 'review' ? DL().listFor(scope.id, scope.root) : Promise.resolve([]),
     ]).then(([r]) => ({ scope, matches: withoutDocFiles(scope, (r && r.matches) || []) }));
   }
 

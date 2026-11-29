@@ -102,6 +102,7 @@ function setup(o) {
       const name = q.path.split(/[\\/]/).pop();
       return Object.assign({ path: q.path, abs: q.path, name, size: 12, binary: false, tooBig: false, image: false, page: false, text: q.peek ? null : 'x = 1\n', lines: 1, viewUrl: '' }, r);
     }
+    if (path === '/api/live/review') return opts.review ? opts.review(q) : {};
     if (path === '/api/live/artifacts') return { artifacts: (opts.arts || {})[q.conversationId] || [] };
     if (path === '/api/live/artifacts/by-source') return { artifact: opts.bySource ? opts.bySource(JSON.parse(q.paths), q.conversationId) : null };
     return {};
@@ -319,7 +320,7 @@ test('scope follows the open chat (its own copy when it has one); the menu lists
   btn.click();
   const menu = t.shell.body.querySelector('.fx-menu');
   const items = menu.querySelectorAll('.fx-menu-it').map((b) => b.textContent);
-  assert.deepEqual(items, ['\u2713Title w1This chat \u00b7 claude/feat', 'Main folderC:/work/alpha', 'Clean up CSVcodex/importer', '\u2713Follow the open chat']);
+  assert.deepEqual(items, ['\u2713Title w1This chat \u00b7 claude/feat', 'Main folderC:/work/alpha', 'Clean up CSVcodex/importer', 'ReviewPictures and videos agents saved for you', '\u2713Follow the open chat']);
   menu.querySelectorAll('.fx-menu-it')[1].click();
   await flush();
   const st = t.FU._state();
@@ -1391,4 +1392,87 @@ test('a WSL project: a chat in its own copy says so on the scope pill (no "works
   t.shell.body.querySelector('.fx-menu').querySelectorAll('.fx-menu-it')[1].click(); // Main folder
   await flush();
   assert.match(t.shell.body.querySelector('.fx-scope').title, /^The project folder\nUbuntu: /);
+});
+
+// ---- aib-shared budget and Move to Review (work together P1a) ----------------------------------------------------------------
+const REVIEW_STATE = { dir: 'C:\state\review\alpha-1', bytes: 4.9e9, files: 9251, truncated: false, budgetMb: 500, over: true, checkedAt: 1, moves: [] };
+const REVIEW_PLAN = {
+  moves: 6814, moveBytes: 4.9e9, stays: 2437, stayBytes: 15e6, truncated: false,
+  byType: { png: { files: 6769, bytes: 3e9 }, gif: { files: 29, bytes: 1e8 }, mp4: { files: 16, bytes: 1.8e9 } },
+  byFolder: { review: { files: 6814, bytes: 4.9e9 } },
+  oldest: [],
+};
+
+test('Files: aib-shared over its budget shows a warning pill and Move…; under budget it shows neither', async () => {
+  const under = setup({ listing: LOCAL_LISTING, localOnly: LOCAL, review: () => Object.assign({}, REVIEW_STATE, { bytes: 15e6, over: false }) });
+  under.FU.setMode('files');
+  await flush();
+  await flush();
+  assert.equal(rowOf(under, 'aib-shared').querySelector('.fx-tag-warn'), null);
+  assert.equal(rowOf(under, 'aib-shared').querySelector('.fx-sharedmove'), null);
+  const t = setup({ listing: LOCAL_LISTING, localOnly: LOCAL, review: () => REVIEW_STATE });
+  t.FU.setMode('files');
+  await flush();
+  await flush();
+  const row = rowOf(t, 'aib-shared');
+  assert.equal(row.querySelector('.fx-tag-warn').textContent, '4.9 GB');
+  assert.ok(row.querySelector('.fx-tag-warn').title.includes('over its 500 MB budget'));
+  assert.ok(row.querySelector('.fx-sharedmove'));
+  assert.equal(t.calls.filter((c) => c.path === '/api/live/review').length, 1, 'asked once, not on every redraw');
+  assert.equal(t.calls.find((c) => c.path === '/api/live/review').q.project, 'C:/work/alpha');
+});
+
+test('Files: Move… shows what moves and what stays; nothing is posted until Move to Review; Not now closes it', async () => {
+  const t = setup({ listing: LOCAL_LISTING, localOnly: LOCAL, review: (q) => (q.plan ? Object.assign({}, REVIEW_STATE, { plan: REVIEW_PLAN }) : REVIEW_STATE) });
+  t.FU.setMode('files');
+  await flush();
+  await flush();
+  rowOf(t, 'aib-shared').querySelector('.fx-sharedmove').click();
+  await flush();
+  await flush();
+  const offer = t.shell.body.querySelector('.fx-offer');
+  assert.equal(offer.hidden, false);
+  assert.ok(offer.textContent.includes('Moves 6,814 files, 4.9 GB'), offer.textContent);
+  assert.ok(offer.textContent.includes('Stays: 2,437 files, 15 MB'), offer.textContent);
+  assert.ok(offer.textContent.includes('Nothing is deleted'));
+  assert.deepEqual(t.posts, []);
+  offer.querySelector('.fx-offer-no').click();
+  await flush();
+  assert.equal(t.shell.body.querySelector('.fx-offer').hidden, true);
+  assert.deepEqual(t.posts, []);
+});
+
+test('Files: Move to Review posts the move once; afterwards a Move back button stays visible and posts the undo', async () => {
+  const done = { moved: 6814, bytes: 4.9e9, failed: [], state: Object.assign({}, REVIEW_STATE, { bytes: 15e6, over: false, moves: [{ id: 'ab12cd34', folder: 'aib-shared-2026-11-28', at: 5, files: 6814, bytes: 4.9e9 }] }) };
+  const t = setup({
+    listing: LOCAL_LISTING,
+    localOnly: LOCAL,
+    review: (q) => (q.plan ? Object.assign({}, REVIEW_STATE, { plan: REVIEW_PLAN }) : REVIEW_STATE),
+    post: async (path, body) => (body.op === 'move' ? done : { restored: 6814, skipped: [], state: Object.assign({}, REVIEW_STATE, { over: true }) }),
+  });
+  t.FU.setMode('files');
+  await flush();
+  await flush();
+  rowOf(t, 'aib-shared').querySelector('.fx-sharedmove').click();
+  await flush();
+  await flush();
+  t.shell.body.querySelector('.fx-offer-go').click();
+  await flush();
+  await flush();
+  assert.deepEqual(t.posts.map((p) => [p.path, p.body.op, p.body.project]), [['review', 'move', 'C:/work/alpha']]);
+  assert.equal(rowOf(t, 'aib-shared').querySelector('.fx-sharedmove'), null, 'under budget again');
+  const offer = t.shell.body.querySelector('.fx-offer');
+  assert.ok(offer.textContent.includes('Moved 6,814 files (4.9 GB) to Review'), offer.textContent);
+  offer.querySelector('.fx-offer-back').click();
+  await flush();
+  await flush();
+  assert.deepEqual(t.posts.map((p) => [p.body.op, p.body.id]).slice(1), [['undo', 'ab12cd34']]);
+});
+
+test('Files: the scope menu offers Review, and its requests name the project, not a chat', () => {
+  const menu = FS.scopeMenu(null, 'C:/work/alpha', [], null, true);
+  const r = menu.find((m) => m.text === 'Review');
+  assert.ok(r, 'a Review entry');
+  assert.deepEqual(FS.scopeArgs(r.scope), { root: 'review', project: 'C:/work/alpha' });
+  assert.deepEqual(FS.scopeLabel(r.scope), { lbl: 'Folder', name: 'Review' });
 });

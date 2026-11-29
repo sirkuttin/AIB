@@ -55,6 +55,7 @@ export const allowMethods = {
       project: this.projectRoot || this.cwd,
       scratch: this.scratchDir,
       stateDir: this.allowGate?.stateDir ?? null,
+      review: this.reviewDir,
       ...(this.swarm?.role === 'helper' && this.worktree ? { helper: { testCmd: this.helperTestCmd() } } : {}),
     };
   },

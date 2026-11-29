@@ -1011,3 +1011,53 @@ a.doc-chip.gone {
   display: flex;
   gap: 8px;
 }
+
+/* aib-shared over its budget (files-ui.js): the Move… button on its row, and the offer under the tree (what moves, what stays) */
+.fx-sharedmove {
+  flex: none;
+  min-height: 28px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--link);
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: var(--link-underline);
+}
+.fx-offer {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 -8px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-2);
+}
+.fx-offer[hidden] {
+  display: none;
+}
+.fx-offer-h {
+  color: var(--text);
+  font-weight: 600;
+}
+.fx-offer-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.fx-offer-row .fx-offer-t {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.fx-offer-go,
+.fx-offer-no,
+.fx-offer-back {
+  flex: none;
+  min-height: 28px;
+  font-size: 12px;
+}

@@ -35,6 +35,7 @@ import { bundledClaudeCli, bundledCodexCli, findCodexCli } from '../../agents/si
 import { installMethods } from './agent_install.ts';
 import { docsMethods } from './docs.ts';
 import { pcsyncMethods } from './pcsync.ts';
+import { reviewMethods } from './review.ts';
 import { docRows } from '../../docs/rows.ts';
 import { bgtaskMethods } from './bgtasks.ts';
 import { type EnvMode, envPrereqs, type PrereqDeps } from './prereqs.ts';
@@ -232,6 +233,7 @@ export function makeMethods(ctx: HelperContext): Handlers {
   const methods = {
     ...phaseOne(ctx),
     ...docsMethods(ctx), // the docs' file work in the project's aib-docs/ (helper/docs.ts)
+    ...reviewMethods({ home: async () => (await ctx.env()).home }), // the Review store and the aib-shared budget (helper/review.ts)
     ...pcsyncMethods(), // sync between PCs: the file work in a project's aib-shared/ and aib-docs/ (helper/pcsync.ts)
     ...toolServerMethods(ctx), // the MCP servers the distro's agents name in their config files (read only) and the chat files Gemini and Qwen need (helper/toolservers.ts)
     ...editorMethods(ctx), // the file editor's reads and atomic saves of a WSL project's files (helper/editor.ts)

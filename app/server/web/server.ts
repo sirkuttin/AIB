@@ -45,6 +45,7 @@ import { AddedProjects } from '../desktop/added_projects.ts';
 import { moveDesktopPort } from '../desktop/window.ts';
 import { portFree } from '../remote/port.ts';
 import { filesRoutes } from './files_routes.ts';
+import { reviewRoutes } from './review_routes.ts';
 import { DOCS_SOCKET, docsRoutes, docsSocket } from './docs_routes.ts';
 import { FILES_SOCKET, filesSocket, liveFilesRoutes } from './live_files_routes.ts';
 import { LiveFiles } from '../files/live_files.ts';
@@ -440,6 +441,12 @@ export class WebServer {
       });
     }
     for (const [key, handler] of filesRoutes()) {
+      this.native.set(key, async (c, url, body, request, principal) => {
+        const [status, payload] = await handler(c, url, body, request, principal);
+        return this.json(status, payload);
+      });
+    }
+    for (const [key, handler] of reviewRoutes()) {
       this.native.set(key, async (c, url, body, request, principal) => {
         const [status, payload] = await handler(c, url, body, request, principal);
         return this.json(status, payload);

@@ -205,6 +205,15 @@ export interface HelperMethods {
    */
   'docs.fs': { params: { ops: DocFsOp[] }; result: { results: Record<string, unknown>[] } };
   /**
+   * The Review store and the aib-shared budget of a WSL project (helper/review.ts runs review/store.ts natively in the distro; Windows
+   * side review/service.ts). `dir` is the Linux folder of the project's Review store (`~/.local/share/aib/review/<id>`).
+   */
+  'review.root': { params: { project: string }; result: { dir: string } };
+  'review.state': { params: { project: string }; result: { dir: string; measure: { bytes: number; files: number; truncated: boolean; at: number }; moves: ReviewMoveInfo[] } };
+  'review.plan': { params: { project: string }; result: { dir: string; plan: Record<string, unknown> } };
+  'review.move': { params: { project: string }; result: { dir: string; id: string; folder: string; moved: number; bytes: number; failed: { rel: string; why: string }[] } };
+  'review.undo': { params: { project: string; id: string }; result: { restored: number; bytes: number; skipped: { rel: string; why: string }[] } };
+  /**
    * The sync between PCs' file work of a WSL project (helper/pcsync.ts runs pcsync/diskops.ts natively; Windows side wsl/pcsync.ts). One
    * batch of ops on the project's aib-shared/ or aib-docs/ (`area`): walk (one listing, links never followed), hash, read (chunked),
    * tmpWrite + install (an atomic write: a temp file, then a rename in the distro), deleteFile and bin ops (the bin is in the repo's
@@ -685,6 +694,15 @@ export interface BridgePreamble {
 export const WSL_ROOT_DIR = '.aib-server'; // tests override with the AIB_WSL_ROOT env var (an absolute Linux path)
 
 /** What AIB takes in a distro (design section 13, GET /api/live/wsl/aib `usage`). Sizes are disk use in bytes. */
+/** One move of aib-shared's media into the Review store that can still be put back (review/store.ts Journal). */
+export interface ReviewMoveInfo {
+  id: string;
+  folder: string;
+  at: number;
+  files: number;
+  bytes: number;
+}
+
 export interface AibUsage {
   root: string;
   totalBytes: number;

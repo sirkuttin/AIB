@@ -82,6 +82,8 @@ export interface MatchContext {
   project: string;
   scratch: string | null;
   stateDir: string | null;
+  /** The project's Review store (review/store.ts), inside the state folder: naming it is no "AIB's data folder". */
+  review?: string | null;
   /** Time limit in ms (default 150). */
   limitMs?: number;
   /** What the agent's own settings say (agent_config.ts): its ask rules and a risky env block. */
@@ -424,6 +426,7 @@ function partContext(ctx: MatchContext, cwd: string, shell: 'bash' | 'pwsh'): Pa
     shell,
     scratch: ctx.scratch,
     stateDir: ctx.stateDir,
+    ...(ctx.review ? { review: ctx.review } : {}),
     ...(ctx.linux ? { ops: ctx.linux } : {}),
     ...(ctx.helper ? { helper: true } : {}),
   };

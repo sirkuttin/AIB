@@ -16,6 +16,8 @@ export interface PartContext {
   scratch: string | null;
   /** AIB's state folder: never touched by a rule. */
   stateDir: string | null;
+  /** This project's Review store (inside the state folder; review/store.ts): the one place there an agent may name. */
+  review?: string | null;
   /** The path rules (absent: this PC's own, WIN_OPS; a WSL chat: its LinuxView). */
   ops?: PathOps;
   /** A helper chat in its own worktree (swarm): the worktree's own path (under AIB's data folder) is not "AIB's data folder". */
@@ -715,7 +717,7 @@ export function neverPart(part: Part, ctx: PartContext): Never | null {
     }
     if (ctx.stateDir && /[\\/]/.test(a)) {
       const real = realish(a, ctx.cwd);
-      if (real && inside(real, ctx.stateDir) && !inside(real, ctx.root) && !(ctx.scratch && inside(real, ctx.scratch))) {
+      if (real && inside(real, ctx.stateDir) && !inside(real, ctx.root) && !(ctx.scratch && inside(real, ctx.scratch)) && !(ctx.review && inside(real, ctx.review))) {
         return floor("AIB's data folder");
       }
     }

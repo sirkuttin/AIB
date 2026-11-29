@@ -150,7 +150,7 @@ Deno.test({
     assert(!runGit(c.cwd, 'status', '--porcelain', '--untracked-files=all').includes('aib-shared'), 'git shows nothing of it');
     const made = host.received('session/new');
     assertEquals(made.length, 1);
-    assertEquals(made[0].additionalDirectories, [sharedDir, c.scratchDir], 'and the scratch folder of the chat (allow rules), outside the worktree');
+    assertEquals(made[0].additionalDirectories, [sharedDir, c.scratchDir, c.reviewDir], 'and the scratch folder of the chat (allow rules), outside the worktree, and the Review folder of the project');
     assert(systemTexts(made[0]).some((t) => t.includes('House rules from AIB') && t.includes(c.scratchDir!)), 'the brief has the literal scratch path');
     const note = systemTexts(made[0]).at(-1)!;
     assertEquals(note, SHARED_FOLDER_PROMPT);
@@ -162,7 +162,7 @@ Deno.test({
     await until(() => reopened.ready, 'the chat is reopened', 30);
     const loaded = host.received('session/load');
     assertEquals(loaded.length, 1);
-    assertEquals(loaded[0].additionalDirectories, [sharedDir, reopened.scratchDir], 'session/load carries the grant too');
+    assertEquals(loaded[0].additionalDirectories, [sharedDir, reopened.scratchDir, reopened.reviewDir], 'session/load carries the grant too');
     assertEquals(systemTexts(loaded[0]).at(-1), SHARED_FOLDER_PROMPT);
     assert(Deno.lstatSync(join(reopened.cwd, 'aib-shared')).isSymlink, 'the reused copy keeps its link');
   },
@@ -185,7 +185,7 @@ Deno.test({
     await until(() => c.ready, 'the chat is ready', 30);
     assertEquals(c.worktree, null);
     const second = host.received('session/new')[1];
-    assertEquals(second.additionalDirectories, [c.scratchDir], 'only the scratch folder (allow rules)');
+    assertEquals(second.additionalDirectories, [c.scratchDir, c.reviewDir], 'only the scratch and Review folders');
     assertEquals(systemTexts(second).at(-1), SHARED_FOLDER_PROMPT);
   },
 });
@@ -204,8 +204,8 @@ Deno.test({
     await until(() => c.ready, 'the chat is ready', 30);
     assertEquals(host.exclude(), before, 'the exclude file is untouched');
     const params = host.received('session/new')[0];
-    assertEquals(params.additionalDirectories, [c.scratchDir], 'only the scratch folder (allow rules)');
-    assert(!systemTexts(params).some((t) => t.includes('aib-shared')), JSON.stringify(systemTexts(params)));
+    assertEquals(params.additionalDirectories, [c.scratchDir, c.reviewDir], 'only the scratch and Review folders');
+    assert(!systemTexts(params).filter((t) => !t.includes('$AIB_REVIEW')).some((t) => t.includes('aib-shared')), JSON.stringify(systemTexts(params)));
     assertEquals(c.localOnly, null);
   },
 });

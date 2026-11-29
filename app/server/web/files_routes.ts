@@ -67,6 +67,7 @@ import { WslHelperError, type WslHost } from "../wsl/contract.ts";
 import { refOf } from "../platform/location.ts";
 import { wslFiles, wslLocalPost, wslRoutes, wslViewUrl } from "./wsl_routes.ts";
 import { wslRecord } from "../wsl/worktrees.ts";
+import { reviewDirOf } from "../review/service.ts";
 
 type Reply = [number, unknown];
 type Handler = (
@@ -92,6 +93,18 @@ export async function rootFor(
   ctx: WebContext,
   args: Record<string, string[]>,
 ): Promise<string | Reply> {
+  // `root=review&project=<folder>`: the project's Review store (review/service.ts), outside the project; shown like any folder
+  if (one(args, "root") === "review") {
+    const project = await rootFor(ctx, { root: ["project"], project: [one(args, "project")] });
+    if (typeof project !== "string") return project;
+    try {
+      const dir = await reviewDirOf(String(ctx.stateDir), project);
+      const wsl = wslLoc(project);
+      return wsl ? refOf({ kind: "wsl", distro: wsl.distro, linuxPath: dir }) : dir;
+    } catch (error) {
+      return [409, { error: error instanceof Error ? error.message : String(error), code: "unavailable" }];
+    }
+  }
   // `root=project&project=<folder>`: a project with no chat open. Only a folder the user added to AIB (exactly, by its key) is
   // shown; nothing else from the request is ever a folder.
   if (one(args, "root") === "project") {

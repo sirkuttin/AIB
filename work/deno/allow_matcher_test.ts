@@ -318,6 +318,18 @@ Deno.test("allow: AIB's cookie prefix on a subagent's command is stripped before
   );
 });
 
+Deno.test("allow: naming the project's own Review folder (inside AIB's state folder) is no floor; another folder of the state folder still is", () => {
+  using l = lab();
+  const review = join(l.base, 'state', 'review', 'shop-web-0123456789ab');
+  const other = join(l.base, 'state', 'review', 'other-ba9876543210');
+  Deno.mkdirSync(review, { recursive: true });
+  const draft = (cmd: string, ctx: MatchContext) => ruleFor(bash(cmd), ctx, 'project', ALL);
+  const cmd = (dir: string) => `cp shot.png ${dir.split(String.fromCharCode(92)).join("/")}/2026-11-28-map/shot.png`;
+  assert(draft(cmd(review), l.ctx()).floor, 'without the Review folder in the context it is AIB data');
+  assert(!draft(cmd(review), l.ctx({ review })).floor, 'with it: the usual ask, not the floor');
+  assert(draft(cmd(other), l.ctx({ review })).floor, "another project's Review folder is still AIB data");
+});
+
 Deno.test('allow: the floor and the never list grey out Always with the reason', () => {
   using l = lab();
   const draft = (cmd: string) => ruleFor(bash(cmd), l.ctx(), 'project', ALL);

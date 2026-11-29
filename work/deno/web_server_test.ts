@@ -49,6 +49,8 @@ Deno.test('the route table is exactly the frozen list (paths, scopes and kinds)'
     'GET /api/live/files/read',
     'GET /api/live/files/outside',
     'POST /api/live/files/exclude',
+    'GET /api/live/review', // the Review store and the aib-shared budget
+    'POST /api/live/review',
     'POST /api/live/files/open', // the file editor (live_files_routes.ts): page session only
     'POST /api/live/files/save',
     'POST /api/live/files/close',

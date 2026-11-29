@@ -29,6 +29,8 @@ export type RouteKind = 'get' | 'body' | 'bare' | 'own-gate' | 'monitor';
  *   GET  /api/live/files/read                 the Files view: one file, read only
  *   GET  /api/live/files/outside              the Files view: one file outside the chat's folder that the chat named
  *   POST /api/live/files/exclude              the Files view: "Git exclude" on a row (a local-only path) and its Undo
+ *   GET  /api/live/review                     aib-shared's size against its budget, the Move to Review preview (plan=1) and its moves (review_routes.ts)
+ *   POST /api/live/review                     Move to Review, Undo, the budget {op: move|undo|budget}
 
  *   GET  /api/live/wsl/status                 WSL projects: the distros, their state lines, the URLs waiting to be opened (wsl_routes.ts)
  *   GET  /api/live/wsl/dirs                   WSL projects: the folder browser of New / Add project
@@ -161,6 +163,8 @@ export const DENO_ONLY: readonly [string, string, string, RouteKind][] = [
   ['GET', '/api/live/files/read', 'read', 'get'],
   ['GET', '/api/live/files/outside', 'read', 'get'],
   ['POST', '/api/live/files/exclude', 'write', 'body'],
+  ['GET', '/api/live/review', 'read', 'get'], // the Review store and the aib-shared budget (review_routes.ts)
+  ['POST', '/api/live/review', 'write', 'body'],
 
   ['POST', '/api/live/files/open', 'write', 'body'], // the file editor (live_files_routes.ts): page session only
   ['POST', '/api/live/files/save', 'write', 'body'],

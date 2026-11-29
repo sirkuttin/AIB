@@ -502,6 +502,8 @@ export const PC_ROUTES: Readonly<Record<string, RemoteEntry>> = {
   'GET /api/live/files/read': scope(F),
   'GET /api/live/files/outside': withPaths([F], [{ in: 'query', field: 'path', rule: 'blocked' }]),
   'POST /api/live/files/exclude': never('Git exclude is changed on the PC only'),
+  'GET /api/live/review': never('The Review store and the budget are looked at on the PC itself'),
+  'POST /api/live/review': never('Move to Review is done on the PC itself'),
 
   // the file editor: a computer with Files edits with the PC's rules (owner decision 2026-11-16, 1a). `text` (a test's stand-in for
   // typing) is not accepted from a computer: its edits come through the file socket like the page's

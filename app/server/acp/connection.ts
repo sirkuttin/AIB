@@ -12,6 +12,7 @@ import { promptHash } from '../artifacts/served.ts';
 import { houseRules } from '../allow/brief.ts';
 import { LinuxFacts } from '../allow/linux.ts';
 import { createHash } from 'node:crypto';
+import { reviewPrompt } from '../review/ids.ts';
 import { codexUsable, withCodexMcp } from './codex_mcp.ts';
 import { type ClaudePatch, mergeClaudeSettings, withCodexToolServers } from '../toolservers/apply.ts';
 import { ClientCaps } from './client_caps.ts';
@@ -120,6 +121,8 @@ export class Connection {
   /** Allow rules (server/allow): the host's gate and this chat's scratch folder (outside its worktree). */
   allowGate: AllowGate | null = null;
   scratchDir: string | null = null;
+  /** The project's Review store (review/store.ts): where this chat's agent is told to save review media ($AIB_REVIEW); null when none. */
+  reviewDir: string | null = null;
   /**
    * Subagent worktrees (subagents/): the hooks this Claude chat got (settings sent in session/new and load; read-only types and
    * whether the user's own WorktreeCreate hook makes the worktrees), or why it got none (`off`: "hooks are off", "not a git
@@ -1044,6 +1047,7 @@ export class Connection {
   artifactPrompt(servers: unknown[] | null): Json {
     const own = (servers ?? []).some(isOwnArtifactEntry);
     const local = this.localOnlyText();
+    const review = this.reviewDir ? reviewPrompt(this.reviewDir) : ''; // where review media is saved ($AIB_REVIEW), told to every provider
     const brief = this.scratchDir ? houseRules(this.scratchDir) : ''; // allow rules: the house rules with the literal scratch path
     // hooks given: subagents that edit get their own worktree (the same text on every reopen, whatever a later re-read says);
     // hooks off at the start (settings, or no Git Bash): they are turned off (P2)
@@ -1051,7 +1055,7 @@ export class Connection {
       ? (this.subagentHooks.off === 'Git Bash not found' ? SUBAGENTS_OFF_NO_BASH_PROMPT : SUBAGENTS_OFF_PROMPT)
       : this.subagentRule; // Antigravity: asked for, not enforced
     const base = this.promptBase(servers);
-    if (!own && !local && !brief && !subagents) {
+    if (!own && !local && !brief && !subagents && !review) {
       this.promptServed?.('', base);
       return {};
     }
@@ -1068,6 +1072,7 @@ export class Connection {
         });
       }
       if (brief) content.push({ type: 'text', text: brief });
+      if (review) content.push({ type: 'text', text: review });
       if (local) content.push({ type: 'text', text: local });
       if (subagents) content.push({ type: 'text', text: subagents });
       out.systemPrompt = { mode: 'append', content };
@@ -1151,7 +1156,7 @@ export class Connection {
     // folder per workspace for each subagent and starts the subagent in the copy of the FIRST one (the scratch folder), not in its git
     // worktree (subagents/antigravity.ts). Its writes to the scratch folder still go through AIB's allow rules as permission requests.
     const onlyProject = this.provider === 'antigravity' && !!this.subagentHooks?.agyDir;
-    const dirs = [...own, ...(this.scratchDir && !onlyProject ? [this.scratchDir] : []), ...sub];
+    const dirs = [...own, ...(this.scratchDir && !onlyProject ? [this.scratchDir] : []), ...(this.reviewDir && !onlyProject ? [this.reviewDir] : []), ...sub];
     if (!dirs.length || !isDict(this.#sessionCaps()?.additionalDirectories)) return {};
     return { additionalDirectories: [...dirs] };
   }

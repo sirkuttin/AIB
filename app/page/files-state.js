@@ -393,8 +393,13 @@
     if (!p) return null;
     return { id: 'project:' + p, root: 'project', label: 'Folder', branch: '', chatKey: '', title: '', path: p };
   }
+  // The project's Review store (server review/service.ts): {id: 'review:<path>', root: 'review', path}. Shown like any folder.
+  function reviewScope(projectPath) {
+    const p = String(projectPath || '');
+    return { id: 'review:' + p, root: 'review', label: 'Review', branch: '', chatKey: '', title: '', path: p };
+  }
   // The query of a Files request for a scope: a project folder is asked by its path, every other scope by its chat.
-  const scopeArgs = (s) => (s.root === 'project' ? { root: 'project', project: s.path } : { id: s.id, root: s.root });
+  const scopeArgs = (s) => (s.root === 'project' || s.root === 'review' ? { root: s.root, project: s.path } : { id: s.id, root: s.root });
   const scopeId = (s) => (s ? s.id + '|' + s.root : '');
   // The scope menu: this chat's copy, the main folder, other chats' copies, and "Follow the open chat".
   function scopeMenu(chat, projectPath, others, current, following) {
@@ -420,6 +425,11 @@
         out.push({ kind: 'scope', text: o.title || 'Chat', sub: o.branch, scope: s, on: scopeId(s) === cur });
       }
     }
+    // Review: the project's Review store (the screenshots and videos agents saved for you), a folder outside the project
+    if (projectPath) {
+      const s = reviewScope(projectPath);
+      out.push({ kind: 'scope', text: 'Review', sub: 'Pictures and videos agents saved for you', scope: s, on: scopeId(s) === cur });
+    }
     out.push({ kind: 'sep' });
     out.push({ kind: 'follow', text: 'Follow the open chat', on: !!following });
     return out;
@@ -427,6 +437,7 @@
   // The scope button's text: "Copy <chat name>" (⎇ branch when the chat has no name) or "Folder name".
   function scopeLabel(s) {
     if (!s) return { lbl: 'Folder', name: 'No chat open' };
+    if (s.root === 'review') return { lbl: 'Folder', name: 'Review' };
     if (s.branch) return { lbl: 'Copy', name: s.title || '\u2387 ' + s.branch };
     const p = slash(s.path || '').replace(/\/+$/, '');
     return { lbl: 'Folder', name: p.slice(p.lastIndexOf('/') + 1) || p || 'Project folder' };
@@ -585,6 +596,7 @@
     projectScope,
     scopeArgs,
     scopeId,
+    reviewScope,
     scopeMenu,
     scopeLabel,
     tabId,

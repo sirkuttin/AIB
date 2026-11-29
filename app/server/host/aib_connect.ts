@@ -25,6 +25,7 @@ import { readyHost, wslLoc } from '../wsl/access.ts';
 import { wslEnsure, wslIsRemoved, WslPlan, wslPlanWithReason, wslRecord, wslSetSession } from '../wsl/worktrees.ts';
 import { wslSyncChat } from '../wsl/sync.ts';
 import { log } from './aib_util.ts';
+import { reviewDirOf } from '../review/service.ts';
 import { type ConnectOptions, OWN_CONTEXT } from './aib_options.ts';
 import { NO_GIT_BASH, SUBAGENTS_OFF_NO_BASH, recheckSubagentHooks, offHooks } from './aib_helpers.ts';
 import { type ConnectCtx, connectHookOf } from './aib_connect_hooks.ts';
@@ -172,7 +173,16 @@ export const connectMethods = {
       if (!resume && this.toolServers && this.addedProjects && !this.addedProjects.shows(workspace)) this.toolServers.seedIfNew(workspace, false);
       const toolLaunch = await this.$toolServersStep(x, prepared); // the project's tool server list for this agent (host/aib_toolservers.ts)
       const connectionOptions: ConnectionOptions = {};
-      const agentEnv = { ...env, ...prepared?.env, ...toolLaunch?.env };
+      // the project's Review store: told to the agent (prompt) and named in its environment; a test AIB without a state folder has none
+      let reviewDir = '';
+      if (this.hasStateDir) {
+        try {
+          reviewDir = await reviewDirOf(this.stateDir, record ? String(record.project ?? workspace) : workspace);
+        } catch (error) {
+          log.warning('The Review folder of %s is not available: %s', workspace, errorText(error));
+        }
+      }
+      const agentEnv = { ...env, ...prepared?.env, ...toolLaunch?.env, ...(reviewDir ? { AIB_REVIEW: reviewDir } : {}) };
       if (Object.keys(agentEnv).length) connectionOptions.env = agentEnv;
       if (prepared?.id) connectionOptions.id = prepared.id;
       if (chatId) connectionOptions.id = chatId;
@@ -195,6 +205,7 @@ export const connectMethods = {
         ? this.connectionFactory(launchCommand, plan ? plan.path : workspace, provider, connectionOptions)
         : this.connectionFactory(launchCommand, plan ? plan.path : workspace, provider);
       const c = connection;
+      if (reviewDir) c.reviewDir = reviewDir;
       // The agent's own fields first (Gemini's fence, Antigravity's rule), then the subagent hooks state, as before the split.
       hook.attach?.call(this, x, c);
       // a factory that gave the chat another id: its hooks' key would not check, so it gets none (it would fail closed otherwise)
