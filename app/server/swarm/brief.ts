@@ -67,7 +67,7 @@ export function readBrief(args: Record<string, unknown>): {
       throw new BriefError(
         'bad_field',
         key === 'mode'
-          ? 'start_helper takes no mode: AIB always starts helpers in their edit-inside-the-workspace mode'
+          ? 'start_helper takes no mode: AIB starts a helper at the permission level of the chat that starts it (at least edit-inside-its-own-copy)'
           : `Unknown field: ${key}`,
       );
     }

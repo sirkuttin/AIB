@@ -24,7 +24,8 @@ import { lockChats, newLockId } from '../worktrees/landing_lock.ts';
 import { CopyMergeQueue } from '../worktrees/merge_queue.ts';
 import { chatDigest, copyLine, summaryLine, summaryOpening } from './fork.ts';
 import { BriefError, briefPrompt, overlaps, owned, readBrief, wrapReport } from './brief.ts';
-import { DEFAULT_RULES, pickProvider, WORKSPACE_MODE, workspaceModeOf, workspaceModesOf } from './rules.ts';
+import { currentModeOf, helperModes } from './levels.ts';
+import { DEFAULT_RULES, pickProvider, WORKSPACE_MODE, workspaceModeOf } from './rules.ts';
 import { baseAgent, isServerEntry, serverIdOf } from '../agents/claude_family.ts';
 import { type ModelServer, modelServerLabel } from '../agents/model_servers.ts';
 import { MODEL_SERVER_AGENTS } from '../agents/claude_family.ts';
@@ -267,6 +268,8 @@ export class Swarm {
   #statusAt = new Map<string, [number, Json]>();
   /** Helper ids whose report or open step runs now (a poll never starts a second one). */
   #working = new Set<string>();
+  /** The mode ids each starting helper may take (first offered wins), for the refusal text when none is offered. */
+  #wantedModes = new Map<string, string[]>();
   /** When the cleanup sweep last ran (0: not yet, so the first look after start sweeps the leftovers). */
   #sweepAt = 0;
   /** When each subagent's work was last checked against the target (landed.ts), seconds: not again before SWEEP_MS. */
@@ -497,9 +500,11 @@ export class Swarm {
     if (notReady) throw new Refusal('provider_unavailable', notReady);
     const down = await this.#serverDown(picked.provider); // never a helper that waits on a server that does not answer
     if (down) throw new Refusal('provider_unavailable', down);
-    const mode = workspaceModeOf(picked.provider);
+    const modes = helperModes(s(caller.provider), currentModeOf(caller), picked.provider);
+    const mode = modes[0] ?? '';
     const entryLabel = isServerEntry(picked.provider) ? this.#entryLabel(picked.provider) : '';
     const id = newHelperId();
+    this.#wantedModes.set(id, modes);
     const record: Helper = {
       id,
       title,
@@ -523,7 +528,7 @@ export class Swarm {
     };
     await this.registry.update(id, () => record);
     // `mode` is the preferred id; `modeAnyOf` is the whole list: the connection takes the first one the agent offers, never a broader one
-    const picks: Json = { mode, modeAnyOf: [...workspaceModesOf(picked.provider)], ...(picked.model ? { model: picked.model } : {}) };
+    const picks: Json = { mode, modeAnyOf: modes, ...(picked.model ? { model: picked.model } : {}) };
     const [code, payload] = await this.ctx.host.liveCall('connect', {
       provider: picked.provider,
       cwd: project,
@@ -613,9 +618,11 @@ export class Swarm {
     if (why) throw new Refusal('provider_unavailable', `${providerName(provider)}: ${why}`);
     const name = (s(args.title).replace(/\s+/g, ' ').trim() || 'Chat').slice(0, 70);
     const title = `${name} (fork)`;
-    const mode = workspaceModeOf(provider);
+    const modes = helperModes(provider, currentModeOf(src), provider); // a fork keeps the level of its source chat (never below edit)
+    const mode = modes[0] ?? '';
     const entryLabel = isServerEntry(provider) ? this.#entryLabel(provider) : '';
     const id = newHelperId();
+    this.#wantedModes.set(id, modes);
     const record: Helper = {
       id,
       title,
@@ -645,7 +652,7 @@ export class Swarm {
       provider,
       cwd: project,
       background: true,
-      picks: { mode, modeAnyOf: [...workspaceModesOf(provider)] },
+      picks: { mode, modeAnyOf: modes },
       helperOf: { helperId: id, parent: s(caller.id) },
       forkFrom: s(src.sessionId),
     });
@@ -697,7 +704,7 @@ export class Swarm {
         const said = offered.length ? `it offers: ${offered.join(', ')}` : s(modePick?.message) || 'it offers no modes';
         return await this.#fail(
           id,
-          `Could not set ${chatName(h)}'s edit-in-workspace mode (wanted ${workspaceModesOf(h.chat.provider).join(' or ')}; ${said})`,
+          `Could not set ${chatName(h)}'s edit-in-workspace mode (wanted ${(this.#wantedModes.get(id) ?? [h.chat.mode]).join(' or ')}; ${said})`,
         );
       }
       const usedMode = s(modePick.value) || h.chat.mode; // the id the agent actually took (an older adapter names it differently)
