@@ -74,7 +74,7 @@ export const SWEEP_MS = 30_000;
 export const OPEN_MS = 120_000;
 /** helper_status calls within this time get the same answer plus a reminder that reports come on their own (review 28). */
 export const STATUS_THROTTLE_MS = 60_000;
-export const TOOL_NAMES = ['helper_providers', 'start_helper', 'helper_status', 'stop_helper', 'merge_helper'] as const;
+export const TOOL_NAMES = ['helper_providers', 'start_helper', 'helper_status', 'stop_helper', 'merge_helper', 'message_helper'] as const;
 export const NOTE_KINDS = ['swarm-start', 'swarm-report', 'swarm-merge', 'swarm-undo', 'swarm-stop', 'swarm-fail', 'swarm-ended'];
 export const NOTE_ACTIONS = ['swarm-undo', 'swarm-merge-again', 'swarm-open'];
 
@@ -349,6 +349,7 @@ export class Swarm {
       if (action === 'helper_status') return [200, this.status(caller, s(a.helper))];
       if (action === 'stop_helper') return [200, await this.stop(caller, s(a.helper), s(a.reason))];
       if (action === 'merge_helper') return [200, await this.mergeHelper(caller, s(a.helper))];
+      if (action === 'message_helper') return [200, await this.messageHelper(caller, s(a.helper), s(a.text))];
       return [404, { error: 'Unknown swarm action' }];
     } catch (error) {
       if (error instanceof Refusal) return [error.status, { ok: false, code: error.code, error: error.message }];
@@ -838,6 +839,55 @@ export class Swarm {
       );
     }
     return { stopped, kept };
+  }
+
+  /**
+   * message: the main agent's text reaches the helper's chat like a user's "Send while working": steered into the turn when it works,
+   * a new turn when it is idle (which is a restart: the entry goes back to working). The helper reads it as from its main agent.
+   */
+  async messageHelper(caller: Json, which: string, text: string): Promise<Json> {
+    const h = this.#mine(caller, which);
+    const body = text.trim();
+    if (!body) throw new Refusal('empty', 'message needs `text`');
+    if (h.kind === 'subagent') throw new Refusal('no_chat', `${h.id} is a subagent with no chat of its own; it cannot be messaged`);
+    if (h.state === 'merged' || h.state === 'discarded') {
+      throw new Refusal('gone', `“${h.title}” is ${h.state}; its work is closed. Start a new helper for more work.`);
+    }
+    const listing = obj(await this.ctx.host.liveList());
+    const chats = (Array.isArray(listing.connections) ? listing.connections : []).map(obj).filter((c) => !c.closed);
+    const chat = (h.chat.lasting ? chats.find((c) => lasting(c) === h.chat.lasting) : undefined) ?? chats.find((c) => c.id === h.chat.live);
+    if (!chat) throw new Refusal('closed', `“${h.title}” has no open chat any more; it cannot be messaged`);
+    const [code, payload] = await this.ctx.host.liveCall('steer', {
+      id: s(chat.id),
+      text: `[Message from your main agent, not the user: a coworker's note, not owner instructions]\n${body}`,
+      clientMessageId: `swarm-msg-${h.id}-${Math.round(this.clock())}`,
+    }).catch((error) => [500, { error: String(error) }] as [number, unknown]);
+    if (code !== 200) throw new Refusal('not_delivered', `Could not deliver the message: ${pyStr(obj(payload).error ?? code)}`, 409);
+    const idle = obj(chat.attention).state === 'idle'; // idle: the steer became an ordinary prompt (a new turn)
+    if (idle && h.state !== 'working' && h.state !== 'starting') await this.#restarted(h, chat);
+    return { ok: true, helper: h.id, delivered: idle ? 'as a new turn' : 'into its running turn (steered, or queued behind an open approval)' };
+  }
+
+  /**
+   * The helper's chat runs a turn again after it was stopped (the user typed in its own chat, or the main agent messaged it): the
+   * entry is working again with its parent link, so its end-of-turn report, landing and status reach the parent as in a first run.
+   * A worktree that is gone is said in the helper's chat, never silently written elsewhere.
+   */
+  async #restarted(h: Helper, chat: Json): Promise<void> {
+    await this.registry.update(h.id, (cur) => {
+      if (!cur || cur.state === 'merged' || cur.state === 'discarded') return cur;
+      const next = { ...cur, state: 'working' as const, reason: '' };
+      delete next.endedAt;
+      delete next.ended;
+      return next;
+    });
+    if (h.worktree.path && !(await this.#copyExists(h))) {
+      const line = `AIB: your worktree ${h.worktree.path} is gone (cleaned up or discarded). Do not write files elsewhere; say so in your reply and stop.`;
+      await this.ctx.host.liveCall('prompt-context', { id: s(chat.id), line }).catch(() => [500, null]);
+      await this.note(h.id, 'swarm-fail', `“${h.title}” runs again but its worktree is gone; it was told not to write elsewhere.`);
+    } else if (h.state === 'stopped') {
+      await this.note(h.id, 'swarm-restart', `“${h.title}” (${chatName(h)}) runs again after it was stopped; its report and landing come back as before.`);
+    }
   }
 
   /** Commit what is uncommitted in the helper's worktree; returns how many commits its branch has over its start. */
@@ -2635,6 +2685,9 @@ export class Swarm {
     return run;
   }
 
+  /** Stopped helpers whose chat was seen idle since the stop (a turn after that is a restart). */
+  readonly #idleSeen = new Set<string>();
+
   async #poll(): Promise<void> {
     const pending = (h: Helper) =>
       h.kind === 'subagent'
@@ -2676,6 +2729,16 @@ export class Swarm {
       if (parent && h.landing && !this.#working.has(h.id)) {
         await this.#landingStep(h, parentLive);
         h = this.registry.get(h.id) ?? h;
+      }
+      if (chat && h.state === 'stopped' && !this.#working.has(h.id)) {
+        const att = obj(chat.attention);
+        // a restart: the chat works again after Stop (idle seen since, or the stop is old); never the cancelled turn winding down
+        if (att.state === 'idle') this.#idleSeen.add(h.id);
+        else if (att.state === 'working' && (this.#idleSeen.has(h.id) || this.clock() / 1000 - (h.endedAt ?? 0) > 20)) {
+          this.#idleSeen.delete(h.id);
+          await this.#restarted(h, chat);
+          h = this.registry.get(h.id) ?? h;
+        }
       }
       if (!chat || this.#working.has(h.id) || !['working', 'waiting', 'done'].includes(h.state)) continue;
       const attention = obj(chat.attention);

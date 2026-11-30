@@ -44,6 +44,7 @@ export const OLD_TO_NEW: Readonly<Record<string, ToolAction>> = {
   helper_status: { tool: 'helper', action: 'status' },
   stop_helper: { tool: 'helper', action: 'stop' },
   merge_helper: { tool: 'helper', action: 'merge' },
+  message_helper: { tool: 'helper', action: 'message' },
   unlanded_work: { tool: 'helper', action: '' }, // work_list | work_land | work_diff | work_discard (its own `action` arg)
   merge_into_project: { tool: 'merge_into_project', action: '' },
   resolve_edit_clash: { tool: 'merge_into_project', action: '' },

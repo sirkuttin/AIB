@@ -48,7 +48,7 @@ export const INSTRUCTIONS = "These are AIB's own tools, for the app the user is 
   'artifact in a reply, write it as a Markdown link [Title](studio-artifact://<id>).';
 
 /** The old tool names (30 tools) that still answer as hidden aliases: the helper tools. See mcp_tools.ts TODO(remove aliases). */
-const SWARM_NAMES = ['helper_providers', 'start_helper', 'helper_status', 'stop_helper', 'merge_helper'];
+const SWARM_NAMES = ['helper_providers', 'start_helper', 'helper_status', 'stop_helper', 'merge_helper', 'message_helper'];
 
 export { KINDS, OFFLINE_LIBS_NOTE, WSL_PATH_NOTE };
 

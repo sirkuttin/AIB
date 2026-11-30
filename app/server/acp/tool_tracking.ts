@@ -13,7 +13,7 @@ import { type Json, get } from './conn_util.ts';
 /** Match with `$` that also matches before one trailing newline. */
 export const OWN_ARTIFACT_TOOL = /^(?:mcp__)?studio[-_]artifact__(?:publish|update|list|merge_into_project|resolve_edit_clash)\n?$/;
 /** Swarm: AIB's helper tools (artifacts/mcp.ts SWARM_TOOLS); auto-approved like the artifact tools. */
-export const SWARM_TOOL_NAMES = ['helper_providers', 'start_helper', 'helper_status', 'stop_helper', 'merge_helper', 'unlanded_work'];
+export const SWARM_TOOL_NAMES = ['helper_providers', 'start_helper', 'helper_status', 'stop_helper', 'merge_helper', 'message_helper', 'unlanded_work'];
 /** Every studio_artifact tool name a request can carry, old and new (allow/own_tools.ts). Which of them need no card: isAutoApproved. */
 export const OWN_TOOL_NAMES = ALL_OWN_NAMES;
 

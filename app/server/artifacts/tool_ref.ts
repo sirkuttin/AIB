@@ -38,6 +38,7 @@ const HELPER_OLD: Record<string, string> = {
   helper_status: 'status',
   stop_helper: 'stop',
   merge_helper: 'merge',
+  message_helper: 'message',
 };
 
 /** The new-shape words for an old tool name (and the action it was called with, for the two tools that took one). */
@@ -60,7 +61,7 @@ export function toolRef(chatId: string | null | undefined, old: string, action?:
 }
 
 const TEXT_NAMES =
-  /\b(?:(?:doc|drawing)_(?:list|create|read|changes|edit|claim|page|undo|comments|comment|reply|resolve|history|restore|from_mermaid)|unlanded_work(?: with action (?:land|diff|discard|list))?|helper_providers|start_helper|helper_status|stop_helper|merge_helper|resolve_edit_clash(?: with action "(?:check|keep_mine|leave)")?)(?![A-Za-z0-9_])/g;
+  /\b(?:(?:doc|drawing)_(?:list|create|read|changes|edit|claim|page|undo|comments|comment|reply|resolve|history|restore|from_mermaid)|unlanded_work(?: with action (?:land|diff|discard|list))?|helper_providers|start_helper|helper_status|stop_helper|merge_helper|message_helper|resolve_edit_clash(?: with action "(?:check|keep_mine|leave)")?)(?![A-Za-z0-9_])/g;
 
 /** A text written with the old tool names, spoken to this chat: new names for a new chat, unchanged for an old or record-less one. */
 export function tellChat(chatId: string | null | undefined, text: string): string {

@@ -16,7 +16,7 @@ const sep = Deno.build.os === 'windows' ? '\\' : '/';
 
 const DOC_ACTIONS = ['list', 'create', 'read', 'changes', 'edit', 'page', 'claim', 'undo', 'comments', 'comment', 'reply', 'resolve', 'history', 'restore', 'help'];
 const DRAWING_ACTIONS = ['create', 'read', 'edit', 'from_mermaid'];
-const HELPER_ALL = ['providers', 'start', 'status', 'stop', 'merge', 'work_list', 'work_land', 'work_diff', 'work_discard'];
+const HELPER_ALL = ['providers', 'start', 'status', 'stop', 'merge', 'message', 'work_list', 'work_land', 'work_diff', 'work_discard'];
 const HELPER_WORK = ['work_list', 'work_land', 'work_diff', 'work_discard'];
 const MERGE_ACTIONS = ['merge', 'check', 'keep_mine', 'leave'];
 
@@ -297,7 +297,7 @@ Deno.test('doc help: the long rules on demand, and a malformed edit comes back w
 Deno.test('the served-tools hash sees an action list change under the same tool name (review M6)', () => {
   const names = (ctx: Ctx) => servedToolList(ctx).map((t) => String(t.name));
   assertEquals(names({ restricted: true, main: true }), names({ restricted: true }), 'same names, different contexts below');
-  assert(toolSignatures({ restricted: true, main: true }).some((s) => s.startsWith('helper:merge,providers,start')), 'a WSL main chat is offered the helper tools (2026-11-25)');
+  assert(toolSignatures({ restricted: true, main: true }).some((s) => s.startsWith('helper:merge,message,providers,start')), 'a WSL main chat is offered the helper tools (2026-11-25)');
   const off = consolidatedTools({ restricted: true, main: true }, { ...WSL_TOOL_GROUPS, swarm: false }).map(toolSignature);
   assert(off.includes(`helper:${[...HELPER_WORK].sort().join(',')}`), off.join(' '));
   // the WSL swarm group switched off: the same names, a shorter helper action list
