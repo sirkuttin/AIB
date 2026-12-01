@@ -46,7 +46,20 @@
       return { group: 'working', kind: 'waiting-runs', label: 'Waiting on ' + runs + ' background run' + (runs === 1 ? '' : 's') };
     return c;
   }
+  /* AIB's own record says this subagent ended (the worktree info's `ended`, a unix second): authoritative over the stream's last
+     word, which a lost SubagentStop leaves at "running" for good. Not when the stream moved after that end (it was resumed). */
+  function endedByAib(a) {
+    const wt = a.worktree && typeof a.worktree === 'object' ? a.worktree : null,
+      at = wt ? Number(wt.ended) : 0;
+    if (!(at > 0)) return false;
+    return !(Number(a.since) > at + 5);
+  }
   function classifyBase(a) {
+    if (endedByAib(a)) {
+      if (a.failed) return { group: 'finished', kind: 'failed', label: 'Failed' };
+      if (/^stopped/i.test(str(a.worktree.landing))) return { group: 'finished', kind: 'stopped', label: 'Stopped' };
+      return { group: 'finished', kind: 'completed', label: 'Completed' };
+    }
     if (a.live) {
       const s = stateText(a.state),
         l = s.toLowerCase();
@@ -404,7 +417,7 @@
   function worktreeWords(a, iso, info, now) {
     if (!iso || typeof iso !== 'object') return null;
     if (info && typeof info === 'object' && str(info.where))
-      return { where: str(info.where), landing: str(info.landing) };
+      return { where: str(info.where), landing: str(info.landing), ...(Number(info.ended) > 0 ? { ended: Number(info.ended) } : {}) };
     const type = str(a && a.agentType);
     if (type && Array.isArray(iso.readOnly) && iso.readOnly.includes(type)) return { where: READ_ONLY_WHERE, landing: '' };
     if (!iso.on) return { where: 'Not isolated: ' + (str(iso.reason) || 'hooks are off'), landing: '' };

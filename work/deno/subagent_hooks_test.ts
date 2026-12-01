@@ -296,8 +296,9 @@ Deno.test('P3: the stream settles subagents whose SubagentStop never came: finis
     assertEquals(stateOf('ag2')!.state, 'stopped', 'a stopped one is not revived by the stream');
     // Activity's words for the chat
     const words = service.activity(chat.id);
-    assertEquals(words.ag1, { where: 'Own worktree', landing: 'Lands when the turn ends' });
-    assertEquals(words.ag2, { where: 'Own worktree', landing: 'Stopped — ask the agent to merge it' });
+    assertEquals({ ...words.ag1, ended: undefined }, { where: 'Own worktree', landing: 'Lands when the turn ends', ended: undefined });
+    assert((words.ag1.ended ?? 0) > 0, 'a done subagent is marked ended');
+    assertEquals({ ...words.ag2, ended: undefined }, { where: 'Own worktree', landing: 'Stopped — ask the agent to merge it', ended: undefined });
   } finally {
     Deno.removeSync(dir, { recursive: true });
   }
@@ -333,7 +334,7 @@ Deno.test('stopping the parent turn stops only the subagents it waits on: backgr
     assertEquals(stateOf('cg1').state, 'running', 'the hook is a hint');
     await service.acpEnded(chat.id, 'cg1', 'end_turn'); // the stream's word is the end
     assertEquals(stateOf('cg1').state, 'done');
-    assertEquals(service.activity(chat.id).cg1, { where: 'Own worktree', landing: 'Lands when the turn ends' });
+    assertEquals({ ...service.activity(chat.id).cg1, ended: undefined }, { where: 'Own worktree', landing: 'Lands when the turn ends', ended: undefined });
     // the explicit stop still works: the stream says Claude Code cancelled it (the Activity panel's per-subagent stop, TaskStop)
     await service.acpEnded(chat.id, 'cg3', 'cancelled');
     assertEquals([stateOf('cg3').state, stateOf('cg3').stoppedWhy], ['stopped', 'it was cancelled']);

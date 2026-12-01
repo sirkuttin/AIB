@@ -78,6 +78,8 @@ export type SubagentState = 'preparing' | 'spare' | 'prepared' | 'running' | 'do
 export const SLOT_STATES = new Set<SubagentState>(['preparing', 'prepared', 'running', 'user-hook']);
 /** How long a subagent of a chat that is gone may stay quiet before AIB stops waiting for it (adoptPrevious). */
 export const LOST_QUIET_S = 30 * 60;
+/** A running record whose parent's turn is over and whose own transcript has been quiet this long has lost its stop: it is closed (turnEnded). */
+export const STALE_RUNNING_S = 3 * 3600;
 /** The records a later chat of the same conversation takes over (adoptPrevious): bound ones; spares and unused ones just go. */
 const ADOPT_STATES = new Set<SubagentState>(['running', 'done', 'stopped', 'user-hook']);
 /** A path hint from a hook body is stored at most this long (security review MF 4). */
@@ -1653,7 +1655,7 @@ export class SubagentWorktrees {
    * how). Ended at a natural stop (end_turn): done, it lands. Ended otherwise: stopped (kept; the main agent can merge_helper it).
    * `lost` (its chat is gone): quiet for LOST_QUIET_S with no end, its process is gone too: stopped, so it never holds a slot.
    */
-  async #settleFromTranscript(r: SubagentRecord, configDir: string | undefined, lost: boolean): Promise<void> {
+  async #settleFromTranscript(r: SubagentRecord, configDir: string | undefined, lost: boolean, quietS = LOST_QUIET_S): Promise<void> {
     const session = r.lasting.startsWith('claude:') ? r.lasting.slice('claude:'.length) : '';
     if (!session || !r.agentId || r.userHook || r.state !== 'running') return;
     const end = claudeSubagentEnd(configDir ?? claudeConfigDir(Deno.env.toObject()), session, r.agentId);
@@ -1664,8 +1666,8 @@ export class SubagentWorktrees {
       log.info('Subagent %s (%s) had finished while AIB was not watching: it lands', r.id, r.agentId);
     } else if (end?.how === 'ended') {
       await this.#patch(r.id, { ...named, state: 'stopped', stoppedAt: now(), stoppedWhy: 'it ended while AIB was not watching it' });
-    } else if (lost && (end ? end.quietS : now() - (r.boundAt ?? r.createdAt)) > LOST_QUIET_S) {
-      await this.#patch(r.id, { ...named, state: 'stopped', stoppedAt: now(), stoppedWhy: 'AIB lost track of it when its chat restarted' });
+    } else if (lost && (end ? end.quietS : now() - (r.boundAt ?? r.createdAt)) > quietS) {
+      await this.#patch(r.id, { ...named, state: 'stopped', stoppedAt: now(), stoppedWhy: quietS === LOST_QUIET_S ? 'AIB lost track of it when its chat restarted' : 'AIB never heard it end and it has been quiet for hours' });
     }
   }
 
@@ -1684,14 +1686,14 @@ export class SubagentWorktrees {
     const entries = Object.values(readHelpers(this.stateDir)).filter((h) => h.kind === 'subagent' && h.parent?.live === chatId);
     for (const h of entries) {
       const id = h.sub?.agentId;
-      if (id) out[id] = { where: OWN_WORKTREE, landing: landingWords(h) };
+      if (id) out[id] = { where: OWN_WORKTREE, landing: landingWords(h), ended: endedAtOf(h) };
     }
     for (const r of this.ofChat(chatId)) {
       if (!r.agentId || (out[r.agentId] && r.state !== 'running')) continue;
       const where = r.userHook && r.adopted && !r.adopted.verified ? `Not isolated: ${r.stoppedWhy || 'its worktree is not this project\'s'}` : OWN_WORKTREE;
       if (r.state === 'running' || r.state === 'done' || (r.state === 'user-hook' && r.adopted?.verified)) {
-        out[r.agentId] = { where, landing: LANDS_AT_TURN_END };
-      } else if (r.state === 'stopped') out[r.agentId] = { where, landing: STOPPED_WORDS };
+        out[r.agentId] = { where, landing: LANDS_AT_TURN_END, ...(r.state === 'done' && (r.continuedAt ?? 0) <= (r.doneAt ?? 0) ? { ended: r.doneAt ?? 1 } : {}) };
+      } else if (r.state === 'stopped') out[r.agentId] = { where, landing: STOPPED_WORDS, ...((r.continuedAt ?? 0) > (r.stoppedAt ?? r.doneAt ?? 0) ? {} : { ended: r.stoppedAt ?? r.doneAt ?? 1 }) };
     }
     this.#activity.set(chatId, { at: t, value: out });
     if (this.#activity.size > 100) this.#activity.delete(this.#activity.keys().next().value!);
@@ -1741,6 +1743,11 @@ export class SubagentWorktrees {
       // a SubagentStop was seen but the stream never said it ended (its hook no longer marks it done): Claude Code's own record settles it
       for (const r of this.ofChat(chatId).filter((x) => x.state === 'running' && !x.userHook && !x.wsl && (x.hints?.stops ?? 0) > 0)) {
         await this.#settleFromTranscript(r, this.chat(chatId)?.hooks?.configDir, false).catch((error) => log.exception(error, 'Reading the end of subagent %s failed', r.id));
+      }
+      // a SubagentStop that never came (lost, or the parent's call never ended it): quiet for STALE_RUNNING_S with the parent's turn over
+      for (const r of this.ofChat(chatId).filter((x) => x.state === 'running' && !x.userHook && !x.wsl && !((x.hints?.stops ?? 0) > 0))) {
+        if (now() - (r.boundAt ?? r.createdAt) < STALE_RUNNING_S) continue;
+        await this.#settleFromTranscript(r, this.chat(chatId)?.hooks?.configDir, true, STALE_RUNNING_S).catch((error) => log.exception(error, 'Reading the end of subagent %s failed', r.id));
       }
       let haveSpare = this.ofChat(chatId).some((r) => r.state === 'spare');
       for (const r of this.ofChat(chatId).filter((x) => x.state === 'prepared')) {
@@ -1825,10 +1832,21 @@ export interface SubagentActivity {
   where: string;
   /** How its work lands: "Lands when the turn ends", "Merged · N files", "No changes", "Didn't land: <reason>", "Stopped — ...". */
   landing: string;
+  /**
+   * Set when AIB's own record says the subagent has ended (done, merged, stopped, failed): the unix second it ended (1 when not
+   * known). Authoritative over the parent's stream, which may never have said so (a lost SubagentStop): the page shows the row
+   * finished, never "running", whatever files its worktree keeps.
+   */
+  ended?: number;
 }
 export const OWN_WORKTREE = 'Own worktree';
 export const LANDS_AT_TURN_END = 'Lands when the turn ends';
 export const STOPPED_WORDS = 'Stopped — ask the agent to merge it';
+
+/** When a swarm subagent entry's subagent ended (entries are only made for ended records): its end second, 1 when not known. */
+export function endedAtOf(h: { sub?: { doneAt?: number }; endedAt?: number; updatedAt?: number }): number {
+  return h.sub?.doneAt ?? h.endedAt ?? 1;
+}
 
 /** The landing words of one swarm subagent entry. */
 export function landingWords(h: { state: string; reason?: string; merge?: { undo?: unknown } | null; landing?: { waitsFor?: string; lastRefusal?: string } | null; sub?: { files?: number; empty?: boolean; kept?: string[] } }): string {

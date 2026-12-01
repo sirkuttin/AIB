@@ -118,3 +118,24 @@ test('steer-on-send: a working helper marked as gone to the background says so; 
   const by = Object.fromEntries([...m.top, ...m.done].map((i) => [i.key, i.background]));
   assert.deepEqual(by, { a: true, b: false, c: false });
 });
+
+test("AIB's own end record wins over a stream that still says running (merged + running never show together)", () => {
+  const stuck = { live: true, state: 'running', created: 1000, since: 1000 };
+  const ended = (landing, at = 5000) => ({ ...stuck, worktree: { where: 'Own worktree', landing, ended: at } });
+  assert.equal(U.classify(stuck).group, 'working');
+  for (const landing of ['Merged · 7 files · 9 new files kept in its worktree', 'No changes', 'Lands when the turn ends'])
+    assert.equal(U.classify(ended(landing)).group, 'finished', landing);
+  assert.equal(U.classify(ended('Stopped — ask the agent to merge it')).kind, 'stopped');
+  // the stream moved after AIB's end (resumed): working again
+  assert.equal(U.classify({ ...ended('Merged · 1 file'), since: 5100 }).group, 'working');
+  // no end record: unchanged
+  assert.equal(U.classify({ ...stuck, worktree: { where: 'Own worktree', landing: 'Lands when the turn ends' } }).group, 'working');
+  // the frozen "Running: ..." line only shows on a working row
+  const m = U.model([{ ...ended('No changes'), key: 'k', activity: 'Running: cat /proc/loadavg' }], 9000, '', true);
+  const all = [...m.top, ...m.done];
+  assert.equal(all.length, 1);
+  assert.equal(all[0].group, 'finished');
+  assert.equal(all[0].activity, '');
+  // worktreeWords passes the end second through
+  assert.equal(U.worktreeWords({ live: true }, { on: true }, { where: 'Own worktree', landing: 'No changes', ended: 4000 }, 0).ended, 4000);
+});
