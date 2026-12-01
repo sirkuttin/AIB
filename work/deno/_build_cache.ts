@@ -12,12 +12,14 @@
  */
 import { createHash } from 'node:crypto';
 import { REPO_ROOT } from '../../app/server/core/app.ts';
+import { osTemp } from '../../tools/test_root.ts';
 import { pidAlive } from '../../app/server/host/host_client.ts';
 
 /** The newer version the update tests build as "B". One string for all of them, so they share that build too. */
 export const NEXT_VERSION = '0.1.0-beta.99';
 
-const CACHE = `${Deno.env.get('TEMP') ?? Deno.env.get('TMPDIR') ?? '/tmp'}/aib-test-builds`;
+// The real OS temp folder, not the run's (the runner points TEMP into the test root, which dies with the run; the cache must outlive it).
+const CACHE = `${osTemp()}/aib-test-builds`;
 const KEEP = 6;
 const LOCK_STALE_MS = 20 * 60_000;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

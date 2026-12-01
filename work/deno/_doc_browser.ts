@@ -5,6 +5,7 @@
  * Content Security Policy violation.
  */
 import { assert } from './_assert.ts';
+import { agentTempRoot } from './_agent_tmp.ts';
 import { PAGE_KEY, withPageKey } from './_page_key.ts';
 import { makeContext, type WebContext, WebServer } from '../../app/server/web/server.ts';
 import { docsTool } from '../../app/server/web/docs_routes.ts';
@@ -193,7 +194,11 @@ export class Browser {
    * request interception sees them: --disable-features=IsolateSandboxedIframes). */
   static async launch(extra: string[] = []): Promise<Browser> {
     assert(browserPath, 'Chrome or Edge');
-    const profile = await temp('aib-docpage-profile-');
+    // Under the runner TEMP is already inside the test root. By hand it would be the OS temp folder, which nothing clears: use the
+    // ad hoc test root instead (removed at exit, or by the runner's stale sweep after a crash).
+    const profile = Deno.env.get('AIB_TEST_AGENT_TMP')
+      ? await temp('aib-docpage-profile-')
+      : Deno.realPathSync(await Deno.makeTempDir({ dir: agentTempRoot(), prefix: 'aib-docpage-profile-' })).replace(/^\\\\\?\\/, '');
     const proc = new Deno.Command(browserPath!, {
       args: [
         '--headless=new',
@@ -250,7 +255,11 @@ export class Browser {
     await page.goto(url);
     return page;
   }
-  /** At process exit (an unload handler cannot wait): kill Chrome now; its profile folder is a temp folder the OS clears. */
+  /**
+   * At process exit (an unload handler cannot wait): kill Chrome now. Chrome is still shutting down and holds its profile, so the
+   * delete below usually fails; the profile lives in the test root (the runner's temp folder, or agentTempRoot() for a test run by
+   * hand), which the runner removes at the end of the run, or its stale sweep removes after 4 hours.
+   */
   killNow(): void {
     try {
       this.#proc.kill();

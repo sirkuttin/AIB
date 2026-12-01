@@ -26,6 +26,28 @@ export const POSIX_PREFIX = 'aib-test-';
 /** Names at the drive root that are never ours to report. */
 const NOT_OURS = new Set(['$recycle.bin', 'system volume information', '.claude', '.trash-1000', 'aib-test-tmp', 'aib-test']);
 
+/** The temp subfolder of a test root. */
+export function tmpOf(root: string): string {
+  return root + SEP + 'tmp';
+}
+
+/** TEMP, TMP and TMPDIR pointing at the temp subfolder of `root` (all three on every OS: harmless where unused). */
+export function tempEnvFor(root: string): Record<string, string> {
+  const t = tmpOf(root);
+  try {
+    Deno.mkdirSync(t, { recursive: true });
+  } catch { /* the process will fail loudly if it needs it */ }
+  return { TEMP: t, TMP: t, TMPDIR: t, AIB_TEST_OS_TEMP: osTemp() };
+}
+
+/**
+ * The real OS temp folder, for what must outlive a run (the shared build cache, work/deno/_build_cache.ts). Inside a test process
+ * started by the runner TEMP points into the test root, so the runner passes the real one on in AIB_TEST_OS_TEMP.
+ */
+export function osTemp(): string {
+  return Deno.env.get('AIB_TEST_OS_TEMP') ?? Deno.env.get('TEMP') ?? Deno.env.get('TMPDIR') ?? '/tmp';
+}
+
 function base(): string {
   return WIN ? WIN_BASE : '/tmp';
 }
@@ -87,7 +109,18 @@ export class TestRoot {
     this.path = base() + SEP + (WIN ? runId : POSIX_PREFIX + runId);
     Deno.mkdirSync(this.path, { recursive: true });
     Deno.writeTextFileSync(this.path + SEP + MARKER, `${Date.now()}\n`);
+    Deno.mkdirSync(tmpOf(this.path), { recursive: true });
     Deno.env.set('AIB_TEST_AGENT_TMP', this.path);
+  }
+
+  /** The run's temp folder (<root>/tmp): every test process gets it as its OS temp folder. */
+  get tmp(): string {
+    return tmpOf(this.path);
+  }
+
+  /** TEMP, TMP and TMPDIR for a test process: Deno.makeTempDir, Chrome and everything else land in the root and die with it. */
+  tempEnv(): Record<string, string> {
+    return tempEnvFor(this.path);
   }
 
   /** Names that appeared at the drive root since the run started (other than the test base folder) and were not reported before. */

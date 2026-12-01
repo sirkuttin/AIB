@@ -11,7 +11,7 @@
  * "timing-sensitive" in the summary (look at it, it is a latent race), and a file failing alone too fails the run.
  */
 import { ensureHiddenConsole } from '../app/server/platform/console.ts';
-import { TestRoot } from './test_root.ts';
+import { TestRoot, tempEnvFor } from './test_root.ts';
 import { type Affected, affected, buildGraph, changedFiles, defaultBase, ROOT, why } from './affected.ts';
 
 // No console (a runner started by an agent, a service or a hidden launcher): give it a windowless one, so git, python, taskkill, deno
@@ -386,10 +386,13 @@ export function testFiles(
  * `sinceMs` (this run's start: another run's keepers stay) and whose parent process is gone, together with its children (taskkill /T).
  * A test that fails or is killed mid-way can leave one behind. Returns how many it killed; 0 elsewhere.
  */
-export function sweepOrphanKeepers(sinceMs: number): number {
+export function sweepOrphanKeepers(sinceMs: number, rootTmp = ''): number {
   if (Deno.build.os !== 'windows') return 0;
+  // Keepers live in the OS temp folder (runs by hand, older runs) or in the run's own temp folder (<test root>\tmp, TEMP of the tests).
+  const roots = ["$env:TEMP", ...(rootTmp ? [`'${rootTmp.replace(/'/g, "''")}'`] : [])];
   const script =
-    `$t = Join-Path $env:TEMP 'aib-keeper-*'; Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "$t" } | ForEach-Object { ` +
+    `$ts = @(${roots.map((r) => `(Join-Path ${r} 'aib-keeper-*')`).join(', ')}); ` +
+    `Get-CimInstance Win32_Process | Where-Object { $p = $_.ExecutablePath; $p -and ($ts | Where-Object { $p -like $_ }) } | ForEach-Object { ` +
     `$alive = [bool](Get-Process -Id $_.ParentProcessId -ErrorAction SilentlyContinue); ` +
     `"$($_.ProcessId)|$alive|$([DateTimeOffset]::new($_.CreationDate).ToUnixTimeMilliseconds())" }`;
   try {
@@ -483,6 +486,9 @@ export class RunLog {
   }
 
   close(summary: string): void {
+    // Orphan keepers first: a running exe inside the root's tmp folder would keep the root from being removed.
+    const sweepNow = !/\b(?:listed only|nothing to run)\b/.test(summary);
+    const n = sweepNow ? sweepOrphanKeepers(this.startedMs, this.root?.tmp ?? '') : 0;
     if (this.root) {
       this.guardDriveRoot('the run');
       const leaked = this.root.leaked;
@@ -490,8 +496,7 @@ export class RunLog {
       summary += ` | test root ${removed ? 'removed' : 'NOT removed: ' + this.root.path}${leaked.length ? ` | ROOT LEAKS: ${leaked.join(', ')}` : ''}`;
       this.root = null;
     }
-    if (!/\b(?:listed only|nothing to run)\b/.test(summary)) {
-      const n = sweepOrphanKeepers(this.startedMs);
+    if (sweepNow) {
       summary += ` | orphan keepers swept: ${n}`;
       if (n) console.log(`swept ${n} orphaned keeper process${n > 1 ? 'es' : ''} (and their children) left under %TEMP%\\aib-keeper-*`);
     }
@@ -512,7 +517,7 @@ interface RunExtras {
   args?: string[];
 }
 
-async function runFile(
+export async function runFile(
   entry: Entry,
   extra: string[],
   junit: string,
@@ -521,7 +526,10 @@ async function runFile(
   const started = performance.now();
   const { file, shard } = entry;
   const args = ['test', '-A', ...extra, ...(more.args ?? [])];
-  const env: Record<string, string> = { NO_COLOR: '1', ...more.env };
+  // The run's test root (set in AIB_TEST_AGENT_TMP by TestRoot) is also the process's temp folder, so Deno.makeTempDir and Chrome
+  // profiles die with the root instead of piling up in the OS temp folder.
+  const root = Deno.env.get('AIB_TEST_AGENT_TMP');
+  const env: Record<string, string> = { NO_COLOR: '1', ...(root ? tempEnvFor(root) : {}), ...more.env };
   if (shard) {
     args.push(`--preload=${native(new URL('_shard_preload.ts', TESTS))}`);
     env.AIB_TEST_SHARD = `${shard[0]}/${shard[1]}`;
@@ -917,7 +925,7 @@ async function runCommand(
     stdin: 'null',
     stdout: 'piped',
     stderr: 'piped',
-    env: { NO_COLOR: '1' },
+    env: { NO_COLOR: '1', ...log.startRoot().tempEnv() },
   })
     .output();
   const text = new TextDecoder().decode(out.stdout) +
@@ -1121,6 +1129,7 @@ async function main(): Promise<number> {
       stdin: 'null',
       stdout: 'piped',
       stderr: 'piped',
+      env: log.startRoot().tempEnv(),
     }).spawn();
     const pump = async (
       stream: ReadableStream<Uint8Array>,
