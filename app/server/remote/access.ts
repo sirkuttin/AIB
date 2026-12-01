@@ -80,6 +80,8 @@ export interface AccessOptions {
   /** Tests: the setup buttons' programs, downloads and browser (remote/setup.ts SetupEnv), over the real ones. */
   setupEnv?: Partial<SetupEnv>;
   log?: (message: string) => void;
+  /** Tests: the self-retry's first and longest wait while phone access is on and not listening (default 2 s, then doubling to 60 s). */
+  retryBackoff?: { firstMs: number; maxMs: number };
 }
 
 export class PhoneAccess implements SetupHost {
@@ -120,6 +122,12 @@ export class PhoneAccess implements SetupHost {
   #closed = false;
   #reading: Promise<TailscaleState> | null = null;
   #readAt = 0;
+  /** The one self-retry timer and its current wait (reset when phone access comes up). */
+  #retryTimer: ReturnType<typeof setTimeout> | null = null;
+  #retryDelay = 0;
+  /** What was last logged for the phone port and the artifact port (a state change is logged once). */
+  #loggedPort = '';
+  #loggedArtifact = '';
 
   constructor(readonly ctx: WebContext, readonly stateDir: string, readonly options: AccessOptions = {}) {
     this.devices = new DeviceStore(stateDir);
@@ -250,7 +258,8 @@ export class PhoneAccess implements SetupHost {
   #serialize(work: () => Promise<void>): Promise<void> {
     const run = (this.#busy ?? Promise.resolve()).then(work).catch((error) => {
       this.problem = { code: 'failed', message: `Phone access could not start: ${error instanceof Error ? error.message : String(error)}` };
-      this.#log(this.problem.message);
+      this.#report();
+      this.#schedule();
     });
     this.#busy = run;
     return run;
@@ -259,6 +268,56 @@ export class PhoneAccess implements SetupHost {
   /** `quick` (the page's 3 s / 30 s refresh): a read up to 2.5 s old is fine (unless `fresh`: a setup terminal just finished) and a
    * busy port is tried once, without the 20 s wait. */
   async #bringUp(quick = false, fresh = false): Promise<void> {
+    try {
+      await this.#bringUpOnce(quick, fresh);
+    } finally {
+      this.#report();
+      this.#schedule();
+    }
+  }
+
+  /** Log each change of the phone port's or artifact port's state once (up, down, each problem), so an outage is never silent. */
+  #report(): void {
+    if (this.#closed) return;
+    const port = !this.on ? '' : this.server?.listening ? 'up' : this.problem ? `${this.problem.code}: ${this.problem.message}` : '';
+    if (port !== this.#loggedPort) {
+      const was = this.#loggedPort;
+      this.#loggedPort = port;
+      if (port === '' && this.on) this.#log('phone port is not up and has no problem recorded');
+      else if (port === 'up') { /* "phone port listening on ..." is logged where the port opens */ }
+      else if (port !== '') this.#log(`${was === 'up' ? 'phone port went down: ' : 'phone port is not up: '}${this.problem!.message}`);
+    }
+    const artifact = !this.on || !this.server?.listening ? '' : this.artifactProblem ? this.artifactProblem.message : '';
+    if (artifact !== this.#loggedArtifact) {
+      this.#loggedArtifact = artifact;
+      if (artifact) this.#log(artifact);
+    }
+  }
+
+  /** Phone access is on and something is not listening (the phone port, or its artifact port): try again by itself, 2 s then doubling
+   * to 60 s, one timer. Every problem is retried: Tailscale starting or not running yet, signed out, a busy or moving port, Funnel. */
+  #schedule(): void {
+    if (this.#closed || !this.on) return this.#cancelRetry();
+    if (this.server?.listening && !this.artifactProblem) return this.#cancelRetry();
+    if (this.#retryTimer !== null) return;
+    const { firstMs, maxMs } = this.options.retryBackoff ?? { firstMs: 2000, maxMs: 60000 };
+    this.#retryDelay = this.#retryDelay ? Math.min(this.#retryDelay * 2, maxMs) : firstMs;
+    const timer = setTimeout(() => {
+      this.#retryTimer = null;
+      if (this.#closed || !this.on) return;
+      void this.#serialize(() => this.#bringUp(true, true));
+    }, this.#retryDelay);
+    Deno.unrefTimer(timer as unknown as number);
+    this.#retryTimer = timer;
+  }
+
+  #cancelRetry(): void {
+    if (this.#retryTimer !== null) clearTimeout(this.#retryTimer);
+    this.#retryTimer = null;
+    this.#retryDelay = 0;
+  }
+
+  async #bringUpOnce(quick = false, fresh = false): Promise<void> {
     if (this.#closed || !this.on) return;
     const before = this.problem;
     this.problem = null;
@@ -307,7 +366,6 @@ export class PhoneAccess implements SetupHost {
           message: `Port ${port} is busy. Another program on this PC uses it, so phones can't reach AIB. AIB keeps this port so ` +
             `your setup doesn't change. Close that program, and AIB opens the port by itself.`,
         };
-        if (before?.code !== 'port_busy') this.#log(this.problem.message);
         return;
       }
       if (this.#closed || !this.on) {
@@ -315,6 +373,8 @@ export class PhoneAccess implements SetupHost {
         return;
       }
       this.server = server;
+      this.#loggedPort = 'up';
+      this.#retryDelay = 0;
       this.#log(`phone port listening on 127.0.0.1:${port} for ${ts.name}`);
     }
     await this.#artifactsUp(quick);
@@ -360,7 +420,6 @@ export class PhoneAccess implements SetupHost {
         message: `Port ${port} is busy: another program uses it, so artifacts open on your PC only. Close that program, then ` +
           `click Check again.`,
       };
-      this.#log(this.artifactProblem.message);
       return;
     }
     if (this.#closed || !this.on || !this.server) {
@@ -368,6 +427,7 @@ export class PhoneAccess implements SetupHost {
       return;
     }
     this.artifactServer = server;
+    this.#loggedArtifact = '';
     this.#log(`phone artifact port listening on 127.0.0.1:${port}`);
   }
 
@@ -407,6 +467,10 @@ export class PhoneAccess implements SetupHost {
         this.pairing.cancel();
         this.problem = null;
         await this.#down();
+        this.#cancelRetry();
+        if (this.#loggedPort) this.#log('phone access switched off');
+        this.#loggedPort = '';
+        this.#loggedArtifact = '';
       });
       // decision 5: switching off also stops sharing (after the port closed; runs in the background)
       this.setup.afterOff();
@@ -435,6 +499,7 @@ export class PhoneAccess implements SetupHost {
 
   async close(): Promise<void> {
     this.#closed = true;
+    this.#cancelRetry();
     await this.setup.close();
     await (this.#busy ?? Promise.resolve()).catch(() => {});
     await this.devices.flush();
