@@ -92,7 +92,7 @@ export const toolServersMethods = {
       const out: ToolServersLaunch = { hash: l.hash, effective: e, claude: null, codex: null, copilot: [], args: [], env: {}, skipped: [] };
       if (!e.off.length && !Object.keys(e.tools).length) return out;
       if (agent === 'claude') out.claude = claudePatch(e);
-      else if (agent === 'codex') out.codex = codexEntries(e);
+      else if (agent === 'codex') out.codex = codexEntries(e, l.found);
       else if (agent === 'copilot') out.copilot = copilotArgs(e);
       else if (agent === 'gemini') {
         out.args = geminiArgs(e, l.found, ['studio_artifact']);

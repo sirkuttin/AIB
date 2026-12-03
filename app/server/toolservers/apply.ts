@@ -95,10 +95,16 @@ export function mergeClaudeSettings(base: Json | null | undefined, patch: Claude
 }
 
 // ---- Codex ------------------------------------------------------------------------------------------------------------------
-export function codexEntries(e: Effective): Record<string, Json> | null {
+/**
+ * `found`: the project's discovered servers. A partial entry only works on a server Codex itself defines; one for a server only another
+ * agent knows (a claude.ai connector, Claude's or Gemini's own list) leaves Codex with an entry that has no transport, and it refuses to
+ * open ("invalid transport in `mcp_servers.<id>`"). So with `found`, only the servers Codex's own config names get an entry.
+ */
+export function codexEntries(e: Effective, found?: FoundServer[] | null): Record<string, Json> | null {
+  const known = found ? new Set(found.filter((s) => s.agents.includes('codex')).map((s) => s.id)) : null;
   const out: Record<string, Json> = {};
-  for (const id of e.off) out[id] = { enabled: false };
-  for (const [id, tools] of Object.entries(e.tools)) out[id] = { disabled_tools: [...tools] };
+  for (const id of e.off) if (!known || known.has(id)) out[id] = { enabled: false };
+  for (const [id, tools] of Object.entries(e.tools)) if (!known || known.has(id)) out[id] = { disabled_tools: [...tools] };
   return Object.keys(out).length ? out : null;
 }
 

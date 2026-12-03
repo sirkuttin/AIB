@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: a Codex chat or helper failed to open ("Internal error") in a project where you had switched off a claude.ai connector (or any server only Claude, Gemini or another agent lists) in Tool servers. Codex is now told to switch off only the servers its own config defines.
 - OpenCode can be a helper: a lead chat can start OpenCode (Beta) as a helper chat, on a model of your choice (for example a free one), working in its own copy of the project. It starts in OpenCode's Build mode (its tools run by your OpenCode permission settings; Plan, if the lead chat is read-only). OpenCode asks nothing more than your own OpenCode configuration makes it ask, so check that before you hand it a job.
 - A chat that fails to open now says why when the agent explains: "Internal error: <the agent's reason>" instead of a bare "Internal error".
 - OpenCode subagents in Activity: a chat on OpenCode now lists each subagent it starts in the right sidebar, with its name, whether it is working, what it is doing and its tokens. OpenCode reports its child sessions in its own stream, so nothing is installed or configured for this. They work in the chat's folder (no worktree of their own) and AIB does not land their changes. Nested subagents are listed too.

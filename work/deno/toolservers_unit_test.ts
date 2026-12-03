@@ -153,6 +153,23 @@ Deno.test('apply: Claude settings (merged with the hook settings), Codex entries
   assertEquals(copilotArgs(e), ['--disable-mcp-server', 'rea', '--excluded-tools', 'github-create_issue']);
 });
 
+Deno.test('apply: Codex gets a partial entry only for a server its own config defines (a claude.ai connector would have no transport)', () => {
+  const found = [
+    { id: 'rea', kind: 'local', from: 'user', fromText: '', agents: ['codex', 'claude'], entries: { codex: { command: 'rea' } } },
+    { id: 'claude.ai Claude Docs', kind: 'remote', from: 'connector', fromText: 'claude.ai connector', agents: ['claude'], entries: {} },
+    { id: 'github', kind: 'remote', from: 'user', fromText: '', agents: ['codex'], entries: { codex: { url: 'https://x' } } },
+  ] as Parameters<typeof codexEntries>[1];
+  const e = effective({ servers: { rea: false, 'claude.ai Claude Docs': false }, tools: { github: ['create_issue'] } }, [
+    REA,
+    GITHUB,
+    { id: 'claude.ai Claude Docs', kind: 'remote' },
+  ]);
+  assertEquals(codexEntries(e, found), { rea: { enabled: false }, github: { disabled_tools: ['create_issue'] } });
+  assertEquals(Object.keys(codexEntries(e)!).sort(), ['claude.ai Claude Docs', 'github', 'rea'], 'without a list of what was found: unchanged');
+  const onlyConnector = effective({ servers: { 'claude.ai Claude Docs': false }, tools: {} }, [{ id: 'claude.ai Claude Docs', kind: 'remote' }]);
+  assertEquals(codexEntries(onlyConnector, found), null, 'nothing for Codex to switch off: no entry at all');
+});
+
 Deno.test('apply: Gemini allow list and policy, Qwen settings', () => {
   const found = [
     {
