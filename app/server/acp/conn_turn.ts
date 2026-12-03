@@ -439,6 +439,7 @@ export const turnMethods = {
       this.$queueNoteOutcome(result, false);
       this.$authResent = false;
       this.event('turn_end', result);
+      this.$openCodeTurnOver(isDict(result) && result.stopReason === 'cancelled' ? 'cancelled' : 'completed');
       const hook = this.onTurnEnd;
       // A turn that ended before a rebuild had its hooks run by the AIB that saw it end.
       if (hook && !this.$replaying && !(isDict(result) && result.stopReason === 'cancelled')) {
@@ -462,6 +463,7 @@ export const turnMethods = {
         // The agent's login expired mid-session ("Failed to authenticate…" then ACP auth_required): one sign-in card, not two raw
         // errors; once signed in, the message goes again once (Deno only).
         this.$holdForSignIn(authError, seq);
+        this.$openCodeTurnOver('failed');
         if (clientMessageId) {
           const receipt = this.promptReceipts.get(clientMessageId);
           if (receipt) receipt.state = 'error';
@@ -481,6 +483,7 @@ export const turnMethods = {
         this.turnError = errorText(error).replace(/\s+/g, ' ').trim().slice(0, 300);
       }
       this.$queueNoteOutcome(null, true);
+      this.$openCodeTurnOver('failed');
       this.event('error', { message: errorText(error) });
       if (clientMessageId) {
         const receipt = this.promptReceipts.get(clientMessageId);

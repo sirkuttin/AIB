@@ -97,6 +97,30 @@ export const toolMethods = {
     }
   },
 
+  /**
+   * OpenCode: one of its child sessions (its subagents) sent an update, re-tagged as that child's own (opencode_children.ts), so the
+   * page shows its work in Activity and never as the main chat's tool call. The first update of a child also announces its row (its
+   * name and "working"). The chat's own updates pass unchanged.
+   */
+  $openCodeUpdate(this: Connection, params: Json): Json {
+    const noted = this.$openCode.note(params);
+    if (noted.start && !this.$replaying) {
+      this.recordedEvent('update', { sessionId: this.sessionId, update: noted.start });
+    }
+    return noted.params;
+  },
+
+  /**
+   * The turn is over (or failed): OpenCode never says a child ended, so each child still open gets its end row now, from the turn's
+   * own word. A row already ended keeps it; a rebuild replays the recorded rows instead.
+   */
+  $openCodeTurnOver(this: Connection, state: 'completed' | 'cancelled' | 'failed'): void {
+    if (this.$replaying) return;
+    for (const update of this.$openCode.turnOver(state)) {
+      this.recordedEvent('update', { sessionId: this.sessionId, update });
+    }
+  },
+
   // ---- Claude Code's held turns and the cycles it starts on its own ------------------------------------------------------------
   /**
    * The Claude Code adapter (claude-agent-acp) holds a prompt's response open while background helpers (Agent with

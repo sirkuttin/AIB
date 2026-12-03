@@ -250,7 +250,7 @@ export const ioMethods = {
       return;
     }
     const method = message.method as string;
-    const params = get(message, 'params', {}) as Json;
+    let params = get(message, 'params', {}) as Json;
     if (Object.hasOwn(message, 'id')) {
       const seenKey = JSON.stringify(message.id);
       this.$requestsSeen.set(seenKey, (this.$requestsSeen.get(seenKey) ?? 0) + 1);
@@ -329,6 +329,8 @@ export const ioMethods = {
         if (!this.$reload.discard) this.$reload.window.push(params); // the newest updates (bounded): the outside turns are at the end
         return;
       }
+      // OpenCode's child sessions (its subagents): the update is the child's own from here on (opencode_children.ts)
+      params = this.$openCodeUpdate(params);
       this.$noteUserText(params);
       const update = get(params, 'update', {}) as Json;
       const sid = get(params, 'sessionId');

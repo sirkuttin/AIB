@@ -83,6 +83,7 @@ import {
 import { type ToolSeen, type BackgroundTool, isOwnArtifactEntry, subagentEnd } from './tool_tracking.ts';
 import { STEER_AGENTS } from './conn_steer.ts';
 import { ReplayWindow, quietSeconds, followUpSeconds } from './replay_window.ts';
+import { OpenCodeChildren } from './opencode_children.ts';
 import { replayMethods, type ReplayMethods } from './conn_replay.ts';
 import { installMethods } from './install_methods.ts';
 import { historyMethods, type HistoryMethods } from './conn_history.ts';
@@ -353,6 +354,8 @@ export class Connection {
   writes: WriteTracker;
   /** Child sessionId -> latest announcement (title, description, capabilities, state). */
   subagents = new Map<string, Json>();
+  /** OpenCode's child sessions (its subagents), read from `_meta["opencode/child-session"]` (opencode_children.ts). */
+  $openCode = new OpenCodeChildren();
   sessionLease: SessionLease | null = null;
   /** AIB hook: the agent finished a turn, so it is the user's turn. */
   onTurnEnd: Hook | null = null;
