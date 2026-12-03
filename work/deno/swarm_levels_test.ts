@@ -10,6 +10,7 @@ import { Connection } from '../../app/server/acp/connection.ts';
 import { Aib } from '../../app/server/host/aib.ts';
 import { resolveMode } from '../../app/server/agents/mode_ids.ts';
 import { helperModes, levelOf } from '../../app/server/swarm/levels.ts';
+import { pickProvider, workspaceModesOf } from '../../app/server/swarm/rules.ts';
 import { Swarm } from '../../app/server/swarm/service.ts';
 import { setSwarmEnabled } from '../../app/server/swarm/settings.ts';
 import { pathOf } from '../../app/server/state/paths.ts';
@@ -52,6 +53,20 @@ Deno.test('helperModes: parent level x helper provider; the floor; plan parent; 
   assertEquals(resolveMode(['read-only', 'agent', 'agent-full-access'], helperModes('claude', 'acceptEdits', 'codex')), '', 'never broader');
   assertEquals(helperModes('claude', 'default', 'unknown'), []);
   assertEquals(helperModes('claude', 'bypassPermissions', 'codex@strata')[0], 'agent-full-access');
+});
+
+Deno.test('opencode helpers: build is the edit level, plan the read-only one; a bypass parent gets build, never broader', () => {
+  assertEquals(levelOf('opencode', 'plan'), 0);
+  assertEquals(levelOf('opencode', 'build'), 2);
+  assertEquals(workspaceModesOf('opencode'), ['build']);
+  for (const [pp, pm] of [['claude', 'default'], ['claude', 'bypassPermissions'], ['codex', 'auto'], ['opencode', 'build'], ['claude', null]] as const) {
+    assertEquals(helperModes(pp, pm, 'opencode'), ['build'], `${pp} ${pm}`);
+  }
+  assertEquals(helperModes('claude', 'plan', 'opencode'), ['plan']);
+  assertEquals(helperModes('opencode', 'plan', 'codex'), ['read-only']);
+  assertEquals(helperModes('opencode', 'build', 'claude'), ['acceptEdits']);
+  const named = pickProvider('other', () => '', true, 'opencode', 'opencode/deepseek-v4.1-flash-free');
+  assertEquals(named, { provider: 'opencode', model: 'opencode/deepseek-v4.1-flash-free', rule: '', picked_by: 'main agent', skipped: [] });
 });
 
 class Box {

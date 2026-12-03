@@ -37,6 +37,7 @@ export const WORKSPACE_MODE: Readonly<Record<string, readonly string[]>> = {
   // codex-acp 2.6+: read-only / workspace-write / agent (Auto review) / agent-full-access; older: read-only / auto / full-access
   codex: ['workspace-write', 'auto'],
   gemini: ['autoEdit'], // gemini --experimental-acp: default / autoEdit / yolo
+  opencode: ['build'], // opencode acp offers its agents as the mode option: build (tools by its configured permissions) / plan (read-only)
 };
 
 /** The edit-in-workspace modes of an agent or of a model-server entry (`claude@strata` works like `claude`), best first; [] when AIB knows none. */

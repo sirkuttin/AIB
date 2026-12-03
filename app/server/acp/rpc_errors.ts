@@ -19,6 +19,27 @@ function pyDictRepr(value: Record<string, unknown>): string {
   return '{' + Object.entries(value).map(([k, v]) => `'${k}': ${typeof v === 'string' ? `'${v}'` : JSON.stringify(v)}`).join(', ') + '}';
 }
 
+/**
+ * An agent's bare "Internal error" (JSON-RPC -32603) keeps its reason in `data` (codex-acp: a string, or {details|message|error|reason}).
+ * The error with that reason on the message ("Internal error: <reason>"), so a failed opening says why; any other error unchanged.
+ */
+export function withDetail(error: unknown): unknown {
+  if (!isDict(error) || !isStr(error.message) || !/^internal error\.?$/i.test(error.message.trim())) return error;
+  const data = error.data;
+  let reason = '';
+  if (isStr(data)) reason = data;
+  else if (isDict(data)) {
+    for (const key of ['details', 'message', 'error', 'reason']) {
+      if (isStr(data[key]) && data[key].trim()) {
+        reason = data[key];
+        break;
+      }
+    }
+  }
+  reason = reason.replace(/\s+/g, ' ').trim();
+  return reason ? { ...error, message: `${error.message.trim().replace(/\.$/, '')}: ${clip(reason, 400)}` } : error;
+}
+
 export class PromptStateUnknown extends Error {}
 
 const AUTH_WORDS = /auth|log.?in|sign.?in|credential/i;

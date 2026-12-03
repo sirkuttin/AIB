@@ -20,6 +20,8 @@ export const MODE_LEVELS: Readonly<Record<string, readonly (readonly string[])[]
   // codex-acp 2.6+: read-only / workspace-write / agent / agent-full-access; older: read-only / auto / full-access
   codex: [['read-only'], [], ['workspace-write', 'auto'], ['agent-full-access', 'full-access']],
   gemini: [['plan'], ['default'], ['autoEdit'], ['yolo']],
+  // opencode acp: build (the default agent: its tools run by the configured permissions, so it is the edit level) / plan (read-only)
+  opencode: [['plan'], [], ['build'], []],
 };
 
 /** The level of a mode id of an agent (`claude@strata` counts as `claude`); null when it is not known. */

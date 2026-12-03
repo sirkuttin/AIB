@@ -4,7 +4,7 @@
  */
 import { augmentInitialize, checkMode, type McpServer, optionValues, selectMcpServers, sessionCapabilities, advertisesFork } from './breadth.ts';
 import { LineMerger } from '../history/lines.ts';
-import { describeAuthMethods, isAuthRequired, RpcError } from './rpc_errors.ts';
+import { describeAuthMethods, isAuthRequired, RpcError, withDetail } from './rpc_errors.ts';
 import { findOption as findPickOption } from '../state/agent_options.ts';
 import { betaAgent } from '../agents/beta_catalog.ts';
 import { offeredModeIds, resolveMode } from '../agents/mode_ids.ts';
@@ -90,7 +90,7 @@ export const setupMethods = {
         }
       }
       const response = entry.response!;
-      if (Object.hasOwn(response, 'error')) throw new RpcError(response.error);
+      if (Object.hasOwn(response, 'error')) throw new RpcError(withDetail(response.error));
       return Object.hasOwn(response, 'result') ? response.result : {};
     } finally {
       this.pending.delete(key);
