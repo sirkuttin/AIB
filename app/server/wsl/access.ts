@@ -280,6 +280,7 @@ export function wslToolsNotice(groups: Readonly<Record<'artifacts' | 'merge' | '
 export const WSL_INSTALL: Readonly<Record<string, string>> = {
   claude: 'npm i -g @agentclientprotocol/claude-agent-acp',
   codex: 'npm i -g @agentclientprotocol/codex-acp',
+  opencode: 'npm install -g @opencode/cli',
 };
 
 /**

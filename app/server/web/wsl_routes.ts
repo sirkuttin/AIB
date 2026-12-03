@@ -58,6 +58,10 @@ import { urlGate } from '../wsl/open_urls.ts';
 import { noMethod } from '../wsl/local_only.ts';
 import { extOf, type FileRead, IMAGE_EXT, LIMITS, PAGE_EXT } from '../worktrees/files.ts';
 import { BUILTIN_IDS } from '../agents/agent_registry.ts';
+import { betaAgent } from '../agents/beta_catalog.ts';
+
+/** The Beta agents the agent list of a distro looks for (the helper's agents.detect knows them). */
+const WSL_BETA_IDS: readonly string[] = ['opencode'];
 import { installFacts, lastProgress, wslInstallCall, wslUninstallCall } from '../wsl/agent_install.ts';
 import { distroAgentId, type SettingsStore } from '../state/settings.ts';
 import { wslCodexLimits } from '../host/usage_limits_feed.ts';
@@ -269,7 +273,7 @@ export function wslRoutes(): Map<string, Handler> {
     if ('reply' in reached) return reached.reply;
     if ('off' in reached) return [200, { ...reached.off, agents: [] }];
     const host = reached.host;
-    const found = await host.call('agents.detect', { ids: [...BUILTIN_IDS] });
+    const found = await host.call('agents.detect', { ids: [...BUILTIN_IDS, ...WSL_BETA_IDS] });
     const name = distroName(distro);
     const ids = found.agents.map((a) => a.id);
     const [facts, signins, limits] = await Promise.all([
@@ -279,6 +283,7 @@ export function wslRoutes(): Map<string, Handler> {
     ]);
     const agents = found.agents.map((a) => ({
       id: a.id,
+      ...(WSL_BETA_IDS.includes(a.id) ? { name: betaAgent(a.id)?.name ?? a.id, beta: true } : {}),
       found: !!a.found,
       ...(a.version ? { version: a.version } : {}),
       ...(a.note ? { note: a.note } : {}),

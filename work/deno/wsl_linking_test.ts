@@ -16,6 +16,8 @@ import { wslSigninCommand } from '../../app/server/web/terminal_routes.ts';
 import { urlGate } from '../../app/server/wsl/open_urls.ts';
 import type { WebContext } from '../../app/server/web/server.ts';
 import * as adapters from '../../app/server/agents/adapters.ts';
+import { betaAgent } from '../../app/server/agents/beta_catalog.ts';
+import { signinStatus } from '../../app/server/wsl/helper/signin_status.ts';
 import { bundledClaudeCli, bundledCodexCli, findCodexCli } from '../../app/server/agents/signin.ts';
 import { makeMethods } from '../../app/server/wsl/helper/methods.ts';
 
@@ -344,8 +346,26 @@ Deno.test('install hints: every package the WSL picker tells people to install i
     codex: adapters.CODEX_GLOBAL_PACKAGES.map(([name]) => name),
   };
   for (const [id, line] of Object.entries(WSL_INSTALL)) {
+    if (id === 'opencode') { // a Beta agent: the catalog's own install line, found by the helper's agents.detect
+      assertEquals(line, betaAgent('opencode')!.install);
+      continue;
+    }
     const pkg = line.replace(/^npm i -g /, '');
     assert(detected[id]?.includes(pkg), `${id}: ${pkg} is not looked for`);
   }
   assertEquals(adapters.CODEX_INSTALL, WSL_INSTALL.codex);
+});
+
+Deno.test('OpenCode in a distro: its auth.json under XDG_DATA_HOME or ~/.local/share/opencode is its sign-in; no file is unknown', () => {
+  const home = Deno.makeTempDirSync({ prefix: 'aib-opencode-' });
+  try {
+    const none = signinStatus(['opencode'], {}, home)[0];
+    assertEquals([none.state, typeof none.note], ['unknown', 'string']);
+    Deno.mkdirSync(join(home, '.local', 'share', 'opencode'), { recursive: true });
+    Deno.writeTextFileSync(join(home, '.local', 'share', 'opencode', 'auth.json'), '{"anthropic":{"type":"api","key":"x"}}');
+    assertEquals(signinStatus(['opencode'], {}, home)[0], { id: 'opencode', state: 'signed_in' });
+    assert(!JSON.stringify(signinStatus(['opencode'], {}, home)).includes('"x"'), 'the key is never in the answer');
+  } finally {
+    Deno.removeSync(home, { recursive: true });
+  }
 });

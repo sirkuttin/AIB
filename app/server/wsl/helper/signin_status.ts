@@ -102,11 +102,24 @@ function codexStatus(env: Record<string, string>, home: string): SigninRow {
   return { id: 'codex', state: 'unknown', note: "Codex's auth.json is not in a form AIB knows." };
 }
 
+/** OpenCode: `<XDG_DATA_HOME or ~/.local/share>/opencode/auth.json` with a provider in it = signed in. It also runs on a key from its config or the environment, so no file is 'unknown', not signed out. */
+function opencodeStatus(env: Record<string, string>, home: string): SigninRow {
+  const base = env.XDG_DATA_HOME || (home ? join(home, '.local/share') : '');
+  if (!base) return { id: 'opencode', state: 'unknown', note: 'The distro user has no home folder.' };
+  const auth = readSmallJson(join(join(base, 'opencode'), 'auth.json'));
+  if (auth.data && Object.keys(auth.data).length > 0) return { id: 'opencode', state: 'signed_in' };
+  if (auth.missing || auth.data) {
+    return { id: 'opencode', state: 'unknown', note: 'No saved sign-in. OpenCode may use an API key from its config or the environment.' };
+  }
+  return { id: 'opencode', state: 'unknown', note: "OpenCode's auth.json is not in a form AIB knows." };
+}
+
 export function signinStatus(ids: string[], env: Record<string, string>, home: string): SigninRow[] {
   return ids.map((id) => {
     try {
       if (id === 'claude') return claudeStatus(env, home);
       if (id === 'codex') return codexStatus(env, home);
+      if (id === 'opencode') return opencodeStatus(env, home);
     } catch {
       return { id, state: 'unknown' as const };
     }

@@ -194,7 +194,7 @@ type AgentRow = {
 };
 
 /**
- * Antigravity CLI in the distro (the one Beta agent AIB looks for in WSL so far): AIB's own install under <root>/agents first, then `agy`
+ * Antigravity CLI in the distro (with OpenCode, the Beta agents AIB looks for in WSL so far): AIB's own install under <root>/agents first, then `agy`
  * on the login shell's PATH, then ~/.local/bin/agy (where Google's install.sh puts it, which a non-login PATH may lack).
  */
 export async function resolveAntigravity(
@@ -308,6 +308,7 @@ function phaseOne(ctx: HelperContext): Handlers {
         if (id === 'claude') agents.push(await agentRow(id, await resolveClaude({ stateDir })));
         else if (id === 'codex') agents.push(await agentRow(id, await resolveCodex({ stateDir })));
         else if (id === 'antigravity') agents.push(await agentRow(id, await resolveAntigravity(stateDir, await ctx.env())));
+        else if (id === 'opencode') agents.push(await agentRow(id, await resolveBeta(id, { stateDir, env: (await ctx.env()).env, windows: false })));
         else agents.push({ id, found: false, note: 'AIB does not look for this agent in WSL yet' });
       }
       return { agents };
