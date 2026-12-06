@@ -94,6 +94,7 @@ export function run(argv, { fakeSession = 'fake-session', prog = 'fake_acp.py' }
     ...parsed,
   };
   const env = process.env;
+  if (env.FAKE_ACP_ENV_FILE) fs.writeFileSync(env.FAKE_ACP_ENV_FILE, JSON.stringify({ OPENCODE_CONFIG_CONTENT: env.OPENCODE_CONFIG_CONTENT ?? null }), 'utf8'); // a test reads what the launch passed
 
   if (args.fixture_login && args.fail_login) {
     process.stdout.write('Fixture terminal login: failed.\n');

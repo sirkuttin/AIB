@@ -43,6 +43,24 @@ export function sharedGuard(command: string, depth = 0): string {
   return '';
 }
 
+/**
+ * The same rule as glob patterns, for an agent that has its own deny list and no hook (OpenCode: `permissions` rules, `*` = any text).
+ * Built from the same verbs and the same word as the regexes above, in both orders; a glob cannot strip quoted text, so it also
+ * catches the words inside a quoted message (the agent rewords). Each glob is given as written, lower-case and upper-case, because
+ * a glob match may be case-sensitive.
+ */
+export function sharedGuardGlobs(): string[] {
+  const out: string[] = ['git*worktree remove*'];
+  const orders = (parts: string[]): string[][] =>
+    parts.length < 2 ? [parts] : parts.flatMap((p, i) => orders([...parts.slice(0, i), ...parts.slice(i + 1)]).map((rest) => [p, ...rest]));
+  const groups = [['mklink'], ['ln *-s'], ['ln *--symbolic']];
+  for (const verb of ['New-Item', 'ni ']) for (const type of ['Junction', 'SymbolicLink', 'HardLink']) groups.push([verb, type]);
+  for (const group of groups) for (const order of orders([...group, 'aib-shared'])) out.push(`*${order.join('*')}*`);
+  const all: string[] = [];
+  for (const g of out) for (const v of [g, g.toLowerCase(), g.toUpperCase()]) if (!all.includes(v)) all.push(v);
+  return all.map((g) => (g.startsWith('*') ? g : `*${g}`));
+}
+
 /** The refusal text when a permission request asks to run such a command, else ''. */
 export function permissionSharedGuard(params: unknown): string {
   try {

@@ -84,6 +84,7 @@ import { type ToolSeen, type BackgroundTool, isOwnArtifactEntry, subagentEnd } f
 import { STEER_AGENTS } from './conn_steer.ts';
 import { ReplayWindow, quietSeconds, followUpSeconds } from './replay_window.ts';
 import { OpenCodeChildren } from './opencode_children.ts';
+import { OPENCODE_CONFIG_ENV, withOpenCodeGuard } from './opencode_config.ts';
 import { replayMethods, type ReplayMethods } from './conn_replay.ts';
 import { installMethods } from './install_methods.ts';
 import { historyMethods, type HistoryMethods } from './conn_history.ts';
@@ -657,6 +658,7 @@ export class Connection {
 
   /** The agent's environment with the chat's MCP servers merged into its CODEX_CONFIG (Codex family; `inherited`: the server's own). */
   #withMcpConfig(env: Record<string, string>, inherited: string | undefined): Record<string, string> {
+    env = withOpenCodeGuard(this.provider, env, Deno.env.get(OPENCODE_CONFIG_ENV)); // OpenCode: the shell_guard deny rules, every mode
     if (!this.mcpInConfig()) return env;
     const merged = withCodexMcp(env.CODEX_CONFIG ?? inherited, this.mcpServers, (server) => isOwnArtifactEntry(server));
     if (merged === null) {
