@@ -4,6 +4,7 @@
  */
 import { stripAibMessage } from '../allow/aib_prefix.ts';
 import { KILL_BY_NAME_REASON, permissionKillsByName } from '../allow/kill_by_name.ts';
+import { permissionSharedGuard } from '../allow/shell_guard.ts';
 import { screen } from './acp_schema.ts';
 import { applyUpdate, augmentInitialize } from './breadth.ts';
 import { clip, isDict, isStr, ValueError } from '../core/py.ts';
@@ -282,6 +283,21 @@ export const ioMethods = {
         });
         this.recordedEvent('studio_note', { message: `AIB refused a command that kills processes by name: ${KILL_BY_NAME_REASON}`, sessionId: this.sessionId });
         return;
+      }
+      // links to aib-shared and `git worktree remove` are refused for every agent (allow/shell_guard.ts)
+      if (method === 'session/request_permission' && !this.$replaying) {
+        const why = permissionSharedGuard(params);
+        if (why) {
+          const options = get(params, 'options', []);
+          const no = (Array.isArray(options) ? options : []).find((o) => isDict(o) && o.kind === 'reject_once') as Json | undefined;
+          this.write({
+            jsonrpc: '2.0',
+            id: message.id,
+            result: { outcome: no && isStr(no.optionId) ? { outcome: 'selected', optionId: no.optionId } : { outcome: 'cancelled' } },
+          });
+          this.recordedEvent('studio_note', { message: `AIB refused a command: ${why}`, sessionId: this.sessionId });
+          return;
+        }
       }
       // a WSL chat: the distro facts the matcher needs are fetched first (allow/wsl_facts.ts); the next line waits for it
       if (method === 'session/request_permission' && this.allowGate && this.wsl && !this.$replaying) {

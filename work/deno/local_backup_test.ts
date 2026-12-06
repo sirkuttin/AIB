@@ -12,6 +12,7 @@ import { repoHash } from '../../app/server/worktrees/worktrees.ts';
 import { join } from '../../app/server/platform/ospath.ts';
 
 const DAY = backup.DAY_MS;
+const HOUR = 3600 * 1000;
 const T0 = Date.UTC(2026, 10, 12, 9, 0, 0);
 
 interface Opened {
@@ -96,15 +97,15 @@ Deno.test('backup: made once, kept within the day, skipped when nothing changed,
   const meta = JSON.parse(Deno.readTextFileSync(zip.replace(/\.zip$/, '.json')));
   assertEquals([meta.project, meta.files, meta.time, meta.skipped], [box.project, 4, T0, []]);
 
-  assertEquals((await backup.backupProject(box.state, box.project, T0 + DAY / 2)).status, 'recent');
+  assertEquals((await backup.backupProject(box.state, box.project, T0 + DAY / 2)).status, 'unchanged');
   write(box.project, 'aib-shared/TASKS.md', 'second\n');
-  assertEquals((await backup.backupProject(box.state, box.project, T0 + DAY / 2)).status, 'recent', 'once a day, even when it changed');
-  const next = await backup.backupProject(box.state, box.project, T0 + DAY);
+  assertEquals((await backup.backupProject(box.state, box.project, T0 + HOUR)).status, 'recent', 'not within 3 hours, even when it changed');
+  const next = await backup.backupProject(box.state, box.project, T0 + 4 * HOUR);
   assertEquals(next.status, 'made');
   assertEquals((await openZip(zip)).files['aib-shared/TASKS.md'][2], hex('second\n'));
   assertEquals((await backup.backupProject(box.state, box.project, T0 + 3 * DAY)).status, 'unchanged');
   const kept = [...Deno.readDirSync(join(box.state, backup.FOLDER))].map((e) => e.name).filter((n) => !n.endsWith('.lock')).sort();
-  assertEquals(kept, [repoHash(box.project) + '.json', repoHash(box.project) + '.zip'], 'only one zip, no partial left');
+  assertEquals(kept, [repoHash(box.project) + '.1.zip', repoHash(box.project) + '.json', repoHash(box.project) + '.zip'], 'the last two zips, no partial left');
 });
 
 Deno.test('backup: every local-only entry (files too), no cap; nothing for projects without local-only files or without git', async () => {
@@ -157,7 +158,7 @@ Deno.test('backup: an open old zip that cannot be replaced keeps the old one; th
   write(box.project, 'aib-shared/a.txt', 'two\n');
   const held = Deno.openSync(zip, { read: true });
   try {
-    const later = await backup.backupProject(box.state, box.project, T0 + DAY);
+    const later = await backup.backupProject(box.state, box.project, T0 + DAY, true);
     if (later.status === 'busy') { // the rename was refused: the old zip is whole and the partial is gone
       assertEquals((await openZip(zip)).files['aib-shared/a.txt'][2], hex('one\n'));
       assert(!Deno.readDirSync(join(box.state, backup.FOLDER)).some((e) => e.name.endsWith('.partial')));

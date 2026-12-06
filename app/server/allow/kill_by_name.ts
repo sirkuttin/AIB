@@ -29,10 +29,10 @@ const RULES: RegExp[] = [
 const FILTER = /\btaskkill(\.exe)?(?:\s[^|;&\n]*)?\s\/{1,2}fi\s+["']?imagename\b/i;
 
 /** A shell wrapper's script: `bash -c '...'`, `sh -lc "..."`, `powershell -Command "..."`, `pwsh -c '...'`. */
-const WRAPPED =
+export const WRAPPED =
   /\b(?:(?:ba|z|da)?sh\s+-[a-z]*c|(?:powershell|pwsh)(?:\.exe)?\s+(?:-[a-z]+\s+\S+\s+)*-(?:command|c))\s+(?:'((?:[^']|'')*)'|"((?:\\.|[^"\\])*)")/gi;
 
-const stripped = (cmd: string) => cmd.replace(/<<-?\s*['"]?(\w+)['"]?[\s\S]*?\n\1\b/g, '').replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, "''");
+export const stripped = (cmd: string) => cmd.replace(/<<-?\s*['"]?(\w+)['"]?[\s\S]*?\n\1\b/g, '').replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, "''");
 
 /** True when the command kills processes by name (rule text: KILL_BY_NAME_REASON). Never throws. */
 export function killsByName(command: string, depth = 0): boolean {

@@ -160,12 +160,12 @@ Deno.test({ name: 'wsl helper localOnly: exclude writes the repo exclude file, U
   const moved = await lab.call('localOnly.exclude', { root: lab.copy, main: p, action: 'add', path: 'notes' });
   assertEquals(moved.status, 200);
   assertEquals(Deno.readTextFileSync(join(p, 'notes', 'todo.md')), 'mine');
-  // the daily backup, into the helper's data folder
+  // the scheduled backup, into the helper's data folder
   const backup = await lab.call('localOnly.backup', { projects: [p] });
   const result = (backup.results as Record<string, Json>)[p];
   assertEquals(result.status, 'made');
   assert([...Deno.readDirSync(join(lab.data, 'local-only-backups'))].some((e) => e.name.endsWith('.zip')));
-  assertEquals(((await lab.call('localOnly.backup', { projects: [p] })).results as Record<string, Json>)[p].status, 'recent');
+  assertEquals(((await lab.call('localOnly.backup', { projects: [p] })).results as Record<string, Json>)[p].status, 'unchanged');
 } });
 
 /** The owner's wider shape: game/review/ and .env in a committed .gitignore, a user-excluded scratch/, node_modules, .claude/worktrees. */

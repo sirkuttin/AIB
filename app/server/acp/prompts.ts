@@ -69,7 +69,8 @@ export const WORKTREE_PROMPT =
  * aib-shared/ through the copy's `aib-shared` link (worktrees/shared_link.ts). A chat in its own copy is also told where the main
  * folder's other local-only paths are ({paths}).
  */
-export const SHARED_FOLDER_PROMPT = 'aib-shared/ in the project folder is shared by every agent and chat, never committed.';
+export const SHARED_FOLDER_PROMPT = 'aib-shared/ in the project folder is shared by every agent and chat, never committed. ' +
+  "Never make links to aib-shared yourself and never run `git worktree remove`: use AIB's helper and subagent tools.";
 export const LOCAL_ONLY_WORKTREE_PROMPT = 'Local-only files (git never commits them) are kept in the main project folder, not in this ' +
   'copy: {paths}. Read and write them there by their full path. Never create those paths in this copy: ' +
   'files there are not shared with other chats.';

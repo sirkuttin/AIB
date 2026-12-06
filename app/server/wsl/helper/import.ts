@@ -26,6 +26,7 @@ import { readJsonFile } from '../../state/json.ts';
 import { onWindowsDrive } from './worktrees.ts';
 import { openHolders } from './bgtasks.ts';
 import { unlinkSharedFor } from '../../worktrees/shared_link.ts';
+import { backupBeforeRemoval } from '../../worktrees/local_backup.ts';
 
 /** Printed by `import --probe`, and searched for in a helper binary by tools/wsl-import.ts: this helper knows `import`. */
 export const IMPORT_MARKER = 'aib-wsl-import-v1';
@@ -1039,6 +1040,7 @@ async function undoOne(d: ReturnType<typeof defaults>, manager: wt.Manager, proj
     if (!manager.insideRoot(entry.worktree)) throw new Error(`${entry.worktree} is not in AIB's worktrees folder`);
     // the aib-shared link first (the link only), so nothing ever follows it into the main folder's real folder
     if (!(await unlinkSharedFor(entry.worktree, project))) throw new Error(`the aib-shared link in ${entry.worktree} could not be removed`);
+    await backupBeforeRemoval(entry.worktree, project);
     const removed = await git(['worktree', 'remove', entry.worktree], project);
     if (removed.returncode !== 0) throw new Error(`git worktree remove failed: ${removed.stderr.trim().slice(0, 300)}`);
   }

@@ -47,7 +47,7 @@ Deno.test('local only: a worktree chat is told about aib-shared/ and the other m
   const c = connection(BOTH, true, lo);
   const text = c.localOnlyText();
   assertEquals(text, SHARED_FOLDER_PROMPT + ' ' + LOCAL_ONLY_WORKTREE_PROMPT.replace('{paths}', NOTES));
-  assertEquals(SHARED_FOLDER_PROMPT, 'aib-shared/ in the project folder is shared by every agent and chat, never committed.');
+  assertEquals(SHARED_FOLDER_PROMPT, "aib-shared/ in the project folder is shared by every agent and chat, never committed. Never make links to aib-shared yourself and never run `git worktree remove`: use AIB's helper and subagent tools.");
   assert(text.includes(NOTES) && text.includes('not in this copy') && !text.includes(SHARED), 'aib-shared/ is in the copy too (its link)');
   const own = [{ name: 'studio_artifact', ...artifactToolCommand() }];
   const out = c.artifactPrompt(own) as Json;

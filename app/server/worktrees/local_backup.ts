@@ -1,18 +1,21 @@
 /**
- * The daily backup of local-only folders (Deno only, the web process). Local-only files (AIB's block of .git/info/exclude, see
- * local_only.ts) are never committed, so git holds no copy of them. Once a day each project's local-only files are zipped into
+ * The scheduled backup of local-only folders (Deno only, the web process). Local-only files (AIB's block of .git/info/exclude, see
+ * local_only.ts; above all aib-shared/) are never committed, so git holds no copy of them. Each project's local-only files are zipped into
  *
- *     <state dir>/local-only-backups/<repoHash(project)>.zip     plus .json: project, time, signature, files, skipped files
+ *     <state dir>/local-only-backups/<repoHash(project)>.zip   (+ .json: project, time, fingerprint, files, skipped files)
  *
- * and only that one zip is kept (owner decision 7: one zip, replaced daily; Q1 b: no size cap, everything is zipped).
+ * and the last 3 are kept (.zip newest, .1.zip, .2.zip). Why: an agent's `git worktree remove --force` followed a junction to aib-shared
+ * and emptied it (2026-12-02); this is the one guard that covers every provider and every delete method.
  *
- *   when      checked a little after start and then every hour; a project is backed up when it has no zip yet, or when its zip
- *             is 24 h old or more AND its files changed (paths, sizes, mtimes)
+ *   when      checked a little after start and then every hour; a project is backed up when its files changed (count, newest mtime,
+ *             total size) AND its last zip is 3 h old or more (or it has none); also right before AIB removes a worktree
+ *             (backupBeforeRemoval: no wait, but still only when something changed)
+ *   size      over settings.BUDGET_BYTES (500 MB) nothing is written: logged, status 'toobig'
  *   how       written here (no tar.exe: no console window, and Linux has no zip-capable tar): deflate through CompressionStream,
  *             CRC-32, UTF-8 names (flag bit 11), ZIP64 records only when a size, offset or the file count needs them
- *   safety    written to `<hash>.zip.partial`, then renamed over the old zip; when that fails (the zip is open), the old zip stays
- *             and the next hour tries again. A file that can't be read (held open by another program) is skipped and listed in
- *             the .json. One FileLock per project, so two AIBs never write the same zip. node_modules and .git are skipped.
+ *   safety    written to `<hash>.zip.partial`, the older zips are shifted, then it is renamed in; when that fails (the zip is open),
+ *             the old zip stays and the next hour tries again. A file that can't be read (held open by another program) is skipped
+ *             and listed in the .json. One FileLock per project, so two AIBs never write the same zip. node_modules and .git are skipped.
  */
 import * as osp from '../platform/ospath.ts';
 import { FileLock, LockTimeout } from '../platform/lock.ts';
@@ -24,9 +27,9 @@ const log = getLogger('local_backup');
 
 export const FOLDER = 'local-only-backups';
 export const DAY_MS = 24 * 3600 * 1000;
-export const settings = { EVERY_MS: 3600 * 1000, FIRST_MS: 30 * 1000 };
+export const settings = { EVERY_MS: 3600 * 1000, FIRST_MS: 30 * 1000, MIN_AGE_MS: 3 * 3600 * 1000, BUDGET_BYTES: 500 * 1024 * 1024 };
 
-export type BackupStatus = 'made' | 'recent' | 'unchanged' | 'none' | 'busy' | 'failed';
+export type BackupStatus = 'made' | 'recent' | 'unchanged' | 'none' | 'busy' | 'failed' | 'toobig';
 export interface BackupResult {
   status: BackupStatus;
   zip?: string;
@@ -41,6 +44,7 @@ interface Meta {
   files: number;
   bytes: number;
   skipped: { path: string; reason: string }[];
+  skippedBig?: string;
 }
 
 // ---- the files ------------------------------------------------------------------------------------------------------------
@@ -88,10 +92,14 @@ function itemsOf(project: string, existing: string[]): Item[] {
   return out;
 }
 
-async function signatureOf(items: Item[]): Promise<string> {
-  const text = JSON.stringify(items.map((i) => [i.rel, i.size, i.mtime]));
-  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-  return [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, '0')).join('');
+/** A cheap fingerprint of the files: count, newest mtime and total size (already known from the walk; nothing is read). */
+export function fingerprintOf(items: { size: number; mtime: number }[]): string {
+  let newest = 0, bytes = 0;
+  for (const i of items) {
+    if (i.mtime > newest) newest = i.mtime;
+    bytes += i.size;
+  }
+  return `${items.length}:${newest}:${bytes}`;
 }
 
 // ---- the zip writer -------------------------------------------------------------------------------------------------------
@@ -275,8 +283,31 @@ function readMeta(path: string): Meta | null {
   }
 }
 
-/** Backs up one project's local-only files when it is due (see the header). `now` in ms (tests move it). */
-export async function backupProject(stateDir: string, project: string, now = Date.now()): Promise<BackupResult> {
+/** The last KEEP zips: `<hash>.zip` (newest), `<hash>.1.zip`, `<hash>.2.zip`. */
+export const KEEP = 3;
+
+
+/** `zip` becomes `.1.zip`, `.1.zip` becomes `.2.zip`; the oldest is dropped. Best effort (a failed step leaves older zips alone). */
+function rotate(zip: string): void {
+  const slot = (n: number) => (n === 0 ? zip : zip.replace(/\.zip$/, `.${n}.zip`));
+  for (let n = KEEP - 1; n >= 1; n--) {
+    if (!osp.isfile(slot(n - 1))) continue;
+    try {
+      Deno.removeSync(slot(n));
+    } catch { /* not there */ }
+    try {
+      Deno.renameSync(slot(n - 1), slot(n));
+    } catch (error) {
+      log.warning('Could not rotate %s: %s', slot(n - 1), error);
+    }
+  }
+}
+
+/**
+ * Backs up one project's local-only files when it is due (see the header). `now` in ms (tests move it). `force` (right before AIB
+ * removes a worktree) ignores the 3 hour wait, but still skips when nothing changed since the last backup.
+ */
+export async function backupProject(stateDir: string, project: string, now = Date.now(), force = false): Promise<BackupResult> {
   if (!osp.isdir(project)) return { status: 'none' };
   const lo = await localOnlyOf(project);
   if (!lo || !lo.existing.length) return { status: 'none' };
@@ -285,12 +316,22 @@ export async function backupProject(stateDir: string, project: string, now = Dat
   const zip = base + '.zip', metaPath = base + '.json';
   const items = itemsOf(project, lo.existing);
   if (!items.length) return { status: 'none' };
-  const sig = await signatureOf(items);
+  const sig = fingerprintOf(items);
+  const bytes = items.reduce((n, i) => n + i.size, 0);
   const old = readMeta(metaPath);
   const hasZip = osp.isfile(zip);
   if (old && hasZip) {
-    if (now - old.time < DAY_MS) return { status: 'recent', zip };
     if (old.sig === sig) return { status: 'unchanged', zip };
+    if (!force && now - old.time < settings.MIN_AGE_MS) return { status: 'recent', zip };
+  }
+  if (bytes > settings.BUDGET_BYTES) {
+    if (old?.skippedBig !== sig) log.warning('Not backing up %s: its local-only files are %d MB, over the %d MB budget', project, Math.round(bytes / 1048576), settings.BUDGET_BYTES / 1048576);
+    if (hasZip && old) { // remember the size we already complained about (the zip itself stays as it was)
+      try {
+        Deno.writeTextFileSync(metaPath, JSON.stringify({ ...old, skippedBig: sig }, null, 1));
+      } catch { /* only a log note */ }
+    }
+    return { status: 'toobig' };
   }
   Deno.mkdirSync(folder, { recursive: true });
   const lock = new FileLock(base + '.lock', 2000);
@@ -303,10 +344,17 @@ export async function backupProject(stateDir: string, project: string, now = Dat
   const partial = zip + '.partial';
   try {
     const skipped = await writeZip(partial, items);
+    const hadZip = osp.isfile(zip);
+    rotate(zip);
     try {
       Deno.renameSync(partial, zip);
     } catch (error) {
       log.warning('Could not replace %s (%s); the old backup is kept and tried again in an hour', zip, error);
+      if (hadZip && !osp.isfile(zip)) {
+        try {
+          Deno.renameSync(zip.replace(/\.zip$/, '.1.zip'), zip); // put the newest old one back
+        } catch { /* the older ones are still there */ }
+      }
       return { status: 'busy', zip };
     }
     const meta: Meta = {
@@ -315,12 +363,13 @@ export async function backupProject(stateDir: string, project: string, now = Dat
       date: new Date(now).toISOString(),
       sig,
       files: items.length - skipped.length,
-      bytes: items.reduce((n, i) => n + i.size, 0),
+      bytes,
       skipped,
     };
     const tmp = metaPath + '.tmp';
     Deno.writeTextFileSync(tmp, JSON.stringify(meta, null, 1));
     Deno.renameSync(tmp, metaPath);
+    log.info('Backed up %d local-only file(s) of %s (%d KB, keeping the last %d)', meta.files, project, Math.round(bytes / 1024), KEEP);
     return { status: 'made', zip, files: meta.files, skipped };
   } catch (error) {
     log.exception(error, 'Backing up the local-only files of %s failed', project);
@@ -388,4 +437,34 @@ export function startLocalBackups(
       }
     },
   };
+}
+
+/** The state folder of a worktree AIB made: `<state>/worktrees/<hash>/<name>` (null for any other path). */
+export function stateDirOfWorktree(path: string): string | null {
+  const parts = osp.normpath(path).split(/[\\/]+/);
+  const at = parts.lastIndexOf('worktrees');
+  if (at < 1 || at >= parts.length - 1) return null;
+  const sep = path.includes('\\') ? '\\' : '/';
+  const joined = parts.slice(0, at).join(sep);
+  return joined || null;
+}
+
+/**
+ * Right before AIB removes a worktree: a fresh backup of the project's local-only files when they changed since the last one.
+ * Never throws and never waits long (30 s at most); the removal goes on either way.
+ */
+export async function backupBeforeRemoval(worktree: string, project: string): Promise<void> {
+  try {
+    const stateDir = stateDirOfWorktree(worktree);
+    if (!stateDir || !project) return;
+    let timer = 0;
+    const limit = new Promise<void>((resolve) => timer = setTimeout(resolve, 30_000) as unknown as number);
+    try {
+      await Promise.race([backupProject(stateDir, project, Date.now(), true).then(() => {}), limit]);
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch (error) {
+    log.warning('The backup before removing %s failed: %s', worktree, error);
+  }
 }

@@ -32,6 +32,7 @@ import { getLogger } from '../core/log.ts';
 import { pidAlive } from '../host/host_client.ts';
 import { localOnlyOf } from './local_only.ts';
 import { linkShared, unlinkSharedFor } from './shared_link.ts';
+import { backupBeforeRemoval } from './local_backup.ts';
 import { WSL_REF_PREFIX } from '../wsl/contract.ts';
 
 const log = getLogger('worktrees');
@@ -1464,6 +1465,7 @@ export class Manager {
     const projectOk = !!project && isdir(project);
     if (!(await dropSharedLink(record))) return false;
     if (projectOk) {
+      await backupBeforeRemoval(path, project);
       await git(['worktree', 'remove', '--force', path], project, { check: false });
     }
     if (lexists(path)) rmtree(path);
@@ -1551,6 +1553,7 @@ export class Manager {
       // the aib-shared link goes first: git and rmtree would follow a junction into the main folder's real folder
       if (!(await dropSharedLink(record))) return false;
       if (projectOk) {
+        await backupBeforeRemoval(path, project);
         await git(['worktree', 'remove', ...(force ? ['--force'] : []), path], project, { check: false });
       }
       if (force && lexists(path)) {

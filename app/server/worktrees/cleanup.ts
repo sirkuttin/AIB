@@ -30,6 +30,7 @@ import { isdir, normcase, normpath, SEP } from '../platform/ospath.ts';
 import { isDict, pyStrip } from '../core/py.ts';
 import { getLogger } from '../core/log.ts';
 import { unlinkShared, unlinkSharedFor } from './shared_link.ts';
+import { backupBeforeRemoval } from './local_backup.ts';
 
 const log = getLogger('cleanup');
 
@@ -564,6 +565,7 @@ async function removeItem(manager: wt.Manager, project: string, item: CleanupIte
         if (wt.same(item.path, project)) return 'the project folder itself';
         // its aib-shared link first: git would follow a junction and empty the main folder's real aib-shared/
         if (!(await unlinkSharedFor(item.path, project))) return "its aib-shared link couldn't be removed";
+        await backupBeforeRemoval(item.path, project);
         await git(['worktree', 'remove', '--force', item.path], project);
         if (wt.lexists(item.path) && item.own) {
           try {

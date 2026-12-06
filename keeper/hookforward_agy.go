@@ -107,6 +107,9 @@ func (h *hookForwarder) agyLocal(input []byte) ([]byte, bool) {
 		if json.Unmarshal(in.ToolCall.Args, &args) == nil && killsByName(args.CommandLine, 0) {
 			return agyDeny("AIB: " + killByNameReason), true // hook 3's refusal, for the main agent and subagents alike
 		}
+		if json.Unmarshal(in.ToolCall.Args, &args) == nil && sharedGuarded(args.CommandLine, 0) {
+			return agyDeny("AIB: " + sharedGuardReason), true
+		}
 	}
 	if h.pass || (!h.agyIsSub(in.Cwd) && !agySpawnTools[in.ToolCall.Name]) {
 		return agyAllow(), true

@@ -131,11 +131,51 @@ func shellCommandText(input []byte, claude bool) (string, bool) {
 	return "", false
 }
 
-// killRefusal: the deny text when a Claude (claude true) or Codex shell call kills by name, else "".
+// ---- links to aib-shared and `git worktree remove` (server/allow/shell_guard.ts has the rule, the same patterns and reason) ----------------
+
+const sharedGuardReason = "agents never link to aib-shared or run `git worktree remove` (git follows the link and empties the real aib-shared). AIB makes and removes worktrees: use AIB's helper and subagent tools."
+
+var (
+	guardMklink   = regexp.MustCompile(`(?i)\bmklink(\.exe)?\b`)
+	guardNewItem  = regexp.MustCompile(`(?i)(^|[\s;&|(])(new-item|ni)\b`)
+	guardItemLink = regexp.MustCompile(`(?i)-(itemtype|type)\s+['"]?(junction|symboliclink|hardlink)\b`)
+	guardLn       = regexp.MustCompile(`(?i)(^|[\s;&|(])ln\s+(-\S*s\S*|--symbolic)(\s|$)`)
+	guardShared   = regexp.MustCompile(`(?i)aib-shared`)
+	guardWorktree = regexp.MustCompile(`(?i)\bgit\b[^|;&\n]*\bworktree\s+remove\b`)
+)
+
+// sharedGuarded: true when the command links to aib-shared or removes a git worktree.
+func sharedGuarded(command string, depth int) bool {
+	if command == "" || len(command) > 20000 {
+		return false
+	}
+	code := killStripped(command)
+	links := guardMklink.MatchString(code) || (guardNewItem.MatchString(code) && guardItemLink.MatchString(command)) || guardLn.MatchString(code)
+	if (links && guardShared.MatchString(command)) || guardWorktree.MatchString(code) {
+		return true
+	}
+	if depth < 2 {
+		for _, m := range killWrapped.FindAllStringSubmatch(command, -1) {
+			inner := killUnescape.ReplaceAllString(m[2], "$1")
+			if m[1] != "" {
+				inner = strings.ReplaceAll(m[1], "''", "'")
+			}
+			if sharedGuarded(inner, depth+1) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// killRefusal: the deny text when a Claude (claude true) or Codex shell call kills by name or breaks the aib-shared rule, else "".
 func killRefusal(input []byte, claude bool) string {
 	command, ok := shellCommandText(input, claude)
 	if ok && killsByName(command, 0) {
 		return "AIB: " + killByNameReason
+	}
+	if ok && sharedGuarded(command, 0) {
+		return "AIB: " + sharedGuardReason
 	}
 	return ""
 }
@@ -148,10 +188,16 @@ func geminiKillRefusal(input []byte) string {
 			Command string `json:"command"`
 		} `json:"tool_input"`
 	}
-	if json.Unmarshal(input, &call) != nil || call.ToolName != "run_shell_command" || !killsByName(call.ToolInput.Command, 0) {
+	if json.Unmarshal(input, &call) != nil || call.ToolName != "run_shell_command" {
 		return ""
 	}
-	return "AIB: " + killByNameReason
+	if killsByName(call.ToolInput.Command, 0) {
+		return "AIB: " + killByNameReason
+	}
+	if sharedGuarded(call.ToolInput.Command, 0) {
+		return "AIB: " + sharedGuardReason
+	}
+	return ""
 }
 
 // geminiToolName: the tool_name of a Gemini BeforeTool payload ('' when unreadable).

@@ -32,6 +32,7 @@ import { readJsonFile, saveJson } from '../state/json.ts';
 import { pathOf } from '../state/paths.ts';
 import { normcase, realpath, SEP } from '../platform/ospath.ts';
 import * as wt from '../worktrees/worktrees.ts';
+import { backupBeforeRemoval } from '../worktrees/local_backup.ts';
 import { pathFormProblem } from '../allow/paths.ts';
 import { readHelpers } from '../swarm/registry.ts';
 import { claudeConfigDir, isForkSkill, SHARED_RULE_SUFFIX } from './claude_config.ts';
@@ -1948,6 +1949,7 @@ export function unlinkLinks(dir: string): void {
 export async function removeSubagentWorktree(path: string, gitCwd: string): Promise<void> {
   unlinkLinks(path);
   await wt.git(['worktree', 'unlock', path], gitCwd, { check: false });
+  await backupBeforeRemoval(path, gitCwd);
   await wt.git(['worktree', 'remove', '--force', path], gitCwd, { check: false });
 }
 
