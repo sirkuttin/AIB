@@ -288,6 +288,15 @@ export function readSubagents(stateDir: string): Record<string, SubagentRecord> 
   }
 }
 
+/** Drops one record (read and written in one step, so no other write of this process falls between). Only while it still has `state`. */
+export function dropSubagentRecord(stateDir: string, id: string, state: SubagentState): boolean {
+  const all = readSubagents(stateDir);
+  if (all[id]?.state !== state) return false;
+  delete all[id];
+  saveJson(pathOf(stateDir, FILE), { version: 1, subagents: all }, '.subagent-worktrees-');
+  return true;
+}
+
 /**
  * The prepared worktree a starting subagent takes: the one whose Agent call the parent's stream already tied to this agentId (its
  * launch message names the call's tool_use_id and the child: claudeTool), else the oldest. With parallel Agent calls the worktrees

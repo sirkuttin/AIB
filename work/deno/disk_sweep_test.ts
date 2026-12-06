@@ -217,3 +217,33 @@ Deno.test('WSL old data: only the backups of an unused AIB data folder go; the c
   assertEquals(none.removed, []);
   assert(fs.has(`${abandoned}/${BACKUPS}/p.zip`));
 });
+
+Deno.test('worktree folders: a "done" record whose work is in main under other commits is dropped with its folder (branch kept); unlanded and dirty ones stay', async () => {
+  using b = box();
+  const landed = worktree(b, 'sub-eeeeeeee-1');
+  commit(landed.path, 'shipped.txt');
+  commit(b.project, 'shipped.txt'); // the same content, other commit: never merged
+  const unlanded = worktree(b, 'sub-eeeeeeee-2');
+  commit(unlanded.path, 'later.txt');
+  const dirty = worktree(b, 'sub-eeeeeeee-3');
+  commit(dirty.path, 'dirty.txt');
+  commit(b.project, 'dirty.txt');
+  write(dirty.path, 'wip.txt', 'not committed\n');
+  const rec = (id: string, w: { path: string; branch: string }) => ({ id, state: 'done', chat: 'c', path: w.path, branch: w.branch, folder: b.project, description: id });
+  Deno.writeTextFileSync(
+    join(b.state, 'subagent-worktrees.json'),
+    JSON.stringify({ version: 1, subagents: { a: rec('a', landed), b: rec('b', unlanded), c: rec('c', dirty) } }),
+  );
+  const dry = await sweepWorktreeFolders(b.state, { now: LATER, dryRun: true });
+  assertEquals(dry.would.map((f) => f.path), [landed.path]);
+  const result = await sweepWorktreeFolders(b.state, { now: LATER });
+  assertEquals(result.removed.map((f) => f.path), [landed.path]);
+  assertEquals(result.removed[0].why, 'landed under other commits');
+  assert(!exists(landed.path) && hasBranch(b, landed.branch), 'folder gone, branch kept');
+  const left = JSON.parse(Deno.readTextFileSync(join(b.state, 'subagent-worktrees.json'))).subagents;
+  assertEquals(Object.keys(left).sort(), ['b', 'c']);
+  const why = Object.fromEntries(result.kept.map((k) => [k.path, k.why]));
+  assertEquals(why[unlanded.path], 'subagent record (done)');
+  assertEquals(why[dirty.path], 'uncommitted changes');
+  assert(exists(unlanded.path) && exists(dirty.path));
+});

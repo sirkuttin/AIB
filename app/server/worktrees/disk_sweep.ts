@@ -4,7 +4,7 @@
  *
  *   worktree folders   `<state>/worktrees/<repo hash>/{sub-*, helper-*}` (and `.gem-*` / `.cx-*` chat folders holding `sub-*`): the
  *                      FOLDER goes once its work is landed or discarded; the branch stays (the unlanded-work flow and `git branch`
- *                      still find it). Kept, always: a folder an open chat works in, one a subagent record (any state) or a chat
+ *                      still find it). Kept, always: a folder an open chat works in, one a subagent record (any state; a "done" one whose work the content-based landed check finds in main is dropped with its folder, "landed under other commits") or a chat
  *                      copy record names, a helper that is not merged/discarded, one with uncommitted changes (untracked files count),
  *                      one whose changes are not in main yet, one touched in the last hour, one that is not a plain folder at its own path.
  *   chat scratch       `<state>/scratch/<connection id>`: removed when no open chat uses it and nothing in it changed for 14 days.
@@ -18,7 +18,9 @@
 import * as wt from './worktrees.ts';
 import { workStatus } from './subagent_work.ts';
 import { porcelainPaths, repoLock } from './merge.ts';
-import { readSubagents, removeSubagentWorktree, unlinkLinks } from '../subagents/service.ts';
+import { dropSubagentRecord, readSubagents, removeSubagentWorktree, unlinkLinks } from '../subagents/service.ts';
+import { ownWorkReason } from '../subagents/own_work.ts';
+import type { SubagentRecord } from '../subagents/service.ts';
 import { readHelpers } from '../swarm/registry.ts';
 import { logLine } from './cleanup.ts';
 import { getLogger } from '../core/log.ts';
@@ -186,11 +188,12 @@ async function keptAsDiscarded(path: string, main: string, tmp: string): Promise
 async function judge(
   path: string,
   o: { tmp: string; live: Set<string>; held: Map<string, string>; helpers: Map<string, string>; now: number },
-): Promise<{ ok: true; main: string; why: string } | { ok: false; why: string }> {
+): Promise<{ ok: true; main: string; why: string; record?: string } | { ok: false; why: string }> {
   const key = norm(path);
   if (o.live.has(key)) return { ok: false, why: 'an open chat works there' };
   const held = o.held.get(key);
-  if (held) return { ok: false, why: held };
+  const rec = o.done.get(key);
+  if (held && !rec) return { ok: false, why: held };
   const helper = o.helpers.get(key);
   if (helper !== undefined && helper !== 'merged' && helper !== 'discarded') return { ok: false, why: `helper is ${helper}` };
   if (o.now - mtimeOf(path) < SWEEP.MIN_AGE_S * 1000) return { ok: false, why: 'touched in the last hour' };
@@ -207,6 +210,11 @@ async function judge(
   const head = (await wt.git(['symbolic-ref', '-q', '--short', 'HEAD'], path, { check: false })).stdout.trim();
   if (!head) return { ok: false, why: 'no branch' };
   const status = await workStatus({ path, folder: main, start: '', branch: head, title: '', scratchDir: o.tmp });
+  if (rec) { // a "done" record whose landing never marked it: the content-based landed check says it is in main
+    if (ownWorkReason(rec)) return { ok: false, why: held ?? 'subagent record (done)' };
+    if (status.files.length === 0 || status.landed) return { ok: true, main, why: 'landed under other commits', record: rec.id };
+    return { ok: false, why: held ?? 'subagent record (done)' };
+  }
   if (status.files.length === 0) return { ok: true, main, why: 'no changes' };
   if (status.landed) return { ok: true, main, why: 'landed' };
   return { ok: false, why: 'work not in main yet' };
@@ -231,7 +239,13 @@ export async function sweepWorktreeFolders(stateDir: string, options: SweepOptio
   const root = pathOf(stateDir, 'worktrees');
   const live = new Set([...(options.live ?? [])].map(norm));
   const held = new Map<string, string>();
-  for (const r of Object.values(readSubagents(stateDir))) if (r?.path) held.set(norm(String(r.path)), `subagent record (${r.state})`);
+  const finished = new Map<string, SubagentRecord>();
+  for (const r of Object.values(readSubagents(stateDir))) {
+    if (!r?.path) continue;
+    held.set(norm(String(r.path)), `subagent record (${r.state})`);
+    // only AIB's own finished subagent: never a user-hook, WSL mirror, adopted or Antigravity one
+    if (r.state === 'done' && !r.userHook && !r.wsl && !r.adopted && !r.agy) finished.set(norm(String(r.path)), r);
+  }
   const registry = new wt.Registry(stateDir);
   for (const r of Object.values(registry.all())) if (r?.path) held.set(norm(String(r.path)), 'chat copy record');
   const helpers = new Map<string, string>();
@@ -245,9 +259,9 @@ export async function sweepWorktreeFolders(stateDir: string, options: SweepOptio
     const memo = checked.get(p);
     if (!options.dryRun && memo && memo.mtime === m && now - memo.at < SWEEP.RECHECK_MS) continue;
     result.examined++;
-    const verdict = await judge(p, { tmp: pathOf(stateDir, 'disk-sweep-tmp'), live, held, helpers, now });
+    const verdict = await judge(p, { tmp: pathOf(stateDir, 'disk-sweep-tmp'), live, held, done: finished, helpers, now });
     if (!verdict.ok) {
-      checked.set(p, { mtime: m, at: now, why: verdict.why });
+      if (!options.dryRun) checked.set(p, { mtime: m, at: now, why: verdict.why });
       result.kept.push({ path: p, why: verdict.why });
       continue;
     }
@@ -264,7 +278,9 @@ export async function sweepWorktreeFolders(stateDir: string, options: SweepOptio
       } catch {
         return false;
       }
-      return await removeFolder(p, verdict.main);
+      const gone = await removeFolder(p, verdict.main);
+      if (gone && verdict.record) dropSubagentRecord(stateDir, verdict.record, 'done'); // the record is merged: it goes like a landed one (branch kept)
+      return gone;
     });
     if (done) {
       checked.delete(p);
