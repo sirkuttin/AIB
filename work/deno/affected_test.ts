@@ -46,11 +46,12 @@ Deno.test('affected: a page file reaches node tests that load it by name or thro
   assert(!t.has('security_test.ts'));
 });
 
-Deno.test('affected: Go keeper changes run the Go tests and the Deno tests that build the keeper; nothing else', () => {
+Deno.test('affected: keeper and tools changes (the safety net) select the whole suite', () => {
   const t = tests(['keeper/server.go']).out;
   assert(t.has('go:keeper'));
   assert(t.has('keeper_crash_e2e_test.ts'), 'calls keeperBinary()');
-  assert(!t.has('worktree_sync_test.ts'));
+  assert(t.has('worktree_sync_test.ts'), 'keeper change = full suite');
+  assert(tests(['tools/test.ts']).out.has('worktree_sync_test.ts'), 'tools change = full suite');
 });
 
 Deno.test('affected: a helper script in work/ reaches the tests that name it', () => {

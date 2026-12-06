@@ -224,7 +224,7 @@ export function suites(files: Set<string>): Suite[] {
 }
 
 /** Files that make every test suspect: what decides the dependency versions every test runs with. */
-const EVERYTHING = [/(?:^|\/)deno\.json$/, /(?:^|\/)deno\.lock$/, /^package-lock\.json$/, /^keeper\/go\.(?:mod|sum)$/];
+const EVERYTHING = [/^tools\/(?!test-(?:timings|quarantine)\.json$)/, /^keeper\/(?!.*_test\.go$)/, /(?:^|\/)deno\.json$/, /(?:^|\/)deno\.lock$/, /^package-lock\.json$/, /^keeper\/go\.(?:mod|sum)$/];
 
 export interface Affected {
   base: string;
