@@ -389,3 +389,50 @@ Deno.test({
     }
   },
 });
+
+Deno.test({
+  name: 'project Changes, WSL project: left-over work shows with the chat handling it (as on Windows), read from the hand-over ledger',
+  sanitizeResources: false,
+  sanitizeOps: false,
+  async fn() {
+    const dir = Deno.realPathSync(Deno.makeTempDirSync({ prefix: 'aib-pc-wsl-left-' }));
+    const host = new FakeWslHost(dir + SEP + 'linux-keeper', 'Ubuntu', {});
+    setWslHostResolver((d) => (d === 'ubuntu' ? host : null));
+    try {
+      const REF = 'wsl://ubuntu/home/u/app';
+      host.handlers['changes.many'] = (p) => ({
+        results: (p.folders as Json[]).map(() => ({ git: true, scope: 'uncommitted', root: '/home/u/app', prefix: '', files: [], filesTotal: 0, offset: 0, truncated: false, totals: { files: 0, added: 0, removed: 0 } })),
+      });
+      host.handlers['chat.repoBranch'] = () => ({ repo: '/home/u/app', branch: 'main' });
+      const rec = (id: string, project: string, state: string) => ({
+        id, kind: 'subagent', chat: 'c1', lasting: 'claude:one', project, folder: project, slug: id, branch: `studio/${id}`, path: `/home/u/.aib/${id}`,
+        snapshot: 's', tree: '', state, description: 'Fix login', createdAt: 1, wsl: { distro: 'ubuntu', linux: { path: '', folder: '' } },
+      });
+      const handoff = (id: string, to: string) => ({ id, kind: 'subagent', title: 'Fix login', to: { live: to, lasting: 'claude:main', name: '' }, why: 'stopped', files: 3, at: 5 });
+      const args = {
+        folder: REF,
+        stateDir: dir,
+        subs: { sa_1: rec('sa_1', REF, 'stopped'), sa_other: rec('sa_other', 'wsl://ubuntu/home/u/other', 'stopped'), sa_gone: rec('sa_gone', REF, 'stopped') },
+        helpers: [],
+        handoffs: { sa_1: handoff('sa_1', 'chatA'), sa_other: handoff('sa_other', 'chatB') } as Record<string, unknown>,
+        fold: new Set<string>(),
+        unfold: new Set<string>(),
+      };
+      const { projectChanges } = await import('../../app/server/worktrees/project_changes.ts');
+      const reply = await projectChanges(args as never) as { left: Json[] };
+      assertEquals(reply.left.length, 1, 'only this project\'s unlanded work');
+      const row = reply.left[0];
+      assertEquals([row.id, row.kind, row.name, row.state, (row.counts as Json).files], ['sa_1', 'subagent', 'Fix login', 'left', 3]);
+      assertEquals(row.handler, { live: 'chatA', lasting: 'claude:main', name: '' }, 'the chat that has it');
+      // a discarded piece is not listed
+      args.handoffs.sa_1 = { ...handoff('sa_1', 'chatA'), discarded: { branch: 'b', reason: 'r', at: 6 } };
+      assertEquals(((await projectChanges(args as never)) as { left: Json[] }).left.length, 0);
+    } finally {
+      setWslHostResolver(null);
+      await host.stopKeeper().catch(() => {});
+      try {
+        Deno.removeSync(dir, { recursive: true });
+      } catch { /* a temp folder */ }
+    }
+  },
+});

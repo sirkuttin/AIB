@@ -681,6 +681,20 @@ test('Left over: no list for the owner; one quiet line per piece, "Being handled
   assert.equal(C.projectTotals(t.ui().project()).files, 6, 'left-over work is not in the project count');
   assert.equal(t.list().querySelectorAll('button').filter((b) => /merge|discard|commit|land|undo/i.test(b.textContent)).length, 0, 'no owner buttons');
 });
+test('Left over, WSL project: the row of a distro copy (no files read here, a WSL chat as handler) says "Being handled by <chat>" like Windows', async () => {
+  const L = [{ id: 'sa_w1', name: 'Fix login', files: [], why: 'stopped', handler: { live: 'wsl-chat-1', lasting: 'claude:wsl-main', name: '' } }];
+  const t = setup({ left: L });
+  t.ui().show('changes');
+  const opened = [];
+  C.sync({ id: 'wsl-chat-1', busy: false, titleFor: (k) => ({ 'wsl-chat-1': 'Linux main' })[k] || '', openFor: (k) => (opened.push(k), true) });
+  await flush();
+  const rows = t.list().querySelector('.cg-left').querySelectorAll('.cg-hand');
+  assert.equal(rows.length, 1);
+  const by = rows[0].querySelector('.cg-hand-open');
+  assert.equal(by.textContent, 'Being handled by Linux main');
+  by.click();
+  assert.deepEqual(opened, ['wsl-chat-1']);
+});
 test('refresh rule: no timer while the Changes tab is hidden; every 10 s while it shows; a turn that ends reads at once', async () => {
   const t = setup();
   await flush();

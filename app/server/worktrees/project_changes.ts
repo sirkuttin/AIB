@@ -448,8 +448,35 @@ async function wslProject(args: Args, wsl: { distro: string; linuxPath: string }
     git: !!first.git,
     main: section({ id: 'main', kind: 'main', name: 'Project folder', branch }, true, first),
     sections: [],
-    left: [],
+    left: wslLeft(args),
   };
+}
+
+/**
+ * A WSL project's left-over work: its worktrees live in the distro, so the Windows git reads above cannot see them. The hand-over
+ * ledger lists exactly the pieces the swarm found unlanded (it asks the distro); each is shown with the chat that has it, as on
+ * Windows. A piece that has since landed or been discarded has no swarm entry or record any more and is not listed.
+ */
+function wslLeft(args: Args): Json[] {
+  const ref = (p: string) => p.replace(/[\/]+$/, '').toLowerCase();
+  const mine = (p: unknown) => ref(String(p ?? '')) === ref(args.folder);
+  const out: { sec: Json; at: number }[] = [];
+  for (const [id, t] of Object.entries(args.handoffs ?? {})) {
+    if (t.discarded) continue;
+    const rec = args.subs[id];
+    const h = args.helpers.find((x) => x.id === id);
+    let t0: Pick<Target, 'name' | 'parent' | 'provider' | 'branch'> | null = null;
+    if (rec && rec.kind === 'subagent' && mine(rec.project || rec.folder) && (rec.state === 'done' || rec.state === 'stopped')) {
+      t0 = { name: clean(rec.description || rec.agentType || 'subagent'), parent: { live: rec.chat || '', lasting: rec.lasting || '' }, provider: '', branch: rec.branch || '' };
+    } else if (h && h.kind !== 'subagent' && mine(h.project) && h.state !== 'merged' && h.state !== 'discarded') {
+      t0 = { name: clean(h.title || 'helper'), parent: { live: h.parent?.live || '', lasting: h.parent?.lasting || '' }, provider: h.chat?.provider || '', branch: h.worktree?.branch || '' };
+    }
+    if (!t0) continue;
+    const sec = section({ id, kind: t.kind, ...t0, state: 'left', why: t.why === 'stopped' ? 'stopped' : t.why === 'kept' ? 'kept' : 'refused' }, false, { git: true, files: t.files });
+    sec.handler = { live: t.to.live, lasting: t.to.lasting, name: t.to.name };
+    out.push({ sec, at: t.at });
+  }
+  return out.sort((a, b) => b.at - a.at).map((x) => x.sec); // newest first
 }
 
 /** The diff of one file of a worktree section: by record id; null when no worktree of this project has that id. */

@@ -19,7 +19,8 @@ import { makeRepo, runGit, write } from './_worktree_fixtures.ts';
 import { Connection } from '../../app/server/acp/connection.ts';
 import { Aib } from '../../app/server/host/aib.ts';
 import { LANDING_STUCK_S, STRAY_EVERY_S, Swarm } from '../../app/server/swarm/service.ts';
-import { readHandoffs } from '../../app/server/swarm/handoff.ts';
+import { readHandoffs, updateHandoffs } from '../../app/server/swarm/handoff.ts';
+import type { Helper } from '../../app/server/swarm/registry.ts';
 import { pathOf } from '../../app/server/state/paths.ts';
 import { readSubagents, type SubagentRecord } from '../../app/server/subagents/service.ts';
 import { projectChanges } from '../../app/server/worktrees/project_changes.ts';
@@ -141,6 +142,51 @@ class Box {
     };
     Deno.writeTextFileSync(pathOf(this.state, 'subagent-worktrees.json'), JSON.stringify({ version: 1, subagents: all }));
     return { id, path, branch: `studio/${slug}` };
+  }
+
+  /**
+   * A finished helper's copy as the swarm and the worktree manager keep it: a worktree on studio/helper-<n> (S = the folder's HEAD) with
+   * `file` changed in it, its swarm record (state `state`) and its worktree record (what helper-release removes by).
+   */
+  async helper(chat: string, file: string, body: string, state: Helper['state'] = 'done', commit = true): Promise<{ id: string; path: string; branch: string }> {
+    const n = ++this.n;
+    const hash = wt.repoHash(this.project);
+    const id = `h_test${String(n).padStart(4, '0')}`;
+    const path = pathOf(this.state, 'worktrees', hash, `helper-test${n}`);
+    Deno.mkdirSync(pathOf(this.state, 'worktrees', hash), { recursive: true });
+    const start = runGit(this.project, 'rev-parse', 'HEAD').trim();
+    const branch = `studio/helper-test${n}`;
+    runGit(this.project, 'worktree', 'add', '-q', '-b', branch, path, start);
+    write(path, file, body);
+    if (commit) {
+      runGit(path, 'add', '-A');
+      runGit(path, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'helper work');
+    }
+    await new wt.Registry(this.state).put(`k${n}`, { path, project: this.project, branch, status: 'ready', session: '' } as never);
+    const now = Date.now() / 1000;
+    const rec = {
+      id,
+      title: `helper ${n}`,
+      project: this.project,
+      parent: { live: chat, lasting: '' },
+      chat: { live: `gone-${n}`, lasting: '', provider: 'claude', model: '', mode: '' },
+      brief: {},
+      picked_by: 'main agent',
+      rule: '',
+      why: '',
+      worktree: { path, branch, base: 'main', start },
+      state,
+      reason: '',
+      createdAt: now,
+      endedAt: now,
+      turnEndedAt: '',
+      cursor: 0,
+      reports: [],
+      merge: null,
+      notes: [],
+    } as unknown as Helper;
+    await this.swarm.registry.update(id, () => rec);
+    return { id, path, branch };
   }
 
   async [Symbol.asyncDispose](): Promise<void> {
@@ -461,5 +507,56 @@ Deno.test({
     const sent = handoffLines(lines);
     assertEquals(sent.length, 1, JSON.stringify(lines));
     assert(sent[0].text.includes('stopped before its work landed'), sent[0].text);
+  },
+});
+
+Deno.test({
+  ...T,
+  name: 'a helper copy the main agent merged by hand is recorded merged and its folder removed, with no discard call (branch kept)',
+  async fn() {
+    await using box = new Box();
+    const main = await box.aib.connect('claude', box.project, null, {});
+    await settle(main);
+    const h = await box.helper(main.id, 'hand.txt', 'by hand\n');
+    updateHandoffs(box.state, (items) => {
+      items[h.id] = { id: h.id, kind: 'helper', title: 'helper 1', to: { live: main.id, lasting: '', name: '' }, why: 'done', files: 1, at: Date.now() / 1000 };
+    });
+    box.swarm.clock = () => Date.now() + 120_000;
+    await polls(box, 2);
+    assert(exists(h.path), 'not in main yet: the copy stays');
+    write(box.project, 'hand.txt', 'by hand\n'); // the main agent made the same file by hand
+    runGit(box.project, 'add', 'hand.txt');
+    runGit(box.project, 'commit', '-q', '-m', 'merged by hand');
+    box.swarm.clock = () => Date.now() + 300_000;
+    await polls(box, 2);
+    await until(() => !exists(h.path), 'the helper copy is removed', 15);
+    assertEquals(box.swarm.registry.get(h.id)?.state, 'merged');
+    assert(runGit(box.project, 'branch', '--list', 'studio/discarded/*').includes(h.id), 'its work stays on a branch');
+    const [, list] = await box.swarm.tool(main.id, 'unlanded_work', { action: 'list' });
+    assertEquals(((list as Json).items as Json[]).length, 0, 'no longer listed as unlanded');
+  },
+});
+
+Deno.test({
+  ...T,
+  name: 'a done helper whose starting chat is open but idle is listed in work_list and wakes that chat after LANDING_STUCK_S, once',
+  async fn() {
+    await using box = new Box();
+    const main = await box.aib.connect('claude', box.project, null, {});
+    await settle(main);
+    const lines = told(box);
+    const h = await box.helper(main.id, 'idle.txt', 'idle\n');
+    await polls(box, 4);
+    assertEquals(handoffLines(lines).length, 0, 'not told within the first 15 minutes');
+    box.swarm.clock = () => Date.now() + (LANDING_STUCK_S + 120) * 1000;
+    await polls(box, 4);
+    const sent = handoffLines(lines);
+    assertEquals(sent.length, 1, JSON.stringify(lines));
+    assertEquals(sent[0].id, main.id);
+    assert(sent[0].text.includes(`work "${h.id}"`) && sent[0].text.includes('has not landed yet'), sent[0].text);
+    const [, list] = await box.swarm.tool(main.id, 'unlanded_work', { action: 'list' });
+    assertEquals(((list as Json).items as Json[]).map((i) => i.work), [h.id]);
+    await polls(box, 3);
+    assertEquals(handoffLines(lines).length, 1, 'no second wake');
   },
 });

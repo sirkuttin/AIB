@@ -9,6 +9,7 @@ import { consolidatedTools, toolSignature } from '../../app/server/artifacts/mcp
 import { toolsHash } from '../../app/server/artifacts/served.ts';
 import { DocStore } from '../../app/server/docs/store.ts';
 import { runDocTool } from '../../app/server/docs/tools.ts';
+import { ARTIFACT_PROMPT, HELPER_RULE, WSL_ARTIFACT_PROMPT } from '../../app/server/acp/prompts.ts';
 
 type Json = Record<string, unknown>;
 type Ctx = { restricted?: boolean; worktree?: boolean; main?: boolean };
@@ -388,3 +389,12 @@ for (const [shape, hostName] of SHAPES) {
     }
   });
 }
+
+Deno.test('the main-agent rule text names the unlanded-work actions, in every chat prompt and in the helper tool description', () => {
+  for (const action of ['work_list', 'work_land', 'work_diff', 'work_discard']) {
+    assert(HELPER_RULE.includes(action), `HELPER_RULE names ${action}`);
+    assert(ARTIFACT_PROMPT.includes(action) && WSL_ARTIFACT_PROMPT.includes(action), `the chat prompts name ${action}`);
+  }
+  const helper = servedToolList({ main: true }).find((t) => t.name === 'helper')!;
+  assert(String(helper.description).includes(HELPER_RULE));
+});

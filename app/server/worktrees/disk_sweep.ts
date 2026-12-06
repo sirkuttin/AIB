@@ -187,7 +187,7 @@ async function keptAsDiscarded(path: string, main: string, tmp: string): Promise
 
 async function judge(
   path: string,
-  o: { tmp: string; live: Set<string>; held: Map<string, string>; helpers: Map<string, string>; now: number },
+  o: { tmp: string; live: Set<string>; held: Map<string, string>; done: Map<string, SubagentRecord>; helpers: Map<string, string>; now: number },
 ): Promise<{ ok: true; main: string; why: string; record?: string } | { ok: false; why: string }> {
   const key = norm(path);
   if (o.live.has(key)) return { ok: false, why: 'an open chat works there' };

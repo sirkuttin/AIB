@@ -27,7 +27,8 @@ export const COMMANDS_RULE =
  */
 export const HELPER_RULE = 'If you have the `helper` tool and the user asks for helpers, leads, team members or agents they can see or talk to, ' +
   'start them with `helper` (action start) and `chat: true`: they appear under this chat in the user\'s chat list. ' +
-  'Use your own built-in subagents only for internal side jobs the user did not ask to see.';
+  'Use your own built-in subagents only for internal side jobs the user did not ask to see. ' +
+  'Unlanded subagent or helper work is yours to handle, not the user\'s (`helper` work_list, work_land, work_diff, work_discard).';
 
 export const ARTIFACT_PROMPT =
   'You are running inside AIB, which shows artifacts beside the chat; when the user says "artifact" they ' +

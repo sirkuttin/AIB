@@ -2081,7 +2081,7 @@ export class Swarm {
       };
     }
     const h = this.registry.get(id);
-    if (!h || h.kind === 'subagent' || !h.worktree?.path || !h.worktree.branch || !h.project) return null;
+    if (!h || h.kind === 'subagent' || !h.worktree?.path || !h.worktree.branch || !h.project || h.state === 'merged' || h.state === 'discarded') return null;
     return {
       id,
       kind: 'helper',
@@ -2096,7 +2096,7 @@ export class Swarm {
       wsl: wslLoc(h.project) ? { distro: wslLoc(h.project)!.distro } : null,
       wslKey: h.worktree.key ?? '',
       slug: h.id,
-      endedAt: h.endedAt ?? h.createdAt,
+      endedAt: h.endedAt || (h.reports.length ? h.reports[h.reports.length - 1].at : 0) || h.createdAt,
       rec: null,
       h,
     };
@@ -2185,28 +2185,35 @@ export class Swarm {
     let budget = 6;
     // work the main agent merged by hand (its files are in main as the copy holds them): the copy goes like any landed one's
     for (const t of Object.values(told)) {
-      if (t.discarded || t.kind !== 'subagent' || budget <= 0) continue;
+      if (t.discarded || budget <= 0) continue;
       const w = this.#workOf(t.id);
       if (!w?.h || w.h.landing || w.h.state === 'merged' || this.#working.has(t.id) || now - (this.#workCheckedAt.get(t.id) ?? 0) < 60) continue;
+      if (w.kind === 'helper' && (RUNNING_STATES.has(w.h.state) || w.h.merge)) continue; // a helper still at work, or merged and undone by Undo
       budget--;
       this.#workCheckedAt.set(t.id, now);
       try {
         const status = await this.#workStatus(w);
         this.#workFailed.delete(t.id);
         if (!status?.landed) continue;
-        log.info('swarm: subagent %s was merged by hand; removing its worktree', t.id);
+        log.info('swarm: %s %s was merged by hand; removing its worktree', w.kind, t.id);
+        if (w.kind === 'helper') {
+          await this.#keepAndRelease(w); // the branch stays (studio/discarded/...), the folder goes through the safe path
+          await this.registry.update(t.id, (cur) => (cur ? { ...cur, landing: null, state: 'merged', reason: 'merged by hand', cleanedAt: now } : null));
+          continue;
+        }
         await this.registry.update(t.id, (cur) => (cur ? { ...cur, landing: null, state: 'merged', sub: { ...cur.sub!, empty: true, files: 0, kept: [] } } : null));
         await this.#release(w.h);
       } catch (error) {
-        this.#workFailure(t.id, now, error, `Checking whether subagent ${t.id} was merged by hand failed`);
+        this.#workFailure(t.id, now, error, `Checking whether ${w.kind} ${t.id} was merged by hand failed`);
       }
     }
-    for (const { w, why, orphanOf } of this.#candidates()) {
+    for (const { w, why: found, orphanOf } of this.#candidates()) {
       if (told[w.id]) continue;
       const to = this.#handTo(w, chats, byLasting);
       if (!to) continue; // no chat of the project is open: it waits
+      const why = found === 'orphan' && w.kind === 'helper' && to.own ? 'done' : found; // a done helper whose starting chat is open: finished, not landed
       // its chat is open: the landing queue takes it up, for LANDING_STUCK_S
-      if (orphanOf && to.own && (w.kind !== 'subagent' || now - w.endedAt < LANDING_STUCK_S)) continue;
+      if (orphanOf && to.own && now - w.endedAt < LANDING_STUCK_S) continue; // subagents and helpers alike: 15 min first
       if (!to.own && now - w.endedAt < this.handoffOrphanS) continue; // its chat is closed: it may come back first
       if (!this.#seenWork.has(w.id)) {
         this.#seenWork.add(w.id);
@@ -2321,6 +2328,23 @@ export class Swarm {
     };
   }
 
+  /** The copy of a piece of work goes (a subagent's through its release, a helper's folder by the safe path: unconfirmed, git refuses edits). */
+  async #releaseCopy(w: Work): Promise<void> {
+    if (w.kind === 'subagent') await this.#release({ id: w.id, sub: { record: w.id } } as unknown as Helper);
+    else if (w.wsl) { // a WSL helper's copy: the distro removes it
+      if (w.wslKey) await wslHelperRemove(w.wsl.distro, w.wslKey);
+    } else await this.ctx.host.liveCall('helper-release', { path: w.path, branch: w.branch }).catch(() => [500, null]);
+  }
+
+  /** A helper's copy that was merged by hand: its work is kept on a branch (as discard does), then its folder goes. */
+  async #keepAndRelease(w: Work): Promise<void> {
+    let branch = '';
+    if (w.wsl) branch = (await this.#wslWork(w, 'keep', w.slug))?.branch ?? '';
+    else if (wt.lexists(w.path)) branch = (await keepWork(this.#spec(w), w.slug)).branch;
+    if (!branch && (w.wsl || wt.lexists(w.path))) throw new Error('the work could not be kept on a branch');
+    await this.#releaseCopy(w);
+  }
+
   async #discardWork(w: Work, reason: string): Promise<Json> {
     if (!reason) throw new Refusal('bad_request', 'Say why in `reason` (a few words): it is kept with the work', 400);
     if (w.h && RUNNING_STATES.has(w.h.state)) throw new Refusal('busy', `${w.label} is still running`);
@@ -2340,10 +2364,7 @@ export class Swarm {
       await this.note(w.id, 'swarm-stop', `Discarded ${w.label}: ${reason}.${branch ? ` Its work is kept on branch ${branch}.` : ''}`);
     }
     log.info('swarm: %s discarded (%s); its work is kept on %s', w.id, reason, branch || '(no copy)');
-    if (w.kind === 'subagent') await this.#release({ id: w.id, sub: { record: w.id } } as unknown as Helper);
-    else if (w.wsl) { // a WSL helper's copy: the distro removes it (unconfirmed: git refuses a worktree with edits)
-      if (w.wslKey) await wslHelperRemove(w.wsl.distro, w.wslKey);
-    } else await this.ctx.host.liveCall('helper-release', { path: w.path, branch: w.branch }).catch(() => [500, null]);
+    await this.#releaseCopy(w);
     return {
       ok: true,
       state: 'discarded',
