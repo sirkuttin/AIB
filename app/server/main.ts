@@ -14,6 +14,7 @@
  * this program never starts one.
  */
 import { retireAtStart } from './web/cleanup_routes.ts';
+import { startDiskSweep } from './worktrees/disk_sweep.ts';
 import { APP_ROOT, APP_VERSION, isCompiled, isDesktopApp, launchDir, selfCommand } from './core/app.ts';
 import * as log from './core/log.ts';
 import { Options, parseOptions, UsageError } from './core/options.ts';
@@ -393,6 +394,13 @@ export async function main(argv: string[]): Promise<void> {
   ctx.updates.start(); // the daily update check and the wait-for-idle install (studio.main: server.updates.start())
   // The daily zip of each project's local-only folders (never committed, so git keeps no copy): the added projects and the
   // projects AIB keeps chat copies of.
+  // Disk bound (worktrees/disk_sweep.ts): landed or discarded subagent/helper worktree folders and old chat scratch folders go; hourly.
+  const diskSweep = startDiskSweep(stateDir, async () => {
+    const list = await ctx.host.liveList() as { connections?: Record<string, unknown>[]; takingOver?: boolean };
+    if (list.takingOver) throw new Error('taking over');
+    const open = (list.connections ?? []).filter((c) => !c.closed);
+    return { live: open.map((c) => String(c.cwd ?? '')).filter(Boolean), liveChats: open.map((c) => String(c.id ?? '')).filter(Boolean) };
+  });
   const backups = startLocalBackups({
     stateDir,
     projects: () => [
@@ -477,6 +485,7 @@ export async function main(argv: string[]): Promise<void> {
     for (const link of hold ? [aib?.keeper, terminalKeeper] : []) await holdKeeper(link);
     ctx.updates.stop();
     backups.stop();
+    diskSweep.stop();
     wslBackups.stop();
     const slice = release ? 1500 : 5000;
     await within(ctx.artifacts.stop(), slice);

@@ -61,6 +61,8 @@ export interface FsInfo {
   blocks: number | null;
   /** The device (file system) it is on, null when unknown. */
   dev: number | null;
+  /** Last change (ms since 1970), when the file system knows it. */
+  mtimeMs?: number | null;
 }
 
 /** The only file calls removal makes: lstat (never follows), realPath, the names in a folder, and removing ONE name. */
@@ -76,7 +78,7 @@ export const denoFs: RemoveFs = {
   async lstat(path) {
     try {
       const i = await Deno.lstat(path);
-      return { isFile: i.isFile, isDirectory: i.isDirectory, isSymlink: i.isSymlink, size: i.size, blocks: i.blocks ?? null, dev: i.dev ?? null };
+      return { isFile: i.isFile, isDirectory: i.isDirectory, isSymlink: i.isSymlink, size: i.size, blocks: i.blocks ?? null, dev: i.dev ?? null, mtimeMs: i.mtime?.getTime() ?? null };
     } catch {
       return null;
     }

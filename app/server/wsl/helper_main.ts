@@ -25,6 +25,9 @@ import { subagentStartup } from './helper/subagents.ts';
 import { HelperSync } from './helper/sync.ts';
 import { McpTunnel, SOCKET_NAME, spawnKeeperRelay } from './helper/mcp_tunnel.ts';
 import { importMain } from './helper/import.ts';
+import { denoFs, procRows } from './helper/aib_remove.ts';
+import { tidyOldData } from './helper/old_data.ts';
+import { diskSweep } from '../worktrees/disk_sweep.ts';
 
 const COMPILED = !/^deno(\.exe)?$/i.test(Deno.execPath().replace(/^.*[\\/]/, ''));
 const SHIM_NAME = 'aib-open';
@@ -267,6 +270,30 @@ async function helperMain(args: string[]): Promise<number> {
   if (COMPILED && exeDir) {
     const keep = exeDir.slice(exeDir.lastIndexOf('/') + 1);
     setTimeout(() => void cleanOldVersions(root, keep, Deno.execPath()).catch(() => {}), 30_000);
+  }
+  if (COMPILED && named) {
+    // disk bound (backlog 2026-11-30): backups of data folders no longer used, and landed/discarded subagent worktree folders; every 6 h
+    const tidy = async () => {
+      try {
+        await tidyOldData({
+          fs: denoFs,
+          root,
+          current: named,
+          home: base.HOME ?? '',
+          test: base.AIB_WSL_TEST === '1',
+          now: Date.now,
+          procs: procRows,
+          log: (line) => console.error(`AIB-wsl-helper: ${line}`),
+        });
+        await captured; // git needs the login PATH
+        await diskSweep(named);
+      } catch { /* the next pass */ }
+    };
+    const first = setTimeout(() => {
+      void tidy();
+      Deno.unrefTimer(setInterval(() => void tidy(), 6 * 3600_000) as unknown as number);
+    }, 120_000);
+    Deno.unrefTimer(first as unknown as number);
   }
   if (COMPILED && base.AIB_WSL_NO_RENICE !== '1') void betterPriority().catch(() => {});
   await send({
