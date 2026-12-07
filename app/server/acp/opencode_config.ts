@@ -34,7 +34,10 @@ export function withOpenCodeDeny(current: string | undefined): string | null {
   const oldObject = old && typeof old === 'object' && !Array.isArray(old) ? old as Record<string, unknown> : {};
   const bash = oldObject.bash && typeof oldObject.bash === 'object' ? { ...(oldObject.bash as Record<string, unknown>) } : {};
   for (const g of globs) bash[g] = 'deny';
-  return JSON.stringify({ ...base, permissions: rules, permission: { ...oldObject, bash } });
+  // Native subagents off (foreground and background launches both go through the `task` tool): parallel work goes to AIB's helper
+  // tool, which gives it a worktree, an Activity row and landing (same line as Maki and Copilot, subagents/native_off.ts).
+  rules.push({ action: 'task', resource: '*', effect: 'deny' });
+  return JSON.stringify({ ...base, permissions: rules, permission: { ...oldObject, bash, task: 'deny' } });
 }
 
 /** `env` with the deny rules for an OpenCode chat; `env` itself for any other agent. */

@@ -169,3 +169,18 @@ Deno.test({
     for (const command of MUST_DENY) assert(denied(config, command), command);
   },
 });
+
+Deno.test('opencode config: the native task tool (subagents, foreground and background) is denied, an earlier config kept', () => {
+  for (const current of [undefined, '{"model":"x","permission":{"task":"allow"},"permissions":[{"action":"task","resource":"*","effect":"allow"}]}']) {
+    const config = JSON.parse(withOpenCodeDeny(current)!) as Json;
+    assertEquals((config.permission as Json).task, 'deny');
+    const rules = config.permissions as Json[];
+    assertEquals(rules[rules.length - 1], { action: 'task', resource: '*', effect: 'deny' }, 'the deny comes last: the last match wins');
+  }
+});
+
+Deno.test('the helper rule tells every provider to use helpers for parallel work', async () => {
+  const { PARALLEL_RULE, ARTIFACT_PROMPT, WSL_ARTIFACT_PROMPT } = await import('../../app/server/acp/prompts.ts');
+  assert(PARALLEL_RULE.includes('parallel work') && PARALLEL_RULE.includes('worktree') && PARALLEL_RULE.includes('built-in subagents'));
+  assert(ARTIFACT_PROMPT.includes(PARALLEL_RULE) && WSL_ARTIFACT_PROMPT.includes(PARALLEL_RULE));
+});

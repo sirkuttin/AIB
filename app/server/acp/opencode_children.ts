@@ -48,6 +48,24 @@ export function childSession(update: unknown): ChildSession | null {
   return { id, parentId: isDict(raw) ? str(raw.parentID) : '', depth, title: isDict(raw) ? str(raw.title).slice(0, MAX_TITLE) : '' };
 }
 
+const SES_ID = /\bses_[A-Za-z0-9]{8,120}/;
+
+/**
+ * A background child (defence in depth: AIB denies OpenCode's `task` tool, but a child may still start): its `task` tool call or
+ * result is on the chat's own stream and carries the child's `ses_` id, with no tag. Null for any other update.
+ */
+export function backgroundTaskChild(update: unknown, ownSession: unknown): ChildSession | null {
+  const u = isDict(update) ? update : null;
+  if (!u || (u.sessionUpdate !== 'tool_call' && u.sessionUpdate !== 'tool_call_update')) return null;
+  const input = isDict(u.rawInput) ? u.rawInput : null;
+  const isTask = /^task\b/i.test(str(u.title)) || (input !== null && typeof input.subagent_type === 'string');
+  if (!isTask) return null;
+  const found = SES_ID.exec(JSON.stringify([u.rawOutput ?? null, u.content ?? null]));
+  if (!found || found[0] === ownSession) return null;
+  const title = input ? str(input.description) || str(input.subagent_type) : '';
+  return { id: found[0], parentId: typeof ownSession === 'string' ? ownSession : '', depth: 1, title: title.slice(0, MAX_TITLE) };
+}
+
 /** The params as the child's own: its session id, and its tool titles without the child's name in front. */
 export function asChildUpdate(params: Record<string, unknown>, child: ChildSession): Record<string, unknown> {
   const raw = params.update;
@@ -85,7 +103,12 @@ export class OpenCodeChildren {
    */
   note(params: Record<string, unknown>): { params: Record<string, unknown>; start: Record<string, unknown> | null } {
     const child = childSession(params.update);
-    if (!child) return { params, start: null };
+    if (!child) {
+      const bg = backgroundTaskChild(params.update, params.sessionId);
+      if (!bg || this.#open.has(bg.id)) return { params, start: null };
+      this.#open.set(bg.id, bg);
+      return { params, start: childRow(bg, 'running') }; // the task call itself stays the chat's own tool call
+    }
     const known = this.#open.has(child.id);
     if (!known) {
       this.#open.set(child.id, child);

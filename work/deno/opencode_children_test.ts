@@ -124,3 +124,25 @@ Deno.test('the connection methods: the start row goes out before the child’s f
   turnOver.call(replay, 'completed');
   assertEquals(sent, [], 'nothing ended on replay');
 });
+
+Deno.test('a background child: the task result with a ses_ id gets a row once, the call stays the chat’s own', () => {
+  const kids = new OpenCodeChildren();
+  const call: Json = {
+    sessionId: MAIN,
+    update: {
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'call_9',
+      title: 'task',
+      status: 'completed',
+      rawInput: { description: 'Check the tests', subagent_type: 'general' },
+      rawOutput: { output: 'task_id: ses_dad90d926ffeol9yKm1jlLc8jX (for resuming)\n<task_result>started</task_result>' },
+    },
+  };
+  const first = kids.note(call);
+  assertEquals(first.params, call, 'untagged: the call is the chat’s own');
+  assertEquals(first.start, childRow({ id: 'ses_dad90d926ffeol9yKm1jlLc8jX', parentId: MAIN, depth: 1, title: 'Check the tests' }, 'running'));
+  assertEquals(kids.note(call).start, null, 'one row per child');
+  assertEquals(kids.turnOver('completed').map((u) => u.sessionId), ['ses_dad90d926ffeol9yKm1jlLc8jX']);
+  const other: Json = { sessionId: MAIN, update: { sessionUpdate: 'tool_call_update', title: 'bash', rawOutput: 'ses_abcdefghijkl' } };
+  assertEquals(new OpenCodeChildren().note(other).start, null, 'not a task call');
+});
