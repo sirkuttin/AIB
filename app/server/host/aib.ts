@@ -10,6 +10,7 @@
  * Connect's setup, the reconnect workers and the heartbeat are async tasks. Every locked block does no blocking work, so it is a
  * stretch of synchronous code.
  */
+import { OPENCODE_NOTE_KEY, OPENCODE_SUBAGENTS_OFF_NOTE } from '../acp/prompts.ts';
 import { AddedProjects } from '../desktop/added_projects.ts';
 import { Connection, type ConnectionOptions, errorText, SHARED_FOLDER_CONTEXT, sharedFolderNote, ThreadEvent } from '../acp/connection.ts';
 import { HistoryClient } from '../history/client.ts';
@@ -984,6 +985,16 @@ export class Aib {
     if (replace) lines = lines.filter((l) => !l.startsWith(replace)); // one line per subject, the newest (the file editor's notes)
     if (!lines.includes(line)) lines.push(line);
     this.$ownContext.set(c.id, lines);
+  }
+
+  /**
+   * OpenCode, helper tool available (Connection.hasHelperTool): AIB turned its native subagents off, and OpenCode gets no client system
+   * prompt, so the chat is told once, in front of its next prompt, what replaces them. New chats and chats that began before the
+   * deny (a take-over rebuild comes here too); said once per chat, remembered in served-tools.json.
+   */
+  tellOpenCodeSubagentsOff(c: Connection): void {
+    if (c.provider !== 'opencode' || !c.deniesNativeTask() || this.served?.wasTold(c.id, OPENCODE_NOTE_KEY)) return;
+    this.addPromptContext(c, OPENCODE_SUBAGENTS_OFF_NOTE);
   }
 
   /** The open chats that work in `folder` itself: not a chat in its own copy, not a helper (build plan 2.3). */

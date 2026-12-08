@@ -2,6 +2,7 @@
  * Aib methods: opening a chat (connect) and wiring a connection to the host.
  * Moved out of aib.ts (no change).
  */
+import { OPENCODE_NOTE_KEY, OPENCODE_SUBAGENTS_OFF_NOTE } from '../acp/prompts.ts';
 import { Connection, type ConnectionOptions, errorText } from '../acp/connection.ts';
 import * as agentRegistry from '../agents/agent_registry.ts';
 import { isClaudeFamily, isCodexFamily, isModelServerId, isQwenFamily, serverIdOf } from '../agents/claude_family.ts';
@@ -231,6 +232,7 @@ export const connectMethods = {
         const helper = c.swarm?.role === 'helper'; // a helper gets neither the merge tools (review break 3) nor the swarm tools
         c.mcpServers = [...(this.options.mcpServers ?? []), ...this.artifactMcpServers(c.id, !!c.worktree && !helper, forwarder, this.$isMain(c))];
       }
+      this.tellOpenCodeSubagentsOff(c);
       if (hook.tools) toolsNotice = await hook.tools.call(this, x, c) || toolsNotice; // Copilot: its MCP config file, before its late start
       if (startsLate) c.startProcess();
       c.sessionId = resume || null;
@@ -440,6 +442,7 @@ export const connectMethods = {
       if (t.synced && sync) await (wslSyncChat(conn) && wsl ? wsl.contextSent(conn, t.sync) : sync.contextSent(conn, t.sync));
       const own = this.$ownContext.get(conn.id);
       if (own && Number(t.own) > 0) {
+        if (own.slice(0, Number(t.own)).includes(OPENCODE_SUBAGENTS_OFF_NOTE)) this.served?.markTold(conn.id, OPENCODE_NOTE_KEY);
         own.splice(0, Number(t.own));
         if (!own.length) this.$ownContext.delete(conn.id);
       }

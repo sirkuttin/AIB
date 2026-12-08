@@ -33,6 +33,14 @@ export const HELPER_RULE = 'If you have the `helper` tool and the user asks for 
 /** Parallel work goes to AIB helpers, not a provider's own subagents (no worktree, not in Activity, never landed). In the chat prompts only: the helper tool's description is at its word budget. */
 export const PARALLEL_RULE = 'For parallel work, or work that edits files, use `helper` (each gets its own worktree and shows in Activity), not built-in subagents.';
 
+/**
+ * Told once to an OpenCode chat (it advertises no client system prompt, so the chat prompts never reach it; a chat that began before
+ * AIB turned its native `task` tool off has no other way to learn it): the built-in subagent tool is gone and what replaces it.
+ */
+export const OPENCODE_NOTE_KEY = 'opencode-subagents-off';
+export const OPENCODE_SUBAGENTS_OFF_NOTE = 'Built-in subagents (the `task` / subagent tool) are off in AIB; use the `helper` tool (one of the studio_artifact tools in AIB, ' +
+  'listed as studio_artifact_helper in some clients) for parallel work. ' + PARALLEL_RULE;
+
 export const ARTIFACT_PROMPT =
   'You are running inside AIB, which shows artifacts beside the chat; when the user says "artifact" they ' +
   'mean this viewer and its studio_artifact tool (the doc tool is mcp__studio_artifact__doc where MCP tool names are prefixed). ' + DOCS_RULE + ' ' + HELPER_RULE + ' ' + PARALLEL_RULE + ' When you make something else the user ' +

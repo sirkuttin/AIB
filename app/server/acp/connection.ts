@@ -84,7 +84,7 @@ import { type ToolSeen, type BackgroundTool, isOwnArtifactEntry, subagentEnd } f
 import { STEER_AGENTS } from './conn_steer.ts';
 import { ReplayWindow, quietSeconds, followUpSeconds } from './replay_window.ts';
 import { OpenCodeChildren } from './opencode_children.ts';
-import { OPENCODE_CONFIG_ENV, withOpenCodeGuard } from './opencode_config.ts';
+import { OPENCODE_CONFIG_ENV, opencodeDenyTaskEnabled, withOpenCodeGuard } from './opencode_config.ts';
 import { replayMethods, type ReplayMethods } from './conn_replay.ts';
 import { installMethods } from './install_methods.ts';
 import { historyMethods, type HistoryMethods } from './conn_history.ts';
@@ -639,6 +639,20 @@ export class Connection {
     this.writes = new WriteTracker(this.cwd); // nothing was observed yet: the same as changing its folder
   }
 
+  /**
+   * Does this chat get AIB's `helper` tool? AIB's own tool server is in its MCP list (the per-project tool server choice never takes
+   * it out: "AIB's own tools are always on") and the chat may lead helpers (a main chat; a helper chat may not). Without it OpenCode
+   * keeps its native subagents.
+   */
+  hasHelperTool(): boolean {
+    return this.swarm?.role === 'main' && this.mcpServers.some(isOwnArtifactEntry);
+  }
+
+  /** OpenCode: is its native `task` tool denied in this chat? Opt-in (opencodeDenyTaskEnabled) and only with the helper tool. */
+  deniesNativeTask(): boolean {
+    return opencodeDenyTaskEnabled() && this.hasHelperTool();
+  }
+
   /** CODEX_CONFIG could not take the MCP servers (not a JSON object): the chat keeps the ACP route. */
   #codexConfigRefused = false;
 
@@ -658,7 +672,7 @@ export class Connection {
 
   /** The agent's environment with the chat's MCP servers merged into its CODEX_CONFIG (Codex family; `inherited`: the server's own). */
   #withMcpConfig(env: Record<string, string>, inherited: string | undefined): Record<string, string> {
-    env = withOpenCodeGuard(this.provider, env, Deno.env.get(OPENCODE_CONFIG_ENV)); // OpenCode: the shell_guard deny rules, every mode
+    env = withOpenCodeGuard(this.provider, env, Deno.env.get(OPENCODE_CONFIG_ENV), this.deniesNativeTask()); // OpenCode: the shell_guard deny rules, every mode
     if (!this.mcpInConfig()) return env;
     const merged = withCodexMcp(env.CODEX_CONFIG ?? inherited, this.mcpServers, (server) => isOwnArtifactEntry(server));
     if (merged === null) {

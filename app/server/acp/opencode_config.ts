@@ -11,12 +11,21 @@ import { sharedGuardGlobs } from '../allow/shell_guard.ts';
 
 export const OPENCODE_CONFIG_ENV = 'OPENCODE_CONFIG_CONTENT';
 
+/**
+ * 2026-12-07: with the deny on, an OpenCode chat lost its subagents and never saw AIB's helper tool (AIB's tools came and went in the
+ * owner's chat; cause not reproduced, no OpenCode here). So the deny is OFF unless AIB_OPENCODE_DENY_TASK=1, and even then only for a
+ * chat that has the helper tool (Connection.deniesNativeTask).
+ */
+export function opencodeDenyTaskEnabled(): boolean {
+  return Deno.env.get('AIB_OPENCODE_DENY_TASK') === '1';
+}
+
 export function isOpenCodeProvider(provider: string): boolean {
   return provider === 'opencode';
 }
 
 /** The JSON text for OPENCODE_CONFIG_CONTENT: `current` (an inline config already in the environment) plus the deny rules last. */
-export function withOpenCodeDeny(current: string | undefined): string | null {
+export function withOpenCodeDeny(current: string | undefined, helperTool = true): string | null {
   let base: Record<string, unknown> = {};
   if (current && current.trim()) {
     try {
@@ -36,13 +45,15 @@ export function withOpenCodeDeny(current: string | undefined): string | null {
   for (const g of globs) bash[g] = 'deny';
   // Native subagents off (foreground and background launches both go through the `task` tool): parallel work goes to AIB's helper
   // tool, which gives it a worktree, an Activity row and landing (same line as Maki and Copilot, subagents/native_off.ts).
-  rules.push({ action: 'task', resource: '*', effect: 'deny' });
-  return JSON.stringify({ ...base, permissions: rules, permission: { ...oldObject, bash, task: 'deny' } });
+  // Only when this chat really has the helper tool: a chat without it (no AIB tool server, a helper chat that cannot lead helpers)
+  // keeps its native `task`, so it never ends up with neither.
+  if (helperTool) rules.push({ action: 'task', resource: '*', effect: 'deny' });
+  return JSON.stringify({ ...base, permissions: rules, permission: { ...oldObject, bash, ...(helperTool ? { task: 'deny' } : {}) } });
 }
 
 /** `env` with the deny rules for an OpenCode chat; `env` itself for any other agent. */
-export function withOpenCodeGuard(provider: string, env: Record<string, string>, inherited?: string): Record<string, string> {
+export function withOpenCodeGuard(provider: string, env: Record<string, string>, inherited?: string, helperTool = true): Record<string, string> {
   if (!isOpenCodeProvider(provider)) return env;
-  const merged = withOpenCodeDeny(env[OPENCODE_CONFIG_ENV] ?? inherited);
+  const merged = withOpenCodeDeny(env[OPENCODE_CONFIG_ENV] ?? inherited, helperTool);
   return merged === null ? env : { ...env, [OPENCODE_CONFIG_ENV]: merged };
 }

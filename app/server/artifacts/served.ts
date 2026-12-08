@@ -30,6 +30,8 @@ export interface Served {
   serversRestart?: { hash: string; at: number; ok: boolean; error?: string };
   /** The project's tool server list this chat was launched with (toolservers/store.ts): hash and what was off. */
   toolServers?: { hash: string; off: string[]; tools: Record<string, string[]>; at: number };
+  /** One-time notes AIB told this chat (keys), so a restart or take-over never says one twice. */
+  told?: string[];
   app: string;
 }
 
@@ -130,6 +132,21 @@ export class ServedRecord {
     const entry = all[id] ?? (all[id] = { app: this.app });
     if (entry.toolServers?.hash === hash) return;
     entry.toolServers = { hash, off: [...off], tools: structuredClone(tools), at: this.clock() };
+    this.#save();
+  }
+
+  /** Has this chat been told the one-time note `key`? */
+  wasTold(id: string, key: string): boolean {
+    return !!this.get(id)?.told?.includes(key);
+  }
+
+  /** The chat was told the one-time note `key` (written once). */
+  markTold(id: string, key: string): void {
+    this.#refresh();
+    const all = this.#load();
+    const entry = all[id] ?? (all[id] = { app: this.app });
+    if (entry.told?.includes(key)) return;
+    entry.told = [...(entry.told ?? []), key];
     this.#save();
   }
 
