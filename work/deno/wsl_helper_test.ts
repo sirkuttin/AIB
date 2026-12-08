@@ -36,6 +36,9 @@ import {
   takeLine,
 } from '../../app/server/wsl/helper/browser.ts';
 import { encodeBase64, makeMethods } from '../../app/server/wsl/helper/methods.ts';
+import { BETA_AGENTS } from '../../app/server/agents/beta_catalog.ts';
+import { AGENT_LIST } from '../../app/server/agents/agent_table.ts';
+import { WSL_INSTALL } from '../../app/server/wsl/access.ts';
 import { cleanOldVersions, refusal, wslRoot } from '../../app/server/wsl/helper_main.ts';
 import type { HelperMethods } from '../../app/server/wsl/contract.ts';
 import { helperCompileArgs, modeFor, TARGETS, WSL_HELPER_ENTRY, wslTarget } from '../../tools/build.ts';
@@ -851,4 +854,36 @@ Deno.test('tools/build.ts: a Windows build ships the Linux pair of its own arch;
     0o755,
     0o644,
   ]);
+});
+
+Deno.test('agents.detect looks for every catalog agent in the distro, driven by the agent table (fake programs on PATH)', async () => {
+  const root = Deno.makeTempDirSync({ prefix: 'aib-wsl-detect-' });
+  try {
+    // the helper splits PATH on ':' (Linux rules); a Windows drive letter would break that, so the folder is given without its drive
+    const bin = osp.join(root, 'cursor', 'bin');
+    Deno.mkdirSync(bin, { recursive: true });
+    const onPath = WIN ? bin.replace(/^[A-Za-z]:/, '') : bin;
+    for (const a of BETA_AGENTS) for (const name of a.commands) Deno.writeTextFileSync(osp.join(bin, name), '#!/bin/sh\n');
+    const m = makeMethods({
+      env: () => Promise.resolve({ env: { PATH: onPath }, shell: '/bin/sh', home: root, arch: 'amd64' }),
+    });
+    const ids = AGENT_LIST.map((a) => a.id);
+    const out = await m['agents.detect']({ ids }) as { agents: { id: string; found: boolean; note?: string }[] };
+    assertEquals(out.agents.map((a) => a.id), ids);
+    for (const a of AGENT_LIST) {
+      const row = out.agents.find((r) => r.id === a.id)!;
+      assert(a.wsl.detect, `${a.id}: the table says AIB looks for it in WSL`);
+      assert(!/does not look/i.test(row.note ?? ''), `${a.id}: looked for`);
+      if (a.kind === 'beta' && a.id !== 'antigravity') assert(row.found, `${a.id}: found from its catalog commands`);
+    }
+    // no program on PATH: still looked for, reported missing; the picker shows the catalog's install line
+    const none = makeMethods({
+      env: () => Promise.resolve({ env: { PATH: '' }, shell: '/bin/sh', home: root, arch: 'amd64' }),
+    });
+    const miss = await none['agents.detect']({ ids: ['gemini', 'qwen', 'copilot', 'maki'] }) as { agents: { found: boolean; note?: string }[] };
+    for (const r of miss.agents) assert(!r.found && !/does not look/i.test(r.note ?? ''), 'missing, but looked for');
+    for (const a of BETA_AGENTS) assertEquals(WSL_INSTALL[a.id], a.install, `${a.id}: the picker shows the catalog install line`);
+  } finally {
+    try { Deno.removeSync(root, { recursive: true }); } catch { /* held */ }
+  }
 });

@@ -14,6 +14,7 @@
  * A file that cannot be read, is too big or is not the expected JSON is 'unknown'.
  */
 import { AGENT_TABLE, type AgentKey } from '../../agents/agent_table.ts';
+import { betaAgent } from '../../agents/beta_catalog.ts';
 import { isDict } from '../../core/py.ts';
 import { signinReadProblem } from '../../acp/test_auth_guard.ts';
 
@@ -116,6 +117,28 @@ function opencodeStatus(env: Record<string, string>, home: string): SigninRow {
   return { id: 'opencode', state: 'unknown', note: "OpenCode's auth.json is not in a form AIB knows." };
 }
 
+/**
+ * Every other catalog agent: the catalog says where it keeps its sign-in (signinDirs under the home folder). AIB reads no file of an
+ * agent whose format it does not know, so the answer is 'unknown' with a note that says whether that folder has anything in it.
+ */
+function otherStatus(id: string, home: string): SigninRow {
+  const dirs = betaAgent(id)?.signinDirs ?? [];
+  if (!home) return { id, state: 'unknown', note: 'The distro user has no home folder.' };
+  const used = dirs.filter((d) => {
+    try {
+      for (const _ of Deno.readDirSync(join(home, d))) return true;
+    } catch { /* missing or unreadable: not used */ }
+    return false;
+  });
+  return {
+    id,
+    state: 'unknown',
+    note: used.length
+      ? `Has saved settings in ~/${used[0]}. AIB does not read this agent's sign-in files, so it cannot say if it is signed in.`
+      : 'No saved sign-in folder found. It may still use an API key from its config or the environment.',
+  };
+}
+
 export function signinStatus(ids: string[], env: Record<string, string>, home: string): SigninRow[] {
   const refused = signinReadProblem(home);
   return ids.map((id) => {
@@ -125,6 +148,7 @@ export function signinStatus(ids: string[], env: Record<string, string>, home: s
         if (id === 'claude') return claudeStatus(env, home);
         if (id === 'codex') return codexStatus(env, home);
         if (id === 'opencode') return opencodeStatus(env, home);
+        return otherStatus(id, home); // every other catalog agent: one path from the catalog's signinDirs
       }
     } catch {
       return { id, state: 'unknown' as const };

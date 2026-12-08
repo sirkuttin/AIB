@@ -180,8 +180,6 @@ export const qwenConnectHook: ConnectHook = {
   },
   afterSetup(this: Aib, x, c) {
     if (c.subagentHooks?.prompt) {
-      // Qwen advertises no system prompt capability: the rule goes in front of the next prompt, once per opening
-      if (!c.supportsSystemPrompt()) this.addPromptContext(c, c.subagentHooks.prompt);
       if (!x.resume && c.subagentHooks.adopted === true && !c.subagentHooks.off) {
         c.recordedEvent('studio_note', { message: qwenSub.QWEN_SUBAGENT_NOTE, sessionId: c.sessionId });
       }

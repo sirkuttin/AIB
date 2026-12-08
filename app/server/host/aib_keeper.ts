@@ -504,7 +504,6 @@ export const keeperMethods = {
     c.mcpServers = Array.isArray(note.mcpServers) ? note.mcpServers as McpServer[] : [];
     if (wsl) for (const entry of c.mcpServers) ownTunnelEntry(entry); // its tunnel entry is still AIB's own tool after a restart
     c.sessionId = isStr(note.resume) && note.resume ? note.resume : null;
-    this.tellOpenCodeSubagentsOff(c); // a chat that began before the deny hears of it once
     c.recovery = this.recovery as never;
     this.connections.set(c.id, c);
     const label = `${provider} ${c.sessionId ?? ''} in ${cwd}`.replace('  ', ' ');

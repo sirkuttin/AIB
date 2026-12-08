@@ -14,6 +14,7 @@ import { clearMemos } from '../core/memo.ts';
 import { urlGate } from './open_urls.ts';
 import { mcpTunnelGate } from './mcp_tunnel.ts';
 import { WSL_TOOL_GROUPS } from '../artifacts/mcp.ts';
+import { BETA_AGENTS } from '../agents/beta_catalog.ts';
 import { isDistroRemoved } from './removed.ts';
 
 /** A distro of this PC as the page and the routes see it (wsl/detect.ts WslDistro). */
@@ -280,7 +281,8 @@ export function wslToolsNotice(groups: Readonly<Record<'artifacts' | 'merge' | '
 export const WSL_INSTALL: Readonly<Record<string, string>> = {
   claude: 'npm i -g @agentclientprotocol/claude-agent-acp',
   codex: 'npm i -g @agentclientprotocol/codex-acp',
-  opencode: 'npm install -g @opencode/cli',
+  // every catalog (Beta) agent: the catalog's own install command
+  ...Object.fromEntries(BETA_AGENTS.map((a) => [a.id, a.install])),
 };
 
 /**

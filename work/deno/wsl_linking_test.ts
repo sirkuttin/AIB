@@ -346,8 +346,8 @@ Deno.test('install hints: every package the WSL picker tells people to install i
     codex: adapters.CODEX_GLOBAL_PACKAGES.map(([name]) => name),
   };
   for (const [id, line] of Object.entries(WSL_INSTALL)) {
-    if (id === 'opencode') { // a Beta agent: the catalog's own install line, found by the helper's agents.detect
-      assertEquals(line, betaAgent('opencode')!.install);
+    if (betaAgent(id)) { // a Beta agent: the catalog's own install line, found by the helper's agents.detect
+      assertEquals(line, betaAgent(id)!.install);
       continue;
     }
     const pkg = line.replace(/^npm i -g /, '');

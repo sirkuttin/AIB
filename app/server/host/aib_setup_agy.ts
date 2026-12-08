@@ -186,8 +186,6 @@ export const agyConnectHook: ConnectHook = {
     // hooks given (an API key: AIB's own settings folder): its subagents work in their own worktree; else only asked for
     const h = c.subagentHooks;
     const enforced = !!h && h.adopted === true && !h.off && !!h.prompt;
-    // no system prompt capability (session/new could not carry the rule): it goes in front of the next prompt, once per opening
-    if (!c.supportsSystemPrompt()) this.addPromptContext(c, enforced ? h!.prompt! : agySub.ANTIGRAVITY_SUBAGENT_PROMPT);
     if (!x.resume) {
       const message = enforced ? agySub.ANTIGRAVITY_ISOLATED_NOTE : agySub.antigravityAskedNote(h?.detail || agySub.SIGNIN_WHY);
       c.recordedEvent('studio_note', { message, sessionId: c.sessionId });

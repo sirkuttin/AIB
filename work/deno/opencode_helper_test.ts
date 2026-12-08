@@ -2,7 +2,7 @@
  * OpenCode: native `task` is denied only where the chat really has AIB's helper tool (AIB_OPENCODE_DENY_TASK=0 turns it off; it was
  * opt-in 2026-12-07 until AIB's tools stayed after OpenCode unloads an idle folder: AIB's servers are in the OpenCode config now).
  * Also: the chat's session setup lists AIB's tool server whatever the project's tool-server chip says, and the one-time
- * "built-in subagents are off" note goes out once, also after a take-over. Temp folders only; fake agent.
+ * "built-in subagents are off" line is part of the one instructions fallback (told per opening, again after a resume). Temp folders only; fake agent.
  */
 import { assert, assertEquals } from './_assert.ts';
 import { FAKE, FAKE_UNIQUE, NODE, until } from './_connection.ts';
@@ -60,7 +60,7 @@ Deno.test({
 });
 
 Deno.test({
-  name: "opencode chat: setup lists AIB's tool server whatever the chip says; the subagents-off note is told once, also after a take-over",
+  name: "opencode chat: setup lists AIB's tool server whatever the chip says; the subagents-off note is told once per opening, again after a resume",
   ...T,
   async fn() {
     const dir = Deno.realPathSync(Deno.makeTempDirSync({ prefix: 'aib-ochelper-aib-' }));
@@ -90,17 +90,20 @@ Deno.test({
       assert(first && first[0].includes('Built-in subagents') && first[0].includes('`helper`'), 'the note names the replacement');
       await c.contextSent!(c, first![1]);
       assertEquals(await ctx(), null, 'said once');
-      aib.tellOpenCodeSubagentsOff(c);
-      assertEquals(await ctx(), null, 'not queued again');
-      const other = make(); // a take-over by a newer AIB, same state folder
-      other.tellOpenCodeSubagentsOff(c);
-      assertEquals(other.$ownContext.get(c.id) ?? [], []);
+      c.artifactPrompt(c.$sessionMcp); // a resume or take-over opens the session again: the instructions are told again
+      const again = await ctx();
+      assert(again && again[0].includes('Built-in subagents'), 'told again after a resume');
+      await c.contextSent!(c, again![1]);
       Deno.env.set(FLAG, '0'); // switch off: nothing was denied, so no note
       const quiet = new Connection([NODE, FAKE], work, 'opencode', { start: false });
       quiet.swarm = { role: 'main' };
       quiet.mcpServers = c.mcpServers;
-      aib.tellOpenCodeSubagentsOff(quiet);
-      assertEquals(aib.$ownContext.get(quiet.id) ?? [], []);
+      let told = '';
+      quiet.promptFallback = (t) => {
+        told = t;
+      };
+      quiet.artifactPrompt(quiet.mcpServers);
+      assert(!told.includes('Built-in subagents'), 'no note when the task tool was not denied');
     } finally {
       Deno.env.delete(FLAG);
       for (const a of aibs.reverse()) await a.close().catch(() => {});

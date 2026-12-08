@@ -47,6 +47,8 @@ import {
   type MatchContext,
   readRequest,
 } from "../../app/server/allow/matcher.ts";
+import { ARTIFACT_PROMPT, INSTRUCTIONS_MARK } from "../../app/server/acp/prompts.ts";
+import { stripAibContext } from "../../app/server/transcripts/normalize.ts";
 import { makeMethods } from "../../app/server/wsl/helper/methods.ts";
 
 type Json = Record<string, unknown>;
@@ -127,6 +129,8 @@ interface Facts {
     listed: boolean;
   };
   swarmRole: string;
+  /** What the chat's next message carries for AIB's instructions (the text in front of it, and what the chat view keeps of it); '' if none. */
+  instructions: { first: string; firstVisible: string; resumed: string };
   /** What the agent's own setup shows beyond subagent hooks: OpenCode's native task denied in its config, Gemini's fence. */
   extra: { taskDenied: boolean; geminiFence: boolean };
 }
@@ -180,6 +184,12 @@ function newAib(state: string, work: string): Aib {
   return aib;
 }
 
+/** The text AIB puts in front of the chat's next message (live sync note + its own one-time lines); '' when nothing. */
+async function nextPromptText(c: Connection): Promise<string> {
+  const got = await c.contextForPrompt?.(c) as [string, unknown] | null | undefined;
+  return got ? got[0] : "";
+}
+
 const cache = new Map<string, Promise<Facts>>();
 function observe(agent: string): Promise<Facts> {
   let p = cache.get(agent);
@@ -222,6 +232,7 @@ async function measure(agent: string): Promise<Facts> {
       listed: false,
     },
     swarmRole: "",
+    instructions: { first: "", firstVisible: "", resumed: "" },
     extra: { taskDenied: false, geminiFence: false },
   };
   const envFile = dir + SEP + "env.json";
@@ -248,6 +259,8 @@ async function measure(agent: string): Promise<Facts> {
       facts.toolsDelivered = sent.some((l) =>
         ownEntries((l.params as Json | undefined)?.mcpServers)
       ) || c.mcpInConfig();
+      facts.instructions.first = await nextPromptText(c);
+      facts.instructions.firstVisible = String(stripAibContext(facts.instructions.first));
       facts.hooks = (c.subagentHooks as unknown as Json | null) ?? null;
       facts.swarmRole = c.swarm?.role ?? "";
       facts.extra.geminiFence =
@@ -292,6 +305,7 @@ async function measure(agent: string): Promise<Facts> {
         const loads = logLines(log).slice(mark).filter((l) =>
           l.method === "session/load" || l.method === "session/resume"
         );
+        facts.instructions.resumed = await nextPromptText(c2);
         facts.resumed = {
           sessionId: c2.sessionId,
           error: "",
@@ -442,6 +456,27 @@ interface Behaviour {
 }
 
 const BEHAVIOURS: Behaviour[] = [
+  {
+    name: "instructions-delivered",
+    // the fake takes no ACP systemPrompt, so AIB's instructions (the artifact prompt with HELPER_RULE and PARALLEL_RULE) go in front of
+    // the first message, again after a take-over, and the chat view never shows them as the user's words
+    run(_a, f) {
+      if (f.error || !f.offersTools) return OK; // other cells report a chat with no AIB tools
+      const has = (t: string) =>
+        t.includes(INSTRUCTIONS_MARK) && t.includes(ARTIFACT_PROMPT) &&
+        t.includes("<studio-context>");
+      if (!has(f.instructions.first)) {
+        return no("AIB's instructions are not sent to an agent with no system prompt");
+      }
+      if (!has(f.instructions.resumed)) {
+        return no("AIB's instructions are not sent again after a take-over");
+      }
+      return yes(
+        !f.instructions.firstVisible.includes(INSTRUCTIONS_MARK),
+        "AIB's instructions show up as the user's words in the chat view",
+      );
+    },
+  },
   {
     name: "start-and-resume",
     run: (_a, f) =>

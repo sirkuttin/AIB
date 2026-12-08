@@ -13,6 +13,7 @@ import { fake, until } from './_connection.ts';
 import { withEnv } from './_agents.ts';
 import { Sandbox } from './_worktree_fixtures.ts';
 import { Connection } from '../../app/server/acp/connection.ts';
+import { INSTRUCTIONS_MARK } from '../../app/server/acp/prompts.ts';
 import { Aib } from '../../app/server/host/aib.ts';
 import { ANTIGRAVITY_SUBAGENT_PROMPT, antigravityAskedNote, SIGNIN_WHY } from '../../app/server/subagents/antigravity.ts';
 
@@ -106,7 +107,8 @@ Deno.test({
     await until(() => !c.busy && host.received('session/prompt').length === 1, 'the first prompt');
     const first = promptTexts(host.received('session/prompt')[0]);
     assertEquals(first.length, 2);
-    assertEquals(first[0], `<studio-context>${ANTIGRAVITY_SUBAGENT_PROMPT}</studio-context>`);
+    // the one instructions fallback (acp/connection.ts artifactPrompt): AIB's instructions, the subagent rule as their last line
+    assert(first[0].startsWith(`<studio-context>${INSTRUCTIONS_MARK}`) && first[0].endsWith(`${ANTIGRAVITY_SUBAGENT_PROMPT}</studio-context>`));
     assertEquals(first[1], 'first question', "the user's own text is untouched");
     await c.prompt('second question');
     await until(() => !c.busy && host.received('session/prompt').length === 2, 'the second prompt');

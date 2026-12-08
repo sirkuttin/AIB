@@ -311,7 +311,7 @@ function phaseOne(ctx: HelperContext): Handlers {
         } else if (id === 'claude') agents.push(await agentRow(id, await resolveClaude({ stateDir })));
         else if (id === 'codex') agents.push(await agentRow(id, await resolveCodex({ stateDir })));
         else if (id === 'antigravity') agents.push(await agentRow(id, await resolveAntigravity(stateDir, await ctx.env())));
-        else if (id === 'opencode') agents.push(await agentRow(id, await resolveBeta(id, { stateDir, env: (await ctx.env()).env, windows: false })));
+        else if (betaAgent(id)) agents.push(await agentRow(id, await resolveBeta(id, { stateDir, env: (await ctx.env()).env, windows: false })));
         else agents.push({ id, found: false, note: 'AIB does not look for this agent in WSL yet' });
       }
       return { agents };

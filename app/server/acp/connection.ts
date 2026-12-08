@@ -80,6 +80,8 @@ import {
   SHARED_FOLDER_PROMPT,
   LOCAL_ONLY_WORKTREE_PROMPT,
   IGNORED_SHARED_WORKTREE,
+  INSTRUCTIONS_MARK,
+  OPENCODE_SUBAGENTS_OFF_NOTE,
 } from './prompts.ts';
 import { type ToolSeen, type BackgroundTool, isOwnArtifactEntry, subagentEnd } from './tool_tracking.ts';
 import { STEER_AGENTS } from './conn_steer.ts';
@@ -215,6 +217,11 @@ export class Connection {
    * per chat which prompt it served (artifacts/served.ts). Never called for a keeper replay: nothing is sent then.
    */
   promptServed: ((prompt: string, base: string) => void) | null = null;
+  /**
+   * Set by AIB: the instructions of an agent that takes no ACP system prompt (artifactPrompt, the one fallback path): AIB puts them in
+   * front of the chat's next message, hidden from the visible transcript, and again after every resume or take-over.
+   */
+  promptFallback: ((text: string) => void) | null = null;
   /** True once AIB's tool server has answered this chat's tools/list at or after `since` (ms): set by the host for Codex chats. */
   toolsServed: ((since: number) => boolean) | null = null;
   /** When this agent process started (ms), for toolsServed. */
@@ -1082,30 +1089,30 @@ export class Connection {
     // hooks off at the start (settings, or no Git Bash): they are turned off (P2)
     const subagents = this.subagentHooks?.prompt ? this.subagentHooks.prompt : isDict(this.subagentHooks?.settings?.hooks) ? SUBAGENT_PROMPT : this.subagentHooks?.deny
       ? (this.subagentHooks.off === 'Git Bash not found' ? SUBAGENTS_OFF_NO_BASH_PROMPT : SUBAGENTS_OFF_PROMPT)
-      : this.subagentRule; // Antigravity: asked for, not enforced
+      : this.subagentRule || // Antigravity: asked for, not enforced
+        (subagentControlOf(this.provider) === 'deny' && this.deniesNativeTask() ? OPENCODE_SUBAGENTS_OFF_NOTE : ''); // OpenCode: its task tool is denied
     const base = this.promptBase(servers);
     if (!own && !local && !brief && !subagents && !review) {
       this.promptServed?.('', base);
       return {};
     }
     const out: Json = {};
-    // Presence is support (ACP capability objects): codex-acp advertises `systemPrompt: {}`, which a truthiness test missed.
-    if (isDict(this.#sessionCaps()?.systemPrompt)) {
-      const content: Json[] = own ? [{ type: 'text', text: this.wsl ? WSL_ARTIFACT_PROMPT : ARTIFACT_PROMPT }] : [];
-      const worktree = this.worktree;
-      if (own && worktree) { // only a chat that works in its own worktree (the merge tool comes with it)
-        content.push({
-          type: 'text',
-          text: WORKTREE_PROMPT.replace('{branch}', worktree.branch ?? '')
-            .replaceAll('{base}', worktree.base || 'the project branch'),
-        });
-      }
-      if (brief) content.push({ type: 'text', text: brief });
-      if (review) content.push({ type: 'text', text: review });
-      if (local) content.push({ type: 'text', text: local });
-      if (subagents) content.push({ type: 'text', text: subagents });
-      out.systemPrompt = { mode: 'append', content };
+    const content: Json[] = own ? [{ type: 'text', text: this.wsl ? WSL_ARTIFACT_PROMPT : ARTIFACT_PROMPT }] : [];
+    const worktree = this.worktree;
+    if (own && worktree) { // only a chat that works in its own worktree (the merge tool comes with it)
+      content.push({
+        type: 'text',
+        text: WORKTREE_PROMPT.replace('{branch}', worktree.branch ?? '')
+          .replaceAll('{base}', worktree.base || 'the project branch'),
+      });
     }
+    if (brief) content.push({ type: 'text', text: brief });
+    if (review) content.push({ type: 'text', text: review });
+    if (local) content.push({ type: 'text', text: local });
+    if (subagents) content.push({ type: 'text', text: subagents });
+    // Presence is support (ACP capability objects): codex-acp advertises `systemPrompt: {}`, which a truthiness test missed.
+    if (isDict(this.#sessionCaps()?.systemPrompt)) out.systemPrompt = { mode: 'append', content };
+    else this.promptFallback?.(`${INSTRUCTIONS_MARK}\n${content.map((c) => String(c.text)).join('\n')}`); // every other agent: the same text, in front of the next message
     this.promptServed?.(JSON.stringify(out.systemPrompt ?? null), base);
     return out;
   }

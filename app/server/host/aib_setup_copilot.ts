@@ -69,10 +69,6 @@ export const makiConnectHook: ConnectHook = {
     return this.$nativeOffSubagents(x.provider, x.command, x.chatId);
   },
   noteInNewChatOnly: true, // said once, in a new chat
-  afterSetup(this: Aib, _x, c) {
-    // neither Maki nor Copilot advertises a system prompt capability: the rule goes in front of the next prompt, once per opening
-    if (c.subagentHooks?.prompt && !c.supportsSystemPrompt()) this.addPromptContext(c, c.subagentHooks.prompt);
-  },
 };
 export const copilotConnectHook: ConnectHook = {
   ...makiConnectHook,
