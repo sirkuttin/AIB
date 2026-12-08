@@ -3434,6 +3434,17 @@
           liveExtra(),
         );
         fillMain();
+      } else if (isStoredKey(key)) {
+        agents = [];
+        const stored = await storedHistory(selected);
+        if (selected?.key !== key) return;
+        showRows(
+          $('messages'),
+          liveRows(selected.id, stored.events, { sessionId: selected.id }, viewOf() !== 'full', 0, null),
+          'main',
+        );
+        $('settings').replaceChildren();
+        $('approvals').replaceChildren();
       } else if (isPseudoKey(key)) {
         agents = [];
         if (mainSignature !== key) {
@@ -5129,7 +5140,7 @@
   async function refreshCommands() {
     if (!selected) return;
     const key = selected.key;
-    if (/^(live|agent|recovered):/.test(key)) return; // commands appear when this agent saves its conversation
+    if (/^(live|agent|recovered|store):/.test(key)) return; // commands appear when this agent saves its conversation
     try {
       /* The open chat's commands: the header's "working elsewhere" facts and an open command's details (the list itself is its
          Activity section's, read by loadPaneActivity). pending: the server still reads them the first time; the next poll has them. */
@@ -5285,9 +5296,24 @@
     renderProjectActivity();
   }
   function isPseudoKey(key) {
-    return /^(agent|recovered|discarded):/.test(key || '');
+    return /^(agent|recovered|discarded|store):/.test(key || '');
+  }
+  /* A chat ended in AIB, listed from AIB's own history store (no transcript of the agent's): read-only history, Continue reopens it. */
+  function isStoredKey(key) {
+    return /^store:/.test(key || '');
+  }
+  const storedReads = new Map();
+  async function storedHistory(c) {
+    const key = c.key,
+      hit = storedReads.get(key);
+    if (hit && Date.now() - hit.at < 10000) return hit.data;
+    const data = await get('/api/live/stored', { provider: c.provider, id: c.id });
+    storedReads.set(key, { at: Date.now(), data });
+    if (storedReads.size > 8) storedReads.delete(storedReads.keys().next().value);
+    return data;
   }
   function pseudoNote(c) {
+    if (isStoredKey(c.key)) return 'This chat ended in AIB. Its history is kept; send a message to open it again.';
     if (isDiscarded(c) && !c.recovered)
       return 'This chat\u2019s worktree was discarded. AIB has no saved transcript of it to show, and it cannot be continued.';
     return c.recovered
@@ -6081,7 +6107,7 @@
       const [w, roster] = await Promise.all([pollHistory(c.key), get('/api/agents', { session: c.key })]);
       a.rows = sortAgents(withLaunched(roster.agents, w.events, c.key));
     }
-    if (/^(live|agent|recovered):/.test(c.key) || isPseudoKey(c.key)) a.commands = [];
+    if (/^(live|agent|recovered|store):/.test(c.key) || isPseudoKey(c.key)) a.commands = [];
     else if (!a.cmdAt || now - a.cmdAt > 4000) {
       a.cmdAt = now;
       try {

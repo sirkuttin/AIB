@@ -3,6 +3,8 @@
  * sign-in routes, post_shutdown). The web server forwards them through the HostProxy, exactly as RemoteStudio does.
  */
 import { ValueError } from '../core/py.ts';
+import { storedTail } from '../history/stored_chats.ts';
+import { pathStr } from '../platform/pypath.ts';
 import { Memo } from '../core/memo.ts';
 import { pyInt } from '../transcripts/pycompat.ts';
 import { modelInUse } from '../transcripts/store.ts';
@@ -112,6 +114,12 @@ export function liveRoutes(): Map<string, LiveHandler> {
     const found = await ctx.host.liveEvent(arg(url, 'id'), pyInt(arg(url, 'seq'))) as Json | null;
     if (found === null) return [404, { error: 'That event is no longer kept.', code: 'event_not_found' }];
     return [200, found];
+  });
+  // A chat ended in AIB: its history from AIB's own store (a row of the list that has no transcript; history/stored_chats.ts).
+  routes.set('GET /api/live/stored', (ctx, url) => {
+    const found = storedTail(`${pathStr(ctx.stateDir)}/history`, arg(url, 'provider'), arg(url, 'id'));
+    if (!found) return Promise.resolve<Reply>([404, { error: 'AIB has no saved history of this chat.', code: 'not_stored' }]);
+    return Promise.resolve<Reply>([200, found]);
   });
   routes.set('GET /api/live/ownership', async (ctx, url) => {
     let cwd: string;

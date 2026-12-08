@@ -374,6 +374,7 @@ export const PC_ROUTES: Readonly<Record<string, RemoteEntry>> = {
   'GET /api/live/events': scope(R),
   'GET /api/live/event': scope(R),
   'GET /api/live/ownership': withPaths([R], [{ in: 'query', field: 'cwd', rule: 'project' }]),
+  'GET /api/live/stored': never("closed chats from AIB's own history are listed on the PC only (v1)"),
   'GET /api/live/prompts': scope(R),
   'GET /api/live/conversation-state': scope(R),
   'GET /api/live/read-state': scope(R),

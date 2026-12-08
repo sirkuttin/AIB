@@ -186,6 +186,11 @@ export const historyMethods = {
    * A new chat: a store of its own, claimed once the spawn has an epoch. A reopened chat opens the store it goes on in. A leftover
    * file under a new chat's id (ids are random: in practice never) is not this chat's history: it is archived, never just deleted.
    */
+  /** The folder the chat runs in, kept in its store: the list of closed chats files a chat under its project from it (history/stored_chats.ts). */
+  $storeFolder(this: Connection): { cwd: string; projectRoot: string } {
+    return { cwd: this.cwd, projectRoot: this.projectRoot };
+  },
+
   async $historyOpenNew(this: Connection): Promise<void> {
     const h = this.$history!;
     try {
@@ -193,7 +198,7 @@ export const historyMethods = {
         const copy = await h.archive(this.id, 'leftover');
         if (copy) log.warning('history: %s: a leftover store under this new chat id was kept as %s', this.id, copy);
       }
-      this.$historyOpened = await h.open(this.id, { eventsId: this.eventsId, mainSession: this.sessionId });
+      this.$historyOpened = await h.open(this.id, { eventsId: this.eventsId, mainSession: this.sessionId, ...this.$storeFolder() });
     } catch (error) {
       this.$historyFailed(error);
     }
@@ -458,7 +463,7 @@ export const historyMethods = {
     const channel = this.channel;
     if (!h || this.historyState !== 'open' || !channel) return;
     try {
-      const opened = await h.open(this.id, { eventsId: this.eventsId, mainSession: this.sessionId });
+      const opened = await h.open(this.id, { eventsId: this.eventsId, mainSession: this.sessionId, ...this.$storeFolder() });
       this.$historyOpened = opened;
       await h.claim(this.id, channel.epoch);
       if (opened.eventsIdChanged || this.$storeReset) {

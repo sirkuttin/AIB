@@ -263,10 +263,21 @@ export class HistoryStore {
    * Open (or create) the chat's store. Runs quick_check; a damaged file is renamed *.broken and a new store starts. Nothing is
    * deleted here: the caller calls claim(), then dropProvisional() once it knows the ckpt the replay starts from.
    */
-  static open(dir: string, chatId: string, options: StoreOptions & { eventsId?: string | null; mainSession?: string | null } = {}) {
+  static open(
+    dir: string,
+    chatId: string,
+    options: StoreOptions & { eventsId?: string | null; mainSession?: string | null; cwd?: string; projectRoot?: string } = {},
+  ) {
     const store = new HistoryStore(dir, chatId, options);
     const info = store.#open(options.eventsId ?? null);
     store.#mainSession = options.mainSession ?? null;
+    // where the chat runs: the list of closed chats (stored_chats.ts) files it under its project from this (never fails the open)
+    if (options.cwd) {
+      try {
+        store.#setMetaNow('cwd', options.cwd);
+        store.#setMetaNow('projectRoot', options.projectRoot || options.cwd);
+      } catch { /* a full disk: the list infers the folder instead */ }
+    }
     return { store, info };
   }
 
@@ -879,7 +890,7 @@ export class Stores {
   #open = new Map<string, HistoryStore>();
   constructor(readonly dir: string, readonly options: StoreOptions = {}) {}
 
-  open(chatId: string, options: { eventsId?: string | null; mainSession?: string | null } = {}): OpenInfo {
+  open(chatId: string, options: { eventsId?: string | null; mainSession?: string | null; cwd?: string; projectRoot?: string } = {}): OpenInfo {
     this.#open.get(chatId)?.close();
     const { store, info } = HistoryStore.open(this.dir, chatId, { ...this.options, ...options });
     this.#open.set(chatId, store);

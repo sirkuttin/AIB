@@ -7,7 +7,7 @@ import { type Checkpoint, type RangeOptions, type StoreEvent, type StoreOptions,
 
 export type Request =
   | { id: number; op: 'init'; dir: string; options?: Omit<StoreOptions, 'now'> }
-  | { id: number; op: 'open'; chat: string; eventsId?: string | null; mainSession?: string | null }
+  | { id: number; op: 'open'; chat: string; eventsId?: string | null; mainSession?: string | null; cwd?: string; projectRoot?: string }
   | { id: number; op: 'claim'; chat: string; epoch: number }
   | { id: number; op: 'checkEpoch'; chat: string }
   | { id: number; op: 'mainSession'; chat: string; session: string | null }
@@ -45,7 +45,7 @@ export function handle(m: Request): unknown {
   }
   if (!stores) throw new Error('history worker: init first');
   if (m.op === 'closeAll') return stores.closeAll();
-  if (m.op === 'open') return stores.open(m.chat, { eventsId: m.eventsId, mainSession: m.mainSession });
+  if (m.op === 'open') return stores.open(m.chat, { eventsId: m.eventsId, mainSession: m.mainSession, cwd: m.cwd, projectRoot: m.projectRoot });
   if (m.op === 'close') return stores.close(m.chat);
   if (m.op === 'delete') return stores.delete(m.chat);
   if (m.op === 'release') return stores.release(m.chat);

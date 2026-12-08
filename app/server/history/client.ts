@@ -76,7 +76,7 @@ export class HistoryClient {
     return await this.#call(message) as T;
   }
 
-  open(chat: string, options: { eventsId?: string | null; mainSession?: string | null } = {}): Promise<OpenInfo> {
+  open(chat: string, options: { eventsId?: string | null; mainSession?: string | null; cwd?: string; projectRoot?: string } = {}): Promise<OpenInfo> {
     return this.#op({ op: 'open', chat, ...options });
   }
   claim(chat: string, epoch: number): Promise<void> {

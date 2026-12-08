@@ -33,6 +33,7 @@ import type { UpdateService } from '../desktop/updater.ts';
 import { cleanNotifyRequest, type DesktopNotifications } from '../desktop/notify.ts';
 import { MAX_PROMPT_BODY_BYTES } from '../acp/attachments.ts';
 import { pathStr } from '../platform/pypath.ts';
+import { storedSessions } from '../history/stored_chats.ts';
 import { serve, type Server as HttpServer } from '../platform/http_serve.ts';
 import { TerminalSessions } from '../terminal/sessions.ts';
 import type { KeeperLink } from '../keeper/link.ts';
@@ -765,6 +766,25 @@ export class WebServer {
     return Array.isArray(alive) ? alive.filter((c): c is string => typeof c === 'string') : [];
   });
 
+  /**
+   * Chats ended in AIB whose agent keeps no transcript AIB reads (OpenCode, Codex, Gemini, ...): listed from AIB's own history
+   * stores (history/stored_chats.ts), never twice with a transcript's card, never a deleted one.
+   */
+  #closedFromStores(listed: Record<string, unknown>[]): Record<string, unknown>[] {
+    try {
+      const marks = this.ctx.conversations.public().entries;
+      const known = new Set(listed.map((s) => `${s.provider}:${s.id ?? s.sessionId}`));
+      return storedSessions(`${pathStr(this.ctx.stateDir)}/history`, {
+        roots: Object.values(this.ctx.addedProjects.public().added).map((a) => a.path),
+        deleted: (provider, session) => !!marks[`${provider}:${session}`]?.deletedAt,
+        known,
+      });
+    } catch (error) {
+      console.error('Listing chats from AIB history failed', error);
+      return [];
+    }
+  }
+
   /** A transcript viewer route (monitor.py): /api/sessions, /api/transcript, /api/transcript/image, /api/agents, /api/command(s). */
   async #monitor(path: string, url: URL, principal: Principal | null = null): Promise<Response> {
     const computer = principal?.kind === REMOTE_PC;
@@ -784,6 +804,7 @@ export class WebServer {
     if (path === '/api/sessions' && reply.status === 200 && reply.body && typeof reply.body === 'object') {
       const listed = reply.body as { sessions?: unknown };
       if (Array.isArray(listed.sessions)) {
+        if (!computer) listed.sessions.push(...this.#closedFromStores(listed.sessions as Record<string, unknown>[]));
         listed.sessions = computer
           ? listedForComputer(this.ctx, listed.sessions)
           : filterSessions(this.ctx.addedProjects, listed.sessions, this.ctx.conversations);
