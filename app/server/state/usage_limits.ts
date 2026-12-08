@@ -17,6 +17,7 @@
  * Agent-supplied values are untrusted: numbers are range checked, strings length limited, nothing is interpreted.
  */
 import { writeJsonAtomic } from '../core/fs.ts';
+import { AGENT_LIST, type AgentKey } from '../agents/agent_table.ts';
 import { getLogger } from '../core/log.ts';
 
 const log = getLogger('usage-limits');
@@ -28,7 +29,7 @@ export const MAX_ACCOUNTS = 50;
 const MAX_WINDOWS = 12;
 
 /** The agents with an official source of limit data. Every other agent shows no chip. */
-export const LIMIT_AGENTS = ['claude', 'codex', 'vibe', 'qwen'] as const;
+export const LIMIT_AGENTS = AGENT_LIST.filter((a) => a.limits).map((a) => a.id) as readonly AgentKey[]; // agents/agent_table.ts limits
 
 export interface LimitWindow {
   /** Stable id within the account: Claude's window type (five_hour, seven_day_opus) or Codex's primary / secondary. */

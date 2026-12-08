@@ -10,6 +10,7 @@
 import { clip, isDict, isStr, pyLen, pyStrip } from '../core/py.ts';
 import { agentName, BETA_IDS, BUILTIN_IDS, slug } from './agent_registry.ts';
 import { isServerId } from './claude_family.ts';
+import { type ApiKind, factsOf, MODEL_SERVER_AGENTS } from './agent_table.ts';
 
 export const MAX_MODEL_SERVERS = 20;
 export const MAX_SERVER_NAME = 40;
@@ -30,7 +31,7 @@ export interface ModelServer {
 }
 
 /** The API kinds a server can speak, as the detection reports them. */
-export type ApiKind = 'anthropic' | 'responses' | 'chat';
+export type { ApiKind }; // agents/agent_table.ts
 export const API_KIND_PATHS: Record<ApiKind, string> = {
   anthropic: '/v1/messages',
   responses: '/v1/responses',
@@ -53,12 +54,7 @@ export interface UseWith {
   label: string;
   kinds: readonly ApiKind[];
 }
-export const USE_WITH: readonly UseWith[] = [
-  { agent: 'claude', label: 'Claude Code', kinds: ['anthropic'] },
-  { agent: 'codex', label: 'Codex', kinds: ['responses', 'chat'] },
-  { agent: 'maki', label: 'Maki', kinds: ['anthropic'] },
-  { agent: 'qwen', label: 'Qwen Code', kinds: ['chat'] },
-];
+export const USE_WITH: readonly UseWith[] = MODEL_SERVER_AGENTS.map((agent) => ({ agent, ...factsOf(agent)!.modelServer! })); // agents/agent_table.ts modelServer
 export const USE_WITH_IDS: readonly string[] = USE_WITH.map((u) => u.agent);
 
 /** "Anthropic Messages", "OpenAI Responses or Chat Completions": what an agent needs, in words. */

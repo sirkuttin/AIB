@@ -10,20 +10,16 @@
  * A helper's provider that does not offer a level gets the closest LOWER level it offers, never a broader one.
  */
 import { baseAgent } from '../agents/claude_family.ts';
+import { AGENT_LIST, type LevelIds } from '../agents/agent_table.ts';
 
 export type Level = 0 | 1 | 2 | 3;
 export const READ_ONLY: Level = 0;
 export const EDIT: Level = 2;
 
 /** Each agent's known mode ids by level, best first within a level. `agent` (Codex Auto review) is its own mode and is not mapped. */
-export const MODE_LEVELS: Readonly<Record<string, readonly (readonly string[])[]>> = {
-  claude: [['plan'], ['default'], ['acceptEdits'], ['bypassPermissions']],
-  // codex-acp 2.6+: read-only / workspace-write / agent / agent-full-access; older: read-only / auto / full-access
-  codex: [['read-only'], [], ['workspace-write', 'auto'], ['agent-full-access', 'full-access']],
-  gemini: [['plan'], ['default'], ['autoEdit'], ['yolo']],
-  // opencode acp: build (the default agent: its tools run by the configured permissions, so it is the edit level) / plan (read-only)
-  opencode: [['plan'], [], ['build'], []],
-};
+export const MODE_LEVELS: Readonly<Record<string, LevelIds>> = Object.fromEntries(
+  AGENT_LIST.filter((a) => a.helperLevels).map((a) => [a.id, a.helperLevels as LevelIds]),
+); // agents/agent_table.ts helperLevels
 
 /**
  * The level of every mode a PARENT chat can be in, by what the chat really does: 3 = it runs shell commands without asking the owner,
@@ -32,20 +28,9 @@ export const MODE_LEVELS: Readonly<Record<string, readonly (readonly string[])[]
  * runs bash without asking: bypass. The other agents' ids come from their docs and are UNCONFIRMED against real runs; where a mode
  * is not listed here the agent asks (copilot, cursor agent, cline act, maki build, kilo, kimi) so the edit level is the true level.
  */
-export const PARENT_LEVELS: Readonly<Record<string, readonly (readonly string[])[]>> = {
-  ...MODE_LEVELS,
-  opencode: [['plan'], [], [], ['build']],
-  qwen: [['plan'], ['default'], ['auto-edit'], ['yolo']],
-  copilot: [['https://agentclientprotocol.com/protocol/session-modes#plan'], [], [], []],
-  cursor: [['plan', 'ask'], [], [], []],
-  goose: [['chat'], ['approve', 'smart_approve'], [], ['auto']],
-  vibe: [['plan'], ['default'], ['accept-edits'], ['auto-approve']],
-  cline: [['plan'], [], [], []],
-  kimi: [[], [], [], []],
-  kilo: [['plan', 'architect', 'ask'], [], [], []],
-  maki: [['plan'], [], [], []],
-  antigravity: [['plan'], ['default'], ['accept-edits'], []],
-};
+export const PARENT_LEVELS: Readonly<Record<string, LevelIds>> = Object.fromEntries(
+  AGENT_LIST.map((a) => [a.id, a.parentLevels]),
+); // agents/agent_table.ts parentLevels
 
 const warned = new Set<string>();
 

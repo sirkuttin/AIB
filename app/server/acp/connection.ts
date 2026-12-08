@@ -26,6 +26,7 @@ import { type AuthMethod } from './rpc_errors.ts';
 import { eventImageSize, MAX_EVENT_IMAGE_BYTES } from './attachments.ts';
 import { WriteTracker } from '../artifacts/artifacts.ts';
 import { claudeBase, isCodexFamily } from '../agents/claude_family.ts';
+import { mcpRouteOf, subagentControlOf } from '../agents/agent_table.ts';
 import { ProcessTree, treeSpawnOptions } from '../platform/process_tree.ts';
 import { INBOX } from '../attention/inbox_rules.ts';
 import type { KeeperRecord } from '../keeper/client.ts';
@@ -666,12 +667,12 @@ export class Connection {
   }
 
   #codexMcp(): boolean {
-    return isCodexFamily(this.provider) && !this.#codexConfigRefused && codexUsable(this.mcpServers).length > 0;
+    return mcpRouteOf(this.provider) === 'codex-config' && !this.#codexConfigRefused && codexUsable(this.mcpServers).length > 0;
   }
 
   /** OpenCode: its servers go in the `mcp` of OPENCODE_CONFIG_CONTENT (opencode_config.ts: a runtime add is lost when it unloads the folder). */
   #openCodeMcp(): boolean {
-    return this.provider === 'opencode' && opencodeUsable(this.mcpServers).length > 0;
+    return mcpRouteOf(this.provider) === 'opencode-config' && opencodeUsable(this.mcpServers).length > 0;
   }
 
   /** What session/new, session/load and session/resume list as `mcpServers`: nothing when the servers are in CODEX_CONFIG. */
@@ -1183,7 +1184,7 @@ export class Connection {
     // Antigravity with subagent isolation: the project is its only workspace (the scratch folder is left out). With more, agy makes a
     // folder per workspace for each subagent and starts the subagent in the copy of the FIRST one (the scratch folder), not in its git
     // worktree (subagents/antigravity.ts). Its writes to the scratch folder still go through AIB's allow rules as permission requests.
-    const onlyProject = this.provider === 'antigravity' && !!this.subagentHooks?.agyDir;
+    const onlyProject = subagentControlOf(this.provider) === 'hooks-key' && !!this.subagentHooks?.agyDir;
     const dirs = [...own, ...(this.scratchDir && !onlyProject ? [this.scratchDir] : []), ...(this.reviewDir && !onlyProject ? [this.reviewDir] : []), ...sub];
     if (!dirs.length || !isDict(this.#sessionCaps()?.additionalDirectories)) return {};
     return { additionalDirectories: [...dirs] };

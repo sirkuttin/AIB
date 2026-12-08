@@ -9,6 +9,7 @@
  */
 import { sharedGuardGlobs } from '../allow/shell_guard.ts';
 import type { McpServer } from './breadth.ts';
+import { mcpRouteOf } from '../agents/agent_table.ts';
 
 export const OPENCODE_CONFIG_ENV = 'OPENCODE_CONFIG_CONTENT';
 
@@ -22,7 +23,7 @@ export function opencodeDenyTaskEnabled(): boolean {
 }
 
 export function isOpenCodeProvider(provider: string): boolean {
-  return provider === 'opencode';
+  return mcpRouteOf(provider) === 'opencode-config'; // agents/agent_table.ts mcpRoute
 }
 
 /** The JSON text for OPENCODE_CONFIG_CONTENT: `current` (an inline config already in the environment) plus the deny rules last. */

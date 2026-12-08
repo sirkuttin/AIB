@@ -6,6 +6,7 @@
  */
 import type { Connection } from '../acp/connection.ts';
 import { baseAgent } from '../agents/claude_family.ts';
+import { factsOf } from '../agents/agent_table.ts';
 import { pathOf } from '../state/paths.ts';
 import { join } from '../platform/ospath.ts';
 import {
@@ -85,7 +86,7 @@ export const toolServersMethods = {
   async $toolServersStep(this: Aib, x: ConnectCtx, prepared: ConnectPrepared | null): Promise<ToolServersLaunch | null> {
     const ts = this.toolServers;
     const agent = baseAgent(x.provider);
-    if (!ts || !['claude', 'codex', 'gemini', 'qwen', 'copilot'].includes(agent)) return null;
+    if (!ts || !factsOf(agent)?.toolServers.launch) return null; // agents/agent_table.ts toolServers.launch
     try {
       const l = await ts.launch(x.workspace);
       const e = l.effective;
@@ -198,7 +199,7 @@ export const toolServersMethods = {
 
 function agentOfProvider(provider: string): 'claude' | 'codex' | 'gemini' | 'qwen' | 'copilot' | 'antigravity' {
   const base = baseAgent(provider);
-  return (['claude', 'codex', 'gemini', 'qwen', 'copilot', 'antigravity'].includes(base) ? base : 'claude') as 'claude';
+  return (factsOf(base)?.toolServers.discover ? base : 'claude') as 'claude'; // agents/agent_table.ts toolServers.discover
 }
 
 export type ToolServersMethods = typeof toolServersMethods;

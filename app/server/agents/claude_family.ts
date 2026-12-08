@@ -6,10 +6,11 @@
  * No imports: safe to use from any module (the page has its own copy of the id regular expressions in agent-choice.js).
  */
 /** The agents a model server is offered as: `<agent>@<server id>`. */
-export const MODEL_SERVER_AGENTS: readonly string[] = ['claude', 'codex', 'maki', 'qwen'];
+import { baseOfId, MODEL_SERVER_AGENTS as TABLE_MODEL_SERVER_AGENTS, MODEL_SERVER_ID_RE as TABLE_MODEL_SERVER_ID_RE } from './agent_table.ts';
+export const MODEL_SERVER_AGENTS: readonly string[] = TABLE_MODEL_SERVER_AGENTS; // from the agent table
 export const MODEL_SERVER_PREFIX = 'claude@';
 /** <agent>@<server id>; the server id is lower case letters, digits and single dashes (at most 30 characters). */
-export const MODEL_SERVER_ID_RE = /^(claude|codex|maki|qwen)@[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export const MODEL_SERVER_ID_RE = TABLE_MODEL_SERVER_ID_RE;
 
 /** True for a model-server agent entry id (`claude@strata`, `codex@strata`, `maki@strata`, `qwen@strata`). */
 export function isModelServerId(value: unknown): value is string {
@@ -21,7 +22,7 @@ export const isServerEntry = isModelServerId;
 
 /** The agent an id acts like: `claude@strata` is `claude`, `codex@strata` is `codex`; any other id is itself. */
 export function baseAgent(value: string): string {
-  return isModelServerId(value) ? value.slice(0, value.indexOf('@')) : value;
+  return baseOfId(value);
 }
 
 /** True for `claude` and for every `claude@<server id>` entry. */

@@ -30,6 +30,7 @@ import {
   MODEL_SERVER_AGENTS,
 } from "../../app/server/agents/claude_family.ts";
 import { Aib } from "../../app/server/host/aib.ts";
+import { factsOf } from "../../app/server/agents/agent_table.ts";
 import { HistoryStore } from "../../app/server/history/store.ts";
 import {
   resetStoredIndex,
@@ -430,7 +431,6 @@ function shellShapeReads(agent: string): boolean {
   return readRequest(params, ctx).kind === "shell";
 }
 
-const WSL_ROUTES = read(SERVER("web/wsl_routes.ts"));
 const GUARD_FILES = {
   signin: read(SERVER("agents/signin.ts")),
   beta: read(SERVER("agents/beta_signin.ts")),
@@ -662,9 +662,8 @@ const BEHAVIOURS: Behaviour[] = [
           "OpenCode build mode never asks and its deny rules have no kill-by-name rule",
         );
       }
-      const hooked = ["claude", "codex", "gemini", "qwen", "antigravity"];
       return yes(
-        hooked.includes(base),
+        factsOf(base)?.keeperGuard ?? false, // the keeper's hook list (agent table keeperGuard; agent_table_test.ts checks the Go side)
         "only the permission-request fallback guards this agent: a command it runs without asking is not checked",
       );
     },
@@ -747,12 +746,10 @@ const BEHAVIOURS: Behaviour[] = [
       if (!row || /does not look/i.test(row.note ?? "")) {
         return no("AIB does not look for this agent in a WSL distro");
       }
-      const picker =
-        /WSL_BETA_IDS: readonly string\[\] = \[([^\]]*)\]/.exec(WSL_ROUTES)
-          ?.[1] ?? "";
+      // the picker list reads the agent table (agents/agent_table.ts wsl.picker)
       return yes(
         (BUILTIN_IDS as readonly string[]).includes(base) ||
-          picker.includes(`'${base}'`),
+          (factsOf(base)?.wsl.picker ?? false),
         "found in a distro by AIB but not offered in the WSL agent list",
       );
     },

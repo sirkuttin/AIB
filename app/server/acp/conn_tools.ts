@@ -3,7 +3,7 @@
  * Moved out of connection.ts (no change).
  */
 import { killVerified } from '../platform/kill_verified.ts';
-import { baseAgent } from '../agents/claude_family.ts';
+import { mcpRouteOf } from '../agents/agent_table.ts';
 import { type Descendant, descendants, refreshDescendants } from '../platform/descendants.ts';
 import { refreshWslDescendants, wslDescendants, wslKillVerified } from '../wsl/procs.ts';
 import { clip, isDict, isStr, pyStrip } from '../core/py.ts';
@@ -286,7 +286,7 @@ export const toolMethods = {
         main,
         turn: this.promptSeq,
         parent: isStr(parent) ? parent : null,
-        mcp: mcpOf(get(update, 'rawInput')) ?? (baseAgent(this.provider) === 'copilot' ? copilotMcpOf(update) : null),
+        mcp: mcpOf(get(update, 'rawInput')) ?? (mcpRouteOf(this.provider) === 'copilot-file' ? copilotMcpOf(update) : null),
         echo: !main || isStr(parent) ? toolEcho(update) : null,
       };
       this.$tools.set(id, seen);

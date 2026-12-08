@@ -4,6 +4,7 @@
  */
 import { Connection, errorText, skipPrepareUnderTest } from '../acp/connection.ts';
 import { isClaudeFamily } from '../agents/claude_family.ts';
+import { subagentControlOf } from '../agents/agent_table.ts';
 import * as artifactKeys from '../artifacts/keys.ts';
 import { FORWARD_FILE } from '../artifacts/mcp_http.ts';
 import { hookForwarderAppendsSharedRule, hookForwarderOf, hookForwarderTagsShells, keyForForwarder } from '../keeper/client.ts';
@@ -153,7 +154,7 @@ export const claudeSetupMethods = {
     if (event.startsWith('qwen-')) return await this.$qwenHookCall(event, conversation, body);
     if (event.startsWith('agy-')) return await this.$agyHookCall(event, conversation, body);
     if (event === 'gemini-before-tool') { // a Gemini chat's only (GeminiSubagents answers 503 for any other chat)
-      if (this.connections.get(conversation)?.provider !== 'gemini' || !this.geminiSubagents) {
+      if (subagentControlOf(this.connections.get(conversation)?.provider ?? '') !== 'fence' || !this.geminiSubagents) {
         return { status: 503, body: 'This chat is not open in AIB', type: 'text/plain' };
       }
       return await this.geminiSubagents.beforeTool(conversation, body);

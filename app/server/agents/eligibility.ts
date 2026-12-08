@@ -5,6 +5,8 @@
  * skipped. An agent can start a chat when it is on, found (installed), and not "Needs sign-in" ("Not checked" counts as ready).
  * The server refuses a phone's new chat with an agent that cannot.
  */
+import { AGENT_LIST, MODEL_SERVER_AGENTS } from './agent_table.ts';
+
 type Json = Record<string, unknown>;
 
 export const BUILTIN_AGENTS: readonly { id: string; name: string }[] = [
@@ -12,21 +14,8 @@ export const BUILTIN_AGENTS: readonly { id: string; name: string }[] = [
   { id: 'codex', name: 'Codex' },
 ];
 /** agent-choice.js BETA_IDS. */
-export const BETA_IDS: readonly string[] = [
-  'copilot',
-  'opencode',
-  'gemini',
-  'qwen',
-  'cursor',
-  'goose',
-  'vibe',
-  'cline',
-  'kimi',
-  'kilo',
-  'maki',
-  'antigravity',
-];
-const CUSTOM_ID = /^(?:custom-|(?:claude|codex|maki|qwen)@)[a-z0-9]+(?:-[a-z0-9]+)*$/; // user-added agents and model servers (<agent>@<slug>)
+export const BETA_IDS: readonly string[] = AGENT_LIST.filter((a) => a.kind === 'beta').map((a) => a.id); // agents/agent_table.ts
+const CUSTOM_ID = new RegExp(`^(?:custom-|(?:${MODEL_SERVER_AGENTS.join('|')})@)[a-z0-9]+(?:-[a-z0-9]+)*$`); // user-added agents and model servers (<agent>@<slug>)
 
 export type Reason = '' | 'Not installed' | 'Needs sign-in' | 'Turned off in Settings' | 'Not answering';
 

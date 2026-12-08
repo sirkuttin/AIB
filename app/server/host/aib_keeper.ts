@@ -4,13 +4,11 @@
  */
 import { Connection, type ConnectionOptions, type ContinueStore, errorText, MAX_EVENTS } from '../acp/connection.ts';
 import type { McpServer } from '../acp/breadth.ts';
-import { isClaudeFamily, isCodexFamily, isQwenFamily } from '../agents/claude_family.ts';
+import { factsOf } from '../agents/agent_table.ts';
 import { FORWARD_FILE, ownForwardFile, ownTunnelEntry } from '../artifacts/mcp_http.ts';
 import { WSL_TOOL_GROUPS } from '../artifacts/mcp.ts';
 import * as qwenSub from '../subagents/qwen.ts';
 import * as gemini from '../subagents/gemini.ts';
-import { isAntigravity } from '../subagents/antigravity.ts';
-import * as nativeOff from '../subagents/native_off.ts';
 import * as copilotMcp from '../agents/copilot_mcp.ts';
 import { type ChannelInfo, type KeeperClient, KeeperError, missingFeatures } from '../keeper/client.ts';
 import { KeeperLink, noteKeeperTakeoverProblem } from '../keeper/link.ts';
@@ -489,8 +487,8 @@ export const keeperMethods = {
     c.adopted = true;
     if (isDict(note.worktree)) c.worktree = { branch: String(note.worktree.branch ?? ''), base: String(note.worktree.base ?? '') };
     c.projectRoot = isStr(note.projectRoot) && note.projectRoot ? note.projectRoot : cwd;
-    if (isClaudeFamily(provider) || isCodexFamily(provider) || isQwenFamily(provider) || isAntigravity(provider) || nativeOff.nativeOffAgent(provider)) c.subagentHooks = hooksFromNote(note.subagentHooks); // as the chat started (should-fix 6)
-    if (provider === 'gemini' && this.hasStateDir && this.worktrees) { // its fence and redirect as launched (subagents/gemini.ts)
+    if (factsOf(provider)?.restoresHooks) c.subagentHooks = hooksFromNote(note.subagentHooks); // as the chat started (should-fix 6)
+    if (factsOf(provider)?.subagents === 'fence' && this.hasStateDir && this.worktrees) { // its fence and redirect as launched (subagents/gemini.ts)
       c.geminiSubagents = gemini.restore(this.stateDir, this.worktrees.registry.root, c.id, c.projectRoot || cwd);
     }
     this.$wire(c);
@@ -516,7 +514,7 @@ export const keeperMethods = {
     } catch { /* read-only (rebuildError says why) or the keeper went away */ }
     // subagent worktrees P3: a subagent that ended while AIB was down (its SubagentStop hook failed open) is settled from the replayed
     // stream, so it never stays "running"
-    if (isClaudeFamily(provider) && this.subagents) {
+    if (factsOf(provider)?.settlesEndedSubagents && this.subagents) {
       await this.subagents.reconcileEnded(c.id, c.endedSubagents()).catch((error) => log.exception(error, 'Subagent take-over check failed'));
     }
     rebuildPhases(timer, c.rebuildTimes);

@@ -7,6 +7,7 @@
  * off, every Claude row is skipped and a main agent naming Claude is refused.
  */
 import { baseAgent } from '../agents/claude_family.ts';
+import { AGENT_LIST } from '../agents/agent_table.ts';
 
 export interface Rule {
   job: string;
@@ -32,13 +33,9 @@ export const JOBS: readonly string[] = DEFAULT_RULES.map((r) => r.job);
  * outside still ask. The first one the agent's live mode list offers is used (older and newer adapters name it differently); none
  * offered means the helper is refused, never a broader mode. A provider not listed here cannot be a helper.
  */
-export const WORKSPACE_MODE: Readonly<Record<string, readonly string[]>> = {
-  claude: ['acceptEdits'], // claude-agent-acp
-  // codex-acp 2.6+: read-only / workspace-write / agent (Auto review) / agent-full-access; older: read-only / auto / full-access
-  codex: ['workspace-write', 'auto'],
-  gemini: ['autoEdit'], // gemini --experimental-acp: default / autoEdit / yolo
-  opencode: ['build'], // opencode acp offers its agents as the mode option: build (tools by its configured permissions) / plan (read-only)
-};
+export const WORKSPACE_MODE: Readonly<Record<string, readonly string[]>> = Object.fromEntries(
+  AGENT_LIST.filter((a) => a.workspaceModes.length).map((a) => [a.id, a.workspaceModes]),
+); // agents/agent_table.ts workspaceModes
 
 /** The edit-in-workspace modes of an agent or of a model-server entry (`claude@strata` works like `claude`), best first; [] when AIB knows none. */
 export const workspaceModesOf = (provider: string): readonly string[] => WORKSPACE_MODE[baseAgent(provider)] ?? [];

@@ -26,6 +26,7 @@
  * discarded, the web process asks this side to release it (`subagent-release`): worktree, branch and record go, junction-safe.
  */
 import { isClaudeFamily } from '../agents/claude_family.ts';
+import { subagentControlOf } from '../agents/agent_table.ts';
 import { getLogger } from '../core/log.ts';
 import { isDict, pyStr, pyStrip } from '../core/py.ts';
 import { readJsonFile, saveJson } from '../state/json.ts';
@@ -727,7 +728,7 @@ export class SubagentWorktrees {
     const rec = readSubagents(this.stateDir)[id] ?? this.#reapRecords.get(id); // gone (landed and released) in the meantime: it ended, so reap
     this.#reapRecords.delete(id);
     const chat = rec ? this.chat(rec.chat) : null;
-    if (!rec || !chat || !this.reaper || !rec.agentId || chat.provider === 'gemini') return; // Gemini's fence denies subagent shells
+    if (!rec || !chat || !this.reaper || !rec.agentId || subagentControlOf(chat.provider) === 'fence') return; // Gemini's fence denies subagent shells
     if (rec.state !== 'done' && rec.state !== 'stopped') return;
     if ((rec.continuedAt ?? 0) > (rec.doneAt ?? rec.stoppedAt ?? 0)) return;
     // a finished (not stopped) subagent that still has its own background work (a test run, a Monitor) is left alone and looked at

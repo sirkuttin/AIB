@@ -27,7 +27,7 @@
  * pinned in agents/beta_catalog.ts). When the launch command is not one AIB knows how to add the flag to, nothing is turned off: the chat
  * says so and the agent is asked, which is a request and not a guarantee.
  */
-import { baseAgent } from '../agents/claude_family.ts';
+import { factsOf } from '../agents/agent_table.ts';
 
 export type NativeOffAgent = 'maki' | 'copilot';
 
@@ -38,8 +38,7 @@ export const COPILOT_FLAG = `--excluded-tools=${COPILOT_AGENT_TOOLS.join(',')}`;
 
 /** `maki` and `copilot` (and an entry built on them, like `maki@server`); null for every other agent. */
 export function nativeOffAgent(provider: string): NativeOffAgent | null {
-  const base = baseAgent(provider);
-  return base === 'maki' || base === 'copilot' ? base : null;
+  return factsOf(provider)?.nativeOff ?? null; // agents/agent_table.ts nativeOff
 }
 
 /**

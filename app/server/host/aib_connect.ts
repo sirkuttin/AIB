@@ -12,6 +12,7 @@ import * as codexSub from '../subagents/codex.ts';
 import * as gemini from '../subagents/gemini.ts';
 import * as agySub from '../subagents/antigravity.ts';
 import { isAntigravity } from '../subagents/antigravity.ts';
+import { subagentControlOf } from '../agents/agent_table.ts';
 import { isDict, isStr, pyLen, ValueError } from '../core/py.ts';
 import { OwnershipConflict, SessionLease } from '../ownership/ownership.ts';
 import { folderOnlyNote } from '../ownership/probe.ts';
@@ -404,7 +405,7 @@ export const connectMethods = {
     c.subagentWorktree = (toolUseId) => this.subagents?.worktreeOf(c.id, toolUseId) ?? null; // allow-rule parity (design 2.4)
     // a subagent in its own worktree never keeps the chat from being idle for a landing (finished ones land beside a running one)
     c.subagentIsolated = (child) => this.subagents?.isolated(c.id, child) ?? false;
-    if (c.provider === 'gemini' && this.subagents && this.geminiSubagents) { // Gemini subagents start and end in the parent's stream
+    if (subagentControlOf(c.provider) === 'fence' && this.subagents && this.geminiSubagents) { // Gemini subagents start and end in the parent's stream
       const subagents = this.subagents, gem = this.geminiSubagents;
       c.onTurnCancelled = async (conn) => {
         gem.turnOver(conn.id);

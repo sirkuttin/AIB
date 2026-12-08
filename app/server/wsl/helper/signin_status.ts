@@ -13,6 +13,7 @@
  * - anything else: 'unknown' (AIB does not know where they keep a sign-in).
  * A file that cannot be read, is too big or is not the expected JSON is 'unknown'.
  */
+import { AGENT_TABLE, type AgentKey } from '../../agents/agent_table.ts';
 import { isDict } from '../../core/py.ts';
 import { signinReadProblem } from '../../acp/test_auth_guard.ts';
 
@@ -120,9 +121,11 @@ export function signinStatus(ids: string[], env: Record<string, string>, home: s
   return ids.map((id) => {
     if (refused) return { id, state: 'unknown' as const, note: refused };
     try {
-      if (id === 'claude') return claudeStatus(env, home);
-      if (id === 'codex') return codexStatus(env, home);
-      if (id === 'opencode') return opencodeStatus(env, home);
+      if (Object.hasOwn(AGENT_TABLE, id) && AGENT_TABLE[id as AgentKey].wsl.signinStatus) { // agents/agent_table.ts wsl.signinStatus
+        if (id === 'claude') return claudeStatus(env, home);
+        if (id === 'codex') return codexStatus(env, home);
+        if (id === 'opencode') return opencodeStatus(env, home);
+      }
     } catch {
       return { id, state: 'unknown' as const };
     }

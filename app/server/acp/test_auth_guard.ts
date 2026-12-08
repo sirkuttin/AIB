@@ -9,14 +9,17 @@
  * so tests can simulate "dummy key ignored -> sign-in mode" for each provider without starting anything.
  */
 
+import { AGENT_LIST } from '../agents/agent_table.ts';
+
 /** The provider of a launch: the chat's provider id, else a guess from the program name. */
 function providerOf(provider: string, command: string[]): string {
-  const known = ['claude', 'codex', 'gemini', 'antigravity', 'qwen', 'maki', 'copilot', 'opencode'];
+  const known = AGENT_LIST.filter((a) => a.testAuthRank !== null).map((a) => a.id as string); // agents/agent_table.ts testAuthRank
   const p = provider.toLowerCase();
   if (known.includes(p)) return p;
   const text = command.map((c) => String(c).toLowerCase().replace(/\\/g, '/')).join(' ');
   if (/(^|[ /])agy(\.exe)?( |$)/.test(text) || text.includes('antigravity')) return 'antigravity';
-  for (const name of ['claude', 'codex', 'gemini', 'qwen', 'maki', 'copilot', 'opencode']) if (text.includes(name)) return name;
+  const guess = AGENT_LIST.filter((a) => a.testAuthRank !== null && a.testAuthRank >= 0).sort((a, b) => a.testAuthRank! - b.testAuthRank!);
+  for (const { id } of guess) if (text.includes(id)) return id;
   return p || 'unknown';
 }
 

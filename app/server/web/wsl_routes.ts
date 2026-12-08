@@ -59,9 +59,10 @@ import { noMethod } from '../wsl/local_only.ts';
 import { extOf, type FileRead, IMAGE_EXT, LIMITS, PAGE_EXT } from '../worktrees/files.ts';
 import { BUILTIN_IDS } from '../agents/agent_registry.ts';
 import { betaAgent } from '../agents/beta_catalog.ts';
+import { AGENT_LIST } from '../agents/agent_table.ts';
 
 /** The Beta agents the agent list of a distro looks for (the helper's agents.detect knows them). */
-const WSL_BETA_IDS: readonly string[] = ['opencode'];
+const WSL_BETA_IDS: readonly string[] = AGENT_LIST.filter((a) => a.kind === 'beta' && a.wsl.picker).map((a) => a.id); // agents/agent_table.ts wsl.picker
 import { installFacts, lastProgress, wslInstallCall, wslUninstallCall } from '../wsl/agent_install.ts';
 import { distroAgentId, type SettingsStore } from '../state/settings.ts';
 import { wslCodexLimits } from '../host/usage_limits_feed.ts';

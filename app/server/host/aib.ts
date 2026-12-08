@@ -24,7 +24,6 @@ import {
   isClaudeFamily,
   isCodexFamily,
   isModelServerId,
-  isQwenFamily,
   sameAgent,
   serverIdOf,
 } from '../agents/claude_family.ts';
@@ -50,6 +49,7 @@ import { readClaudeSetup } from '../subagents/claude_config.ts';
 import * as codexSub from '../subagents/codex.ts';
 import * as gemini from '../subagents/gemini.ts';
 import { isAntigravity } from '../subagents/antigravity.ts';
+import { hasSubagentHooks, subagentControlOf } from '../agents/agent_table.ts';
 import { ProcessReaper } from '../subagents/reap.ts';
 import { APP_VERSION, TESTS_DIR } from '../core/app.ts';
 import { type KeeperClient } from '../keeper/client.ts';
@@ -789,11 +789,11 @@ export class Aib {
    */
   $subagentChat(id: string): SubagentChat | null {
     const c = this.connections.get(id);
-    if (c && !c.closed && c.provider === 'gemini' && c.geminiSubagents?.subFolder) { // its subagents' worktrees: in its own folder
+    if (c && !c.closed && subagentControlOf(c.provider) === 'fence' && c.geminiSubagents?.subFolder) { // its subagents' worktrees: in its own folder
       const lasting = c.sessionId ? `${c.provider}:${c.sessionId}` : '';
       return { id: c.id, provider: c.provider, lasting, folder: c.cwd, project: c.projectRoot || c.cwd, hooks: null, subFolder: c.geminiSubagents.subFolder };
     }
-    if (!c || c.closed || (!isClaudeFamily(c.provider) && !isCodexFamily(c.provider) && !isQwenFamily(c.provider) && !isAntigravity(c.provider))) return null;
+    if (!c || c.closed || !hasSubagentHooks(c.provider)) return null; // agents/agent_table.ts subagents
     if (c.wsl) { // its distro's helper holds its subagents (SubagentWorktrees.remote); only the facts it needs are named here
       const h = c.subagentHooks;
       if (!h) return null; // a WSL chat without a hooks record was given none (the forwarder fails closed)
@@ -810,7 +810,7 @@ export class Aib {
         ...(isAntigravity(c.provider) && on && h.agyDir ? { agyDir: h.agyDir } : {}),
       };
     }
-    if (!c.subagentHooks && (isCodexFamily(c.provider) || isQwenFamily(c.provider) || isAntigravity(c.provider))) return null; // a Codex, Qwen or Antigravity chat without a hooks record was given none
+    if (!c.subagentHooks && hasSubagentHooks(c.provider) && !isClaudeFamily(c.provider)) return null; // a Codex, Qwen or Antigravity chat without a hooks record was given none
     if (!c.subagentHooks) {
       // a chat taken over from a keeper note older than the hooks record (newer notes carry it: hooksFromNote)
       const setup = readClaudeSetup(c.projectRoot || c.cwd, Deno.env.toObject());
@@ -993,7 +993,7 @@ export class Aib {
    * deny (a take-over rebuild comes here too); said once per chat, remembered in served-tools.json.
    */
   tellOpenCodeSubagentsOff(c: Connection): void {
-    if (c.provider !== 'opencode' || !c.deniesNativeTask() || this.served?.wasTold(c.id, OPENCODE_NOTE_KEY)) return;
+    if (subagentControlOf(c.provider) !== 'deny' || !c.deniesNativeTask() || this.served?.wasTold(c.id, OPENCODE_NOTE_KEY)) return;
     this.addPromptContext(c, OPENCODE_SUBAGENTS_OFF_NOTE);
   }
 

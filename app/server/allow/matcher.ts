@@ -5,6 +5,7 @@
  */
 import { basename, isAbsolute, relative, resolve } from 'node:path';
 import { isClaudeFamily, isCodexFamily } from '../agents/claude_family.ts';
+import { requestShapeOf } from '../agents/agent_table.ts';
 import {
   batArgProblem,
   downloadAndRun,
@@ -148,7 +149,8 @@ export function readRequest(params: unknown, ctx: MatchContext): Request {
   const locations = (Array.isArray(call.locations) ? call.locations : []).map((l) => (isDict(l) && isStr(l.path) ? l.path : '')).filter(
     Boolean,
   );
-  if (isClaudeFamily(ctx.provider) || tool) {
+  const shape = requestShapeOf(ctx.provider); // agents/agent_table.ts requestShape
+  if (shape === 'claude' || tool) {
     if (tool === 'Bash' || tool === 'PowerShell') {
       if (!isStr(raw.command)) return { kind: 'unknown', reason: 'no command' };
       if (tool === 'PowerShell' && ctx.linux) return { kind: 'unknown', reason: 'PowerShell in a WSL chat has no rules' };
@@ -171,8 +173,8 @@ export function readRequest(params: unknown, ctx: MatchContext): Request {
     return { kind: 'unknown', reason: tool ? `${tool} requests have no rules yet` : 'unknown tool' };
   }
   // Gemini CLI and Antigravity CLI: shapes recorded from the real programs (work/deno/gemini_acp_permission_shapes.json, antigravity_...)
-  if (ctx.provider === 'gemini') return geminiRequest(call, locations, options, ctx);
-  if (ctx.provider === 'antigravity') return antigravityRequest(call, raw, locations, ctx);
+  if (shape === 'gemini') return geminiRequest(call, locations, options, ctx);
+  if (shape === 'antigravity') return antigravityRequest(call, raw, locations, ctx);
   const invocation = isDict(raw.invocation) ? raw.invocation : raw;
   if (isStr(invocation.server) && isStr(invocation.tool)) {
     return { kind: 'mcp', server: invocation.server, tool: invocation.tool, action: actionOf(isDict(invocation.arguments) ? invocation.arguments : {}) };
@@ -199,7 +201,7 @@ export function readRequest(params: unknown, ctx: MatchContext): Request {
     return paths.length ? { kind: 'edit', paths } : { kind: 'unknown', reason: 'no file path' };
   }
   if (call.kind === 'fetch' && isStr(raw.url)) return fetchOf(raw.url);
-  if (isCodexFamily(ctx.provider) && call.kind === 'execute') {
+  if (shape === 'codex' && call.kind === 'execute') {
     const escalation = raw.additionalPermissions !== undefined && raw.additionalPermissions !== null
       ? 'asks for more permissions'
       : isStr(raw.url) || isDict(raw.network)

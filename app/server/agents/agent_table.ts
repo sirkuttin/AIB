@@ -1,0 +1,462 @@
+/**
+ * THE agent table: one entry per catalog agent (the built-ins and every Beta agent) holding every per-agent fact that used to be
+ * spread over about fourteen separate lists. Every list reads from here; a new agent is one entry here (plus its catalog row), and
+ * agent_table_test.ts fails when an entry is missing or has a field left out. There are no optional fields and no defaults: a fact
+ * that does not apply to an agent is written down as `null`, `false` or `[]` on purpose.
+ *
+ * No imports: a leaf module, read by claude_family.ts, swarm/, allow/, acp/, host/, wsl/ and toolservers/.
+ *
+ * Levels (helperLevels, parentLevels): the mode ids of each permission level, best first within a level:
+ *   0 plan / read-only   1 ask (default)   2 edit inside the folder   3 bypass (full access)
+ *
+ * Facts that are code and not data stay in code (the per-agent rule bodies of the test auth guard, the connect-time hook functions,
+ * the Go keeper's hook list); agent_table_test.ts checks that those agree with the table.
+ */
+
+export type AgentKey =
+  | 'claude'
+  | 'codex'
+  | 'copilot'
+  | 'opencode'
+  | 'gemini'
+  | 'qwen'
+  | 'cursor'
+  | 'goose'
+  | 'vibe'
+  | 'cline'
+  | 'kimi'
+  | 'kilo'
+  | 'maki'
+  | 'antigravity';
+
+export type LevelIds = readonly [readonly string[], readonly string[], readonly string[], readonly string[]];
+export type ApiKind = 'anthropic' | 'responses' | 'chat';
+export type ToolServerReach = 'enforced' | 'partial' | 'none';
+
+/** What AIB does about the agent's own subagents. */
+export type SubagentControl =
+  | 'hooks' // hooks with worktree rules and landing (Claude, Codex, Qwen)
+  | 'hooks-key' // Antigravity: hooks only with an API key saved (its own --gemini-dir)
+  | 'fence' // Gemini: the admin-policy fence and redirect
+  | 'deny' // OpenCode: its task tool denied in the inline config
+  | 'off-flag' // Maki, Copilot: turned off by a launch flag
+  | 'none'; // nothing (a gap: the parity ledger lists it)
+
+/** How AIB's own tool server reaches the agent. */
+export type McpRoute = 'acp' | 'codex-config' | 'opencode-config' | 'copilot-file';
+
+/** The permission request shapes AIB's allow rules can read (allow/matcher.ts readRequest); 'generic' is the ACP common shape only. */
+export type RequestShape = 'claude' | 'codex' | 'gemini' | 'antigravity' | 'generic';
+
+export interface AgentFacts {
+  readonly id: AgentKey;
+  readonly kind: 'builtin' | 'beta';
+  /** Helper mode table (swarm/levels.ts MODE_LEVELS); null: AIB knows no helper modes. */
+  readonly helperLevels: LevelIds | null;
+  /** The level of every mode a PARENT chat can be in (swarm/levels.ts PARENT_LEVELS). */
+  readonly parentLevels: LevelIds;
+  /** The mode ids that edit inside the workspace, most wanted first (swarm/rules.ts); [] cannot be a helper. */
+  readonly workspaceModes: readonly string[];
+  readonly subagents: SubagentControl;
+  /** `maki` / `copilot`: the launch flag that turns subagents off (subagents/native_off.ts); null for the others. */
+  readonly nativeOff: 'maki' | 'copilot' | null;
+  /** Take-over restores the chat's subagent hooks record (host/aib_keeper.ts). */
+  readonly restoresHooks: boolean;
+  /** Take-over settles subagents that ended while AIB was down (host/aib_keeper.ts). */
+  readonly settlesEndedSubagents: boolean;
+  /** The agent's subagent setup runs in a WSL distro (wsl/helper subagent.setup). */
+  readonly wslSubagents: boolean;
+  readonly mcpRoute: McpRoute;
+  readonly requestShape: RequestShape;
+  /** The keeper's hook forwarder guards this agent's shell commands (keeper/hookforward.go, hookforward_agy.go). */
+  readonly keeperGuard: boolean;
+  /** Position in the test auth guard's program-name guess (acp/test_auth_guard.ts); null: no rule, a real launch is refused. */
+  readonly testAuthRank: number | null;
+  /** Which sign-in probe checks the agent: agents/signin.ts (builtin) or agents/beta_signin.ts (beta). */
+  readonly signinProbe: 'builtin' | 'beta';
+  /** The WSL helper: finds the agent in a distro, offers it in the WSL agent list (Beta only), reads its sign-in. */
+  readonly wsl: { readonly detect: boolean; readonly picker: boolean; readonly signinStatus: boolean };
+  /** Per-project tool servers: launch args/env are built for the chat; the agent's own config is read; the card line (null: no line). */
+  readonly toolServers: {
+    readonly launch: boolean;
+    readonly discover: boolean;
+    readonly reach: { readonly rank: number; readonly name: string; readonly level: ToolServerReach; readonly text: string } | null;
+  };
+  /** Has an entry in the connect-time hook map (host/aib_connect_hooks.ts CONNECT_HOOKS). */
+  readonly connectHook: boolean;
+  /** Can take a model server ("Use with"): makes `<id>@<server>` entries; null otherwise. */
+  readonly modelServer: { readonly label: string; readonly kinds: readonly ApiKind[] } | null;
+  /** Has an official source of limit data (state/usage_limits.ts); other agents show no chip. */
+  readonly limits: boolean;
+}
+
+const E: readonly string[] = [];
+const SIMPLE_TEXT = 'servers and single tools';
+
+export const AGENT_TABLE = {
+  claude: {
+    id: 'claude',
+    kind: 'builtin',
+    helperLevels: [['plan'], ['default'], ['acceptEdits'], ['bypassPermissions']],
+    parentLevels: [['plan'], ['default'], ['acceptEdits'], ['bypassPermissions']],
+    workspaceModes: ['acceptEdits'], // claude-agent-acp
+    subagents: 'hooks',
+    nativeOff: null,
+    restoresHooks: true,
+    settlesEndedSubagents: true,
+    wslSubagents: true,
+    mcpRoute: 'acp',
+    requestShape: 'claude',
+    keeperGuard: true,
+    testAuthRank: 0,
+    signinProbe: 'builtin',
+    wsl: { detect: true, picker: false, signinStatus: true },
+    toolServers: { launch: true, discover: true, reach: { rank: 0, name: 'Claude Code', level: 'enforced', text: SIMPLE_TEXT } },
+    connectHook: true,
+    modelServer: { label: 'Claude Code', kinds: ['anthropic'] },
+    limits: true,
+  },
+  codex: {
+    id: 'codex',
+    kind: 'builtin',
+    // codex-acp 2.6+: read-only / workspace-write / agent / agent-full-access; older: read-only / auto / full-access
+    helperLevels: [['read-only'], E, ['workspace-write', 'auto'], ['agent-full-access', 'full-access']],
+    parentLevels: [['read-only'], E, ['workspace-write', 'auto'], ['agent-full-access', 'full-access']],
+    workspaceModes: ['workspace-write', 'auto'],
+    subagents: 'hooks',
+    nativeOff: null,
+    restoresHooks: true,
+    settlesEndedSubagents: false,
+    wslSubagents: true,
+    mcpRoute: 'codex-config',
+    requestShape: 'codex',
+    keeperGuard: true,
+    testAuthRank: 1,
+    signinProbe: 'builtin',
+    wsl: { detect: true, picker: false, signinStatus: true },
+    toolServers: { launch: true, discover: true, reach: { rank: 1, name: 'Codex', level: 'enforced', text: SIMPLE_TEXT } },
+    connectHook: true,
+    modelServer: { label: 'Codex', kinds: ['responses', 'chat'] },
+    limits: true,
+  },
+  copilot: {
+    id: 'copilot',
+    kind: 'beta',
+    helperLevels: null,
+    parentLevels: [['https://agentclientprotocol.com/protocol/session-modes#plan'], E, E, E],
+    workspaceModes: E,
+    subagents: 'off-flag',
+    nativeOff: 'copilot',
+    restoresHooks: true,
+    settlesEndedSubagents: false,
+    wslSubagents: false,
+    mcpRoute: 'copilot-file',
+    requestShape: 'generic',
+    keeperGuard: false,
+    testAuthRank: 5,
+    signinProbe: 'beta',
+    wsl: { detect: false, picker: false, signinStatus: false },
+    toolServers: { launch: true, discover: true, reach: { rank: 4, name: 'GitHub Copilot CLI', level: 'enforced', text: SIMPLE_TEXT } },
+    connectHook: true,
+    modelServer: null,
+    limits: false,
+  },
+  opencode: {
+    id: 'opencode',
+    kind: 'beta',
+    // opencode acp: build (the default agent: its tools run by the configured permissions, so it is the edit level) / plan (read-only)
+    helperLevels: [['plan'], E, ['build'], E],
+    // OpenCode build: AIB's config only adds deny rules and OpenCode's default permission is allow, so build runs bash without asking
+    parentLevels: [['plan'], E, E, ['build']],
+    workspaceModes: ['build'],
+    subagents: 'deny',
+    nativeOff: null,
+    restoresHooks: false,
+    settlesEndedSubagents: false,
+    wslSubagents: false,
+    mcpRoute: 'opencode-config',
+    requestShape: 'generic',
+    keeperGuard: false,
+    testAuthRank: 6,
+    signinProbe: 'beta',
+    wsl: { detect: true, picker: true, signinStatus: true },
+    toolServers: { launch: false, discover: false, reach: null },
+    connectHook: true,
+    modelServer: null,
+    limits: false,
+  },
+  gemini: {
+    id: 'gemini',
+    kind: 'beta',
+    helperLevels: [['plan'], ['default'], ['autoEdit'], ['yolo']],
+    parentLevels: [['plan'], ['default'], ['autoEdit'], ['yolo']],
+    workspaceModes: ['autoEdit'], // gemini --experimental-acp: default / autoEdit / yolo
+    subagents: 'fence',
+    nativeOff: null,
+    restoresHooks: false,
+    settlesEndedSubagents: false,
+    wslSubagents: false,
+    mcpRoute: 'acp',
+    requestShape: 'gemini',
+    keeperGuard: true,
+    testAuthRank: 2,
+    signinProbe: 'beta',
+    wsl: { detect: false, picker: false, signinStatus: false },
+    toolServers: { launch: true, discover: true, reach: { rank: 2, name: 'Gemini CLI', level: 'enforced', text: SIMPLE_TEXT } },
+    connectHook: true,
+    modelServer: null,
+    limits: false,
+  },
+  qwen: {
+    id: 'qwen',
+    kind: 'beta',
+    helperLevels: null,
+    parentLevels: [['plan'], ['default'], ['auto-edit'], ['yolo']],
+    workspaceModes: E,
+    subagents: 'hooks',
+    nativeOff: null,
+    restoresHooks: true,
+    settlesEndedSubagents: false,
+    wslSubagents: true,
+    mcpRoute: 'acp',
+    requestShape: 'generic',
+    keeperGuard: true,
+    testAuthRank: 3,
+    signinProbe: 'beta',
+    wsl: { detect: false, picker: false, signinStatus: false },
+    toolServers: { launch: true, discover: true, reach: { rank: 3, name: 'Qwen Code', level: 'enforced', text: SIMPLE_TEXT } },
+    connectHook: true,
+    modelServer: { label: 'Qwen Code', kinds: ['chat'] },
+    limits: true,
+  },
+  cursor: {
+    id: 'cursor',
+    kind: 'beta',
+    helperLevels: null,
+    parentLevels: [['plan', 'ask'], E, E, E],
+    workspaceModes: E,
+    subagents: 'none',
+    nativeOff: null,
+    restoresHooks: false,
+    settlesEndedSubagents: false,
+    wslSubagents: false,
+    mcpRoute: 'acp',
+    requestShape: 'generic',
+    keeperGuard: false,
+    testAuthRank: null,
+    signinProbe: 'beta',
+    wsl: { detect: false, picker: false, signinStatus: false },
+    toolServers: { launch: false, discover: false, reach: null },
+    connectHook: false,
+    modelServer: null,
+    limits: false,
+  },
+  goose: {
+    id: 'goose',
+    kind: 'beta',
+    helperLevels: null,
+    parentLevels: [['chat'], ['approve', 'smart_approve'], E, ['auto']],
+    workspaceModes: E,
+    subagents: 'none',
+    nativeOff: null,
+    restoresHooks: false,
+    settlesEndedSubagents: false,
+    wslSubagents: false,
+    mcpRoute: 'acp',
+    requestShape: 'generic',
+    keeperGuard: false,
+    testAuthRank: null,
+    signinProbe: 'beta',
+    wsl: { detect: false, picker: false, signinStatus: false },
+    toolServers: { launch: false, discover: false, reach: null },
+    connectHook: false,
+    modelServer: null,
+    limits: false,
+  },
+  vibe: {
+    id: 'vibe',
+    kind: 'beta',
+    helperLevels: null,
+    parentLevels: [['plan'], ['default'], ['accept-edits'], ['auto-approve']],
+    workspaceModes: E,
+    subagents: 'none',
+    nativeOff: null,
+    restoresHooks: false,
+    settlesEndedSubagents: false,
+    wslSubagents: false,
+    mcpRoute: 'acp',
+    requestShape: 'generic',
+    keeperGuard: false,
+    testAuthRank: null,
+    signinProbe: 'beta',
+    wsl: { detect: false, picker: false, signinStatus: false },
+    toolServers: { launch: false, discover: false, reach: null },
+    connectHook: false,
+    modelServer: null,
+    limits: true,
+  },
+  cline: {
+    id: 'cline',
+    kind: 'beta',
+    helperLevels: null,
+    parentLevels: [['plan'], E, E, E],
+    workspaceModes: E,
+    subagents: 'none',
+    nativeOff: null,
+    restoresHooks: false,
+    settlesEndedSubagents: false,
+    wslSubagents: false,
+    mcpRoute: 'acp',
+    requestShape: 'generic',
+    keeperGuard: false,
+    testAuthRank: null,
+    signinProbe: 'beta',
+    wsl: { detect: false, picker: false, signinStatus: false },
+    toolServers: { launch: false, discover: false, reach: null },
+    connectHook: false,
+    modelServer: null,
+    limits: false,
+  },
+  kimi: {
+    id: 'kimi',
+    kind: 'beta',
+    helperLevels: null,
+    parentLevels: [E, E, E, E],
+    workspaceModes: E,
+    subagents: 'none',
+    nativeOff: null,
+    restoresHooks: false,
+    settlesEndedSubagents: false,
+    wslSubagents: false,
+    mcpRoute: 'acp',
+    requestShape: 'generic',
+    keeperGuard: false,
+    testAuthRank: null,
+    signinProbe: 'beta',
+    wsl: { detect: false, picker: false, signinStatus: false },
+    toolServers: { launch: false, discover: false, reach: null },
+    connectHook: false,
+    modelServer: null,
+    limits: false,
+  },
+  kilo: {
+    id: 'kilo',
+    kind: 'beta',
+    helperLevels: null,
+    parentLevels: [['plan', 'architect', 'ask'], E, E, E],
+    workspaceModes: E,
+    subagents: 'none',
+    nativeOff: null,
+    restoresHooks: false,
+    settlesEndedSubagents: false,
+    wslSubagents: false,
+    mcpRoute: 'acp',
+    requestShape: 'generic',
+    keeperGuard: false,
+    testAuthRank: null,
+    signinProbe: 'beta',
+    wsl: { detect: false, picker: false, signinStatus: false },
+    toolServers: { launch: false, discover: false, reach: null },
+    connectHook: false,
+    modelServer: null,
+    limits: false,
+  },
+  maki: {
+    id: 'maki',
+    kind: 'beta',
+    helperLevels: null,
+    parentLevels: [['plan'], E, E, E],
+    workspaceModes: E,
+    subagents: 'off-flag',
+    nativeOff: 'maki',
+    restoresHooks: true,
+    settlesEndedSubagents: false,
+    wslSubagents: false,
+    mcpRoute: 'acp',
+    requestShape: 'generic',
+    keeperGuard: false,
+    testAuthRank: 4,
+    signinProbe: 'beta',
+    wsl: { detect: false, picker: false, signinStatus: false },
+    toolServers: {
+      launch: false,
+      discover: false,
+      reach: {
+        rank: 6,
+        name: 'Maki',
+        level: 'none',
+        text: "can't follow it: it starts every server in its own settings. AIB's tools are the only ones AIB controls",
+      },
+    },
+    connectHook: true,
+    modelServer: { label: 'Maki', kinds: ['anthropic'] },
+    limits: false,
+  },
+  antigravity: {
+    id: 'antigravity',
+    kind: 'beta',
+    helperLevels: null,
+    parentLevels: [['plan'], ['default'], ['accept-edits'], E],
+    workspaceModes: E,
+    subagents: 'hooks-key',
+    nativeOff: null,
+    restoresHooks: true,
+    settlesEndedSubagents: false,
+    wslSubagents: true,
+    mcpRoute: 'acp',
+    requestShape: 'antigravity',
+    keeperGuard: true,
+    testAuthRank: -1, // matched by its own program-name test before the list
+    signinProbe: 'beta',
+    wsl: { detect: true, picker: false, signinStatus: false },
+    toolServers: {
+      launch: false,
+      discover: true,
+      reach: {
+        rank: 5,
+        name: 'Antigravity',
+        level: 'partial',
+        text:
+          "with an API key AIB starts it in its own settings folder, so your servers are not loaded at all. Signed in with Google it uses your own settings and its servers still start: AIB can't change that",
+      },
+    },
+    connectHook: true,
+    modelServer: null,
+    limits: false,
+  },
+} as const satisfies Record<AgentKey, AgentFacts>;
+
+/** Every catalog agent, in the order New chat lists them (built-ins first, then the Beta agents). */
+export const AGENT_KEYS: readonly AgentKey[] = Object.keys(AGENT_TABLE) as AgentKey[];
+export const AGENT_LIST: readonly AgentFacts[] = AGENT_KEYS.map((k) => AGENT_TABLE[k]);
+
+// ---- model-server entries (`claude@strata`): the agents that take one, and the id shape ------------------------------------------
+export const MODEL_SERVER_AGENTS: readonly string[] = AGENT_LIST.filter((a) => a.modelServer).map((a) => a.id).sort(); // alphabetical: the order the lists always had
+/** <agent>@<server id>; the server id is lower case letters, digits and single dashes (at most 30 characters). */
+export const MODEL_SERVER_ID_RE = new RegExp(`^(${MODEL_SERVER_AGENTS.join('|')})@[a-z0-9]+(?:-[a-z0-9]+)*$`);
+
+/** The agent an id acts like: `claude@strata` is `claude`; any other id is itself. */
+export function baseOfId(value: string): string {
+  return value.length <= 48 && MODEL_SERVER_ID_RE.test(value) ? value.slice(0, value.indexOf('@')) : value;
+}
+
+/** The table entry of an agent id or a model-server entry id (`qwen@strata` takes qwen's); null for custom-* and unknown ids. */
+export function factsOf(provider: string): AgentFacts | null {
+  const base = baseOfId(provider);
+  return Object.hasOwn(AGENT_TABLE, base) ? AGENT_TABLE[base as AgentKey] : null;
+}
+
+/** What AIB's allow rules can read of this agent's permission requests ('generic' for custom-* and every agent with no recorded shape). */
+export const requestShapeOf = (provider: string): RequestShape => factsOf(provider)?.requestShape ?? 'generic';
+
+/** The agent's chats run with subagent hooks (worktree rules + landing): Claude, Codex, Qwen, Antigravity (the last only with a key). */
+export const hasSubagentHooks = (provider: string): boolean => {
+  const control = factsOf(provider)?.subagents;
+  return control === 'hooks' || control === 'hooks-key';
+};
+
+/** What AIB does about this agent's own subagents ('none' for custom-* and unknown ids). */
+export const subagentControlOf = (provider: string): SubagentControl => factsOf(provider)?.subagents ?? 'none';
+
+/** How AIB's own tool server reaches this agent ('acp' for custom-* and unknown ids: session/new mcpServers). */
+export const mcpRouteOf = (provider: string): McpRoute => factsOf(provider)?.mcpRoute ?? 'acp';

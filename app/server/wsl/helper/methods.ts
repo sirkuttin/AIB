@@ -12,6 +12,7 @@ import * as osp from '../../platform/ospath.ts';
 import { isFile, which } from '../../platform/pypath.ts';
 import { resolveBeta } from '../../agents/beta_agents.ts';
 import { betaAgent } from '../../agents/beta_catalog.ts';
+import { AGENT_TABLE, type AgentKey } from '../../agents/agent_table.ts';
 import { branchEntries, type ChangesResult, commitExists, getChanges, getCounts, getFileDiff, locate } from '../../worktrees/changes.ts';
 import * as files from '../../worktrees/files.ts';
 import * as outside from '../../worktrees/outside_files.ts';
@@ -305,7 +306,9 @@ function phaseOne(ctx: HelperContext): Handlers {
       for (const id of ids as string[]) {
         // AIB's own install (<root>/agents/<id>/<version>, newest complete one) first, then one the user installed
         const stateDir = ctx.root ?? null;
-        if (id === 'claude') agents.push(await agentRow(id, await resolveClaude({ stateDir })));
+        if (!Object.hasOwn(AGENT_TABLE, id) || !AGENT_TABLE[id as AgentKey].wsl.detect) { // agents/agent_table.ts wsl.detect
+          agents.push({ id, found: false, note: 'AIB does not look for this agent in WSL yet' });
+        } else if (id === 'claude') agents.push(await agentRow(id, await resolveClaude({ stateDir })));
         else if (id === 'codex') agents.push(await agentRow(id, await resolveCodex({ stateDir })));
         else if (id === 'antigravity') agents.push(await agentRow(id, await resolveAntigravity(stateDir, await ctx.env())));
         else if (id === 'opencode') agents.push(await agentRow(id, await resolveBeta(id, { stateDir, env: (await ctx.env()).env, windows: false })));

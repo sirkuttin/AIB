@@ -13,6 +13,7 @@
  */
 import type { Effective } from './store.ts';
 import type { AgentId, FoundServer } from './discover.ts';
+import { AGENT_TABLE, AGENT_LIST, type AgentKey } from '../agents/agent_table.ts';
 
 type Json = Record<string, unknown>;
 
@@ -28,26 +29,8 @@ export interface AgentReach {
   /** What it follows: servers, single tools. */
   text: string;
 }
-export const REACH: AgentReach[] = [
-  { agent: 'claude', name: 'Claude Code', reach: 'enforced', text: 'servers and single tools' },
-  { agent: 'codex', name: 'Codex', reach: 'enforced', text: 'servers and single tools' },
-  { agent: 'gemini', name: 'Gemini CLI', reach: 'enforced', text: 'servers and single tools' },
-  { agent: 'qwen', name: 'Qwen Code', reach: 'enforced', text: 'servers and single tools' },
-  { agent: 'copilot', name: 'GitHub Copilot CLI', reach: 'enforced', text: 'servers and single tools' },
-  {
-    agent: 'antigravity',
-    name: 'Antigravity',
-    reach: 'partial',
-    text:
-      "with an API key AIB starts it in its own settings folder, so your servers are not loaded at all. Signed in with Google it uses your own settings and its servers still start: AIB can't change that",
-  },
-  {
-    agent: 'maki',
-    name: 'Maki',
-    reach: 'none',
-    text: "can't follow it: it starts every server in its own settings. AIB's tools are the only ones AIB controls",
-  },
-];
+export const REACH: AgentReach[] = AGENT_LIST.filter((a) => a.toolServers.reach).map((a) => ({ agent: a.id, ...a.toolServers.reach! }))
+  .sort((x, y) => x.rank - y.rank).map((r) => ({ agent: r.agent, name: r.name, reach: r.level, text: r.text })); // agents/agent_table.ts toolServers.reach
 
 /**
  * The same card for a project in WSL whose distro has an older AIB helper: Gemini's policy and Qwen's settings files are written in the
@@ -208,9 +191,5 @@ export function mergeQwenSettings(base: Json, fragment: Json | null): Json {
 
 /** Which agent a provider id belongs to for this feature ('' = none). */
 export function agentOf(base: string): AgentId | 'maki' | '' {
-  if (
-    base === 'claude' || base === 'codex' || base === 'gemini' || base === 'qwen' || base === 'copilot' || base === 'antigravity' ||
-    base === 'maki'
-  ) return base;
-  return '';
+  return Object.hasOwn(AGENT_TABLE, base) && AGENT_TABLE[base as AgentKey].toolServers.reach ? base as AgentId | 'maki' : ''; // agents/agent_table.ts toolServers.reach
 }

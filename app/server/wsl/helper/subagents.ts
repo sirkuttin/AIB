@@ -22,6 +22,7 @@ import * as codexSub from '../../subagents/codex.ts';
 import * as qwenSub from '../../subagents/qwen.ts';
 import * as agySub from '../../subagents/antigravity.ts';
 import { isCodexFamily, isQwenFamily } from '../../agents/claude_family.ts';
+import { AGENT_LIST, AGENT_TABLE, type AgentKey } from '../../agents/agent_table.ts';
 import { isDict } from '../../core/py.ts';
 import { onWindowsDrive } from './worktrees.ts';
 import { BAD_PARAMS, FAILED, type Handlers, RpcError, str } from './rpc.ts';
@@ -279,8 +280,9 @@ export function subagentMethods(data: string, options: SubagentMethodOptions = {
      */
     'subagent.setup': async (p) => {
       const agent = str(p, 'agent');
-      if (agent !== 'claude' && agent !== 'codex' && agent !== 'qwen' && agent !== 'antigravity') {
-        throw new RpcError('agent must be claude, codex, qwen or antigravity', BAD_PARAMS);
+      if (!Object.hasOwn(AGENT_TABLE, agent) || !AGENT_TABLE[agent as AgentKey].wslSubagents) { // agents/agent_table.ts wslSubagents
+        const names = AGENT_LIST.filter((a) => a.wslSubagents).map((a) => a.id as string);
+        throw new RpcError(`agent must be ${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`, BAD_PARAMS);
       }
       const project = absPath(p.project, 'project');
       const folder = absPath(p.folder ?? p.project, 'folder');
