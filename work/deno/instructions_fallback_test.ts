@@ -7,7 +7,7 @@
 import { assert, assertEquals } from './_assert.ts';
 import { FAKE, NODE } from './_connection.ts';
 import { Connection } from '../../app/server/acp/connection.ts';
-import { ARTIFACT_PROMPT, HELPER_RULE, INSTRUCTIONS_MARK, PARALLEL_RULE } from '../../app/server/acp/prompts.ts';
+import { ARTIFACT_PROMPT, HELPER_RULE, INSTRUCTIONS_MARK, NATIVE_ASKED_NOTE, nativeSubagentLine, PARALLEL_RULE } from '../../app/server/acp/prompts.ts';
 import { artifactToolCommand } from '../../app/server/artifacts/mcp.ts';
 import { Aib } from '../../app/server/host/aib.ts';
 import { AGENT_LIST } from '../../app/server/agents/agent_table.ts';
@@ -56,7 +56,9 @@ Deno.test({
         assert(first, `${a.id}: instructions in front of the first message`);
         for (const part of [INSTRUCTIONS_MARK, ARTIFACT_PROMPT, HELPER_RULE, PARALLEL_RULE]) assert(first[0].includes(part), `${a.id}: has ${part.slice(0, 30)}`);
         assertEquals(stripAibContext(first[0]).trim(), '', `${a.id}: nothing of it is visible as the user's words`);
-        seen.add(first[0].replaceAll(c.id, '<chat>').replace(/\s+/g, ' ')); // the scratch folder is per chat
+        // the one per-agent line: agents whose own subagents AIB cannot turn off are asked not to let them edit files (agent table, subagent control)
+        assertEquals(first[0].includes(NATIVE_ASKED_NOTE), nativeSubagentLine(a.id, false) === NATIVE_ASKED_NOTE, `${a.id}: that request is there exactly for the agents that need it`);
+        seen.add(first[0].replace(`\n${NATIVE_ASKED_NOTE}`, '').replaceAll(c.id, '<chat>').replace(/\s+/g, ' ').trim()); // the scratch folder is per chat
         // a second opening before the first message is sent replaces the unsent copy (no stacking)
         c.artifactPrompt(c.mcpServers);
         assertEquals((aib.$ownContext.get(c.id) ?? []).length, 1, `${a.id}: not stacked`);
@@ -68,7 +70,7 @@ Deno.test({
         const again = await next();
         assert(again && again[0].includes(INSTRUCTIONS_MARK), `${a.id}: told again after a resume`);
       }
-      assertEquals(seen.size, 1, 'one text for every agent');
+      assertEquals(seen.size, 1, 'one text for every agent, apart from the subagent request');
     } finally {
       await aib.close().catch(() => {});
       try {

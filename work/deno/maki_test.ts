@@ -604,8 +604,9 @@ Deno.test(
   async () => {
     using dir = tempDir();
     // a program that exits at once, like `maki acp` with no API key and no saved sign-in
+    Deno.env.set('AIB_TEST_FIXTURE_ROOT', dir.root); // the test auth guard lets only programs inside this folder start
     const quits = {
-      argv: [NODE, '-e', '0'],
+      argv: [NODE, touch(join(dir.root, 'quits.js'), '0')],
       base: [NODE],
       found: true,
       source: 'path',

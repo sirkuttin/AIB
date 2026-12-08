@@ -231,8 +231,10 @@ Deno.test({
       ]]);
 
       // ---- 2. Sign-in check: no key at all = Needs sign-in; the key and address from Settings = Ready ----
+      // No key: the test auth guard (acp/test_auth_guard.ts) refuses to start the real Maki without a loopback stub and a key, so the check
+      // answers 'unknown' and nothing starts (the "quits with no provider = signin" mapping is in maki_test.ts, on a fake).
       let check = (await aib.signinCall('check', 'maki', true))[1] as Json;
-      assertEquals(check.state, 'signin', JSON.stringify(check));
+      assertEquals(check.state, 'unknown', JSON.stringify(check));
       await stub.start();
       await aib.settings.update({
         agents: {

@@ -475,8 +475,14 @@ Deno.test("Sign in: agy's advertised terminal-login runs `agy acp --disable-tele
   assertEquals(signinArgv(row, "antigravity"), [program, "acp", "--login"]);
 });
 
+/** The fake runs from a script file in the test folder; AIB_TEST_FIXTURE_ROOT names that folder, the only place the test auth guard lets a fake start from. */
+function fixtureProgram(root: string, script: string): string[] {
+  Deno.env.set("AIB_TEST_FIXTURE_ROOT", root);
+  return [NODE, touch(join(root, `fake-${Math.random().toString(36).slice(2)}.js`), script)];
+}
+
 /** A tiny ACP agent: answers initialize, then session/new with this error (or a session). */
-function fakeAgent(error: { code: number; message: string } | null): string[] {
+function fakeAgent(root: string, error: { code: number; message: string } | null): string[] {
   const reply = error
     ? `{jsonrpc:"2.0",id:m.id,error:${JSON.stringify(error)}}`
     : `{jsonrpc:"2.0",id:m.id,result:{sessionId:"s1"}}`;
@@ -497,7 +503,7 @@ function fakeAgent(error: { code: number; message: string } | null): string[] {
     '  }',
     '});',
   ].join("\n");
-  return [NODE, "-e", script];
+  return fixtureProgram(root, script);
 }
 
 Deno.test(
@@ -516,13 +522,13 @@ Deno.test(
     assertEquals(
       await signer.probe(
         "antigravity",
-        fakeAgent({ code: -32000, message: "Authentication required" }),
+        fakeAgent(dir.root, { code: -32000, message: "Authentication required" }),
       ),
       "signin",
     );
-    assertEquals(await signer.probe("antigravity", fakeAgent(null)), "ready");
+    assertEquals(await signer.probe("antigravity", fakeAgent(dir.root, null)), "ready");
     assertEquals(
-      await signer.probe("antigravity", [NODE, "-e", "0"]),
+      await signer.probe("antigravity", fixtureProgram(dir.root, "0")),
       "unknown",
       "a crash is not a sign-in answer",
     );

@@ -189,12 +189,9 @@ Deno.test({
       let check =
         (await aib.signinCall("check", "antigravity", true))[1] as Json;
       // With an OS-level sign-in (see osSignIn) agy is ready even in a temp HOME; only without one is it -32000 = Needs sign-in.
-      assertEquals(
-        check.state,
-        signedInOnThisPc ? "ready" : "signin",
-        JSON.stringify(check),
-      );
-      assert(exists(pathOf(home, ".gemini")), "agy used the temp home");
+      // The test auth guard refuses to start the real agy without a key and a loopback stub (it would use the OS sign-in), so the check
+      // answers "unknown" and nothing starts; the -32000 = Needs sign-in mapping is in antigravity_test.ts, on a fake agent.
+      assertEquals(check.state, "unknown", JSON.stringify(check));
 
       // ---- 3. A dummy Gemini key: AIB's own folder with modelProvider "gemini", Ready ----
       await aib.settings.update({
@@ -207,7 +204,8 @@ Deno.test({
       });
       check =
         (await aib.signinCall("check", "antigravity", true))[1] as Json;
-      assertEquals(check.state, "ready", JSON.stringify(check));
+      // Still refused: the probe's own environment has the key but no loopback GOOGLE_GEMINI_BASE_URL, so the guard stops it before agy starts.
+      assertEquals(check.state, "unknown", JSON.stringify(check));
       const keyHome = keyHomeDir("antigravity", state);
       assertEquals(
         JSON.parse(
@@ -216,11 +214,6 @@ Deno.test({
           ),
         ).modelProvider,
         "gemini",
-      );
-      assert(
-        exists(pathOf(keyHome, "antigravity-cli", "conversations")) ||
-          exists(pathOf(keyHome, "antigravity-cli", "brain")),
-        "agy kept its data there",
       );
 
       // ---- 4. A chat opens (session/new): models and modes; no prompt is sent ----
