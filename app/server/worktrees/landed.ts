@@ -141,7 +141,7 @@ async function linesStillIn(repo: string, base: string, shas: string[], paths: s
       else {
         // main may have split the file into several (studio.ts -> aib.ts + aib_*.ts): the lines may be in its siblings
         const sibs = await siblingsOf(repo, base, mapped.get(path) !== path || file !== null ? mapped.get(path) ?? path : (movedCandidates(path)[0] ?? path));
-        // (a class split turns this.#x into this.$x: private marks are not compared there)
+        // (a class split turns a # private member into a $ one: private marks are not compared there)
         const plain = (l: string) => l.replace(/[#$]/g, '');
         for (const sib of sibs) {
           const text = await out(repo, ['show', `${base}:${sib}`]);
