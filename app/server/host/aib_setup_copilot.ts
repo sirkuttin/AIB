@@ -4,6 +4,7 @@
  */
 import { Connection, errorText, skipPrepareUnderTest } from '../acp/connection.ts';
 import * as nativeOff from '../subagents/native_off.ts';
+import { withLaunchDeny } from '../acp/launch_deny.ts';
 import * as copilotMcp from '../agents/copilot_mcp.ts';
 import { isFixture } from '../acp/connection.ts';
 import { readyHost } from '../wsl/access.ts';
@@ -56,7 +57,7 @@ export const copilotSetupMethods = {
     const realAllowed = Deno.env.get('STUDIO_REAL_ADAPTER_TESTS') === '1' || Deno.env.get('AGENT_STUDIO_ALLOW_REAL_AGENT') === '1';
     if (Deno.env.get('AGENT_STUDIO_TEST') === '1' && skipPrepareUnderTest(command, realAllowed)) return null;
     const r = nativeOff.nativeOffRecord(agent, command);
-    return { ...(chatId ? { id: chatId } : {}), hooks: { ...offHooks(r.off, r.detail), prompt: r.prompt }, command: r.command, note: r.note };
+    return { ...(chatId ? { id: chatId } : {}), hooks: { ...offHooks(r.off, r.detail), prompt: r.prompt }, command: withLaunchDeny(provider, r.command), note: r.note };
   },
 };
 

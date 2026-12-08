@@ -34,6 +34,7 @@ import { Aib } from "../../app/server/host/aib.ts";
 import { factsOf } from "../../app/server/agents/agent_table.ts";
 import { withOpenCodeDeny } from "../../app/server/acp/opencode_config.ts";
 import { vibeToolsWithDeny } from "../../app/server/acp/vibe_deny.ts";
+import { withLaunchDeny } from "../../app/server/acp/launch_deny.ts";
 import { HistoryStore } from "../../app/server/history/store.ts";
 import {
   resetStoredIndex,
@@ -476,6 +477,11 @@ function shellShapeReads(agent: string): boolean {
       shapes: { label: string; request: Json }[];
     };
     params = shapes.shapes.find((s) => s.label === label)!.request;
+  } else if (base === "cursor") { // no rawInput: the title is the command in backticks (real shape, agent_table.ts shellCommand)
+    params = {
+      toolCall: { kind: "execute", title: "`git status`", status: "pending" },
+      options: [],
+    };
   } else {params = {
       toolCall: {
         kind: "execute",
@@ -736,6 +742,14 @@ const BEHAVIOURS: Behaviour[] = [
         return yes(
           denies("*taskkill*/IM*") && denies("*git*worktree remove*"),
           "this agent's build mode never asks and its deny rules lack the kill-by-name or aib-shared rules",
+        );
+      }
+      if (factsOf(base)?.denyFlag) { // Copilot: --deny-tool flags in its launch command (acp/launch_deny.ts)
+        const command = withLaunchDeny(base, ["copilot", "--acp"]);
+        return yes(
+          command.includes("--deny-tool=shell(git worktree remove:*)") &&
+            command.includes("--deny-tool=shell(pkill:*)"),
+          "this agent's launch command lacks AIB's deny flags",
         );
       }
       if (factsOf(base)?.denyEnv) { // Vibe: its own bash denylist (VIBE_TOOLS), merged with the user's

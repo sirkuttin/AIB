@@ -54,7 +54,56 @@ const CASES: { provider: string; command: string[]; good: Record<string, string>
     good: { COPILOT_PROVIDER_BASE_URL: STUB, COPILOT_PROVIDER_API_KEY: 'k' },
     signIn: [{ COPILOT_PROVIDER_API_KEY: 'k' }, { GH_TOKEN: 'ghp_x', COPILOT_PROVIDER_BASE_URL: STUB }, {}],
   },
+  {
+    provider: 'kilo',
+    command: ['kilo', 'acp'],
+    good: { KILO_CONFIG_CONTENT: `{"provider":{"s":{"options":{"baseURL":"${STUB}/v1"}}}}`, XDG_CONFIG_HOME: 'C:/t/c', XDG_DATA_HOME: 'C:/t/d' },
+    signIn: [
+      {},
+      { KILO_CONFIG_CONTENT: `{"provider":{"s":{"options":{"baseURL":"https://api.kilo.ai/v1"}}}}`, XDG_CONFIG_HOME: 'C:/t/c', XDG_DATA_HOME: 'C:/t/d' },
+      { KILO_CONFIG_CONTENT: `{"provider":{"s":{"options":{"baseURL":"${STUB}/v1"}}}}` },
+    ],
+  },
+  {
+    provider: 'goose',
+    command: ['goose', 'acp'],
+    good: { OPENAI_HOST: STUB, OPENAI_API_KEY: 'k', GOOSE_PROVIDER: 'openai', GOOSE_DISABLE_KEYRING: '1', APPDATA: 'C:/t/a' },
+    signIn: [
+      { OPENAI_API_KEY: 'k', GOOSE_PROVIDER: 'openai', GOOSE_DISABLE_KEYRING: '1', APPDATA: 'C:/t/a' },
+      { OPENAI_HOST: 'https://api.openai.com', OPENAI_API_KEY: 'k', GOOSE_PROVIDER: 'openai', GOOSE_DISABLE_KEYRING: '1', APPDATA: 'C:/t/a' },
+      { OPENAI_HOST: STUB, OPENAI_API_KEY: 'k', GOOSE_PROVIDER: 'openai', APPDATA: 'C:/t/a' },
+      { OPENAI_HOST: STUB, OPENAI_API_KEY: 'k', GOOSE_DISABLE_KEYRING: '1', APPDATA: 'C:/t/a' },
+    ],
+  },
+  {
+    provider: 'kimi',
+    command: ['kimi', 'acp'],
+    good: { KIMI_MODEL_BASE_URL: STUB, KIMI_MODEL_API_KEY: 'k', KIMI_CODE_HOME: 'C:/t/k' },
+    signIn: [{ KIMI_MODEL_API_KEY: 'k', KIMI_CODE_HOME: 'C:/t/k' }, { KIMI_MODEL_BASE_URL: 'https://api.moonshot.ai/v1', KIMI_MODEL_API_KEY: 'k', KIMI_CODE_HOME: 'C:/t/k' }, { KIMI_MODEL_BASE_URL: STUB, KIMI_MODEL_API_KEY: 'k' }, { KIMI_MODEL_BASE_URL: STUB, KIMI_CODE_HOME: 'C:/t/k' }],
+  },
+  {
+    provider: 'cursor',
+    command: ['cursor-agent', 'acp'],
+    good: { CURSOR_API_ENDPOINT: STUB, CURSOR_API_KEY: 'k', CURSOR_CONFIG_DIR: 'C:/t/cur' },
+    signIn: [{ CURSOR_API_KEY: 'k', CURSOR_CONFIG_DIR: 'C:/t/cur' }, { CURSOR_API_ENDPOINT: 'https://api2.cursor.sh', CURSOR_API_KEY: 'k', CURSOR_CONFIG_DIR: 'C:/t/cur' }, { CURSOR_API_ENDPOINT: STUB, CURSOR_CONFIG_DIR: 'C:/t/cur' }, { CURSOR_API_ENDPOINT: STUB, CURSOR_API_KEY: 'k' }],
+  },
 ];
+
+Deno.test('test_auth_cline_needs_its_own_folders_with_a_loopback_provider', () => {
+  const dir = agentTempDirSync('aib-cline-auth-');
+  const providers = (url: string) => JSON.stringify({ providers: { 'openai-compatible': { settings: { baseUrl: url } } } });
+  const write = (url: string) => {
+    Deno.mkdirSync(`${dir}/settings`, { recursive: true });
+    Deno.writeTextFileSync(`${dir}/settings/providers.json`, providers(url));
+  };
+  const own = ['cline', '--acp', '--data-dir', dir, '--config', `${dir}/conf`];
+  write(`${STUB}/v1`);
+  assertEquals(testAuthProblem('cline', own, {}), null);
+  assert(testAuthProblem('cline', ['cline', '--acp'], {})?.startsWith('cline'), 'no folders: refused');
+  assert(testAuthProblem('cline', ['cline', '--acp', '--data-dir', dir], {})?.startsWith('cline'), 'no --config: refused');
+  write('https://api.openai.com/v1');
+  assert(testAuthProblem('cline', own, {})?.startsWith('cline'), 'a provider on the internet: refused');
+});
 
 Deno.test('test_auth_explicit_test_setup_passes_and_sign_in_is_refused_for_every_provider', () => {
   for (const c of CASES) {

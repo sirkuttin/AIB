@@ -56,7 +56,7 @@ export type RequestShape = 'claude' | 'codex' | 'gemini' | 'antigravity' | 'gene
  *                     shell tool; UNCONFIRMED against a recorded request: no real CLI is installed for tests);
  * null                the agent's request carries no command text AIB knows of: every command asks (honest gap).
  */
-export type ShellCommandSource = 'shape' | 'rawInput.command' | null;
+export type ShellCommandSource = 'shape' | 'rawInput.command' | 'title-backticks' | null;
 
 export interface AgentFacts {
   readonly id: AgentKey;
@@ -82,6 +82,11 @@ export interface AgentFacts {
    * merged with the user's own tools table, never replacing it); null: no such path (the keeper hook list, the inline config, or none).
    */
   readonly denyEnv: string | null;
+  /**
+   * `copilot`: AIB adds its shell deny rules to the launch command as the agent's own `--deny-tool=shell(<command start>:*)` flags
+   * (acp/launch_deny.ts; deny rules win over every allow rule and over --allow-all-tools, proven on Copilot CLI 1.0.109); null: no such path.
+   */
+  readonly denyFlag: 'copilot' | null;
   /** Take-over restores the chat's subagent hooks record (host/aib_keeper.ts). */
   readonly restoresHooks: boolean;
   /** Take-over settles subagents that ended while AIB was down (host/aib_keeper.ts). */
@@ -129,6 +134,7 @@ export const AGENT_TABLE = {
     configEnv: E,
     toolsOffEnv: null,
     denyEnv: null,
+    denyFlag: null,
     restoresHooks: true,
     settlesEndedSubagents: true,
     wslSubagents: true,
@@ -156,6 +162,7 @@ export const AGENT_TABLE = {
     configEnv: E,
     toolsOffEnv: null,
     denyEnv: null,
+    denyFlag: null,
     restoresHooks: true,
     settlesEndedSubagents: false,
     wslSubagents: true,
@@ -175,13 +182,21 @@ export const AGENT_TABLE = {
     id: 'copilot',
     kind: 'beta',
     helperLevels: null,
-    parentLevels: [['https://agentclientprotocol.com/protocol/session-modes#plan'], E, E, E],
+    // Copilot CLI 1.0.109 `--acp` (probed with a stub model, 2026-12-08): modes #agent (asks before shell, edits and paths outside the folder),
+    // #plan, #autopilot (allow-all: "Autonomous mode that enables allow-all"). No mode edits without asking, so it has no helper mode.
+    parentLevels: [
+      ['https://agentclientprotocol.com/protocol/session-modes#plan'],
+      ['https://agentclientprotocol.com/protocol/session-modes#agent'],
+      E,
+      ['https://agentclientprotocol.com/protocol/session-modes#autopilot'],
+    ],
     workspaceModes: E,
     subagents: 'off-flag',
     nativeOff: 'copilot',
     configEnv: E,
     toolsOffEnv: null,
     denyEnv: null,
+    denyFlag: 'copilot',
     restoresHooks: true,
     settlesEndedSubagents: false,
     wslSubagents: false,
@@ -210,6 +225,7 @@ export const AGENT_TABLE = {
     configEnv: ['OPENCODE_CONFIG_CONTENT'],
     toolsOffEnv: null,
     denyEnv: null,
+    denyFlag: null,
     restoresHooks: false,
     settlesEndedSubagents: false,
     wslSubagents: false,
@@ -236,6 +252,7 @@ export const AGENT_TABLE = {
     configEnv: E,
     toolsOffEnv: null,
     denyEnv: null,
+    denyFlag: null,
     restoresHooks: false,
     settlesEndedSubagents: false,
     wslSubagents: false,
@@ -262,6 +279,7 @@ export const AGENT_TABLE = {
     configEnv: E,
     toolsOffEnv: null,
     denyEnv: null,
+    denyFlag: null,
     restoresHooks: true,
     settlesEndedSubagents: false,
     wslSubagents: true,
@@ -281,21 +299,25 @@ export const AGENT_TABLE = {
     id: 'cursor',
     kind: 'beta',
     helperLevels: null,
-    parentLevels: [['plan', 'ask'], E, E, E],
+    // Cursor CLI 2026.12.04 `acp` (6910.index.js buildModesStateFromCliMode): modes agent / plan / ask. agent asks per command (approvalMode
+    // "allowlist"); --yolo / --force are launch flags, not modes: no bypass mode id exists over ACP.
+    parentLevels: [['plan', 'ask'], ['agent'], E, E],
     workspaceModes: E,
     subagents: 'none',
     nativeOff: null,
     configEnv: E,
     toolsOffEnv: null,
     denyEnv: null,
+    denyFlag: null,
     restoresHooks: false,
     settlesEndedSubagents: false,
     wslSubagents: false,
     mcpRoute: 'acp',
     requestShape: 'generic',
-    shellCommand: null,
+    // its shell request has no rawInput: title is the command in backticks, kind 'execute' (6910.index.js formatOperation)
+    shellCommand: 'title-backticks',
     keeperGuard: false,
-    testAuthRank: null,
+    testAuthRank: 11, // real-CLI probes run under acp/test_auth_guard.ts
     signinProbe: 'beta',
     wsl: { detect: true, picker: true, signinStatus: true },
     toolServers: { launch: false, discover: false, reach: null },
@@ -307,13 +329,16 @@ export const AGENT_TABLE = {
     id: 'goose',
     kind: 'beta',
     helperLevels: null,
-    parentLevels: [['chat'], ['approve', 'smart_approve'], E, ['auto']],
+    // goose 1.62.0 `acp` (real session/new): modes auto (the DEFAULT: "Automatically approve tool calls"), approve, smart_approve. No
+    // read-only mode, and no mode that edits without asking for shell: no helper mode.
+    parentLevels: [E, ['approve', 'smart_approve'], E, ['auto']],
     workspaceModes: E,
     subagents: 'none',
     nativeOff: null,
     configEnv: E,
     toolsOffEnv: null,
     denyEnv: null,
+    denyFlag: null,
     restoresHooks: false,
     settlesEndedSubagents: false,
     wslSubagents: false,
@@ -321,7 +346,7 @@ export const AGENT_TABLE = {
     requestShape: 'generic',
     shellCommand: 'rawInput.command',
     keeperGuard: false,
-    testAuthRank: null,
+    testAuthRank: 8, // real-CLI probes run under acp/test_auth_guard.ts
     signinProbe: 'beta',
     wsl: { detect: true, picker: true, signinStatus: true },
     toolServers: { launch: false, discover: false, reach: null },
@@ -341,6 +366,7 @@ export const AGENT_TABLE = {
     // vibe 2.x config layer: VIBE_<FIELD> is parsed as JSON for a list; `disabled_tools` concatenates with the user's own (read from its source)
     toolsOffEnv: { env: 'VIBE_DISABLED_TOOLS', tools: ['task'] },
     denyEnv: 'VIBE_TOOLS',
+    denyFlag: null,
     restoresHooks: false,
     settlesEndedSubagents: false,
     wslSubagents: false,
@@ -360,13 +386,16 @@ export const AGENT_TABLE = {
     id: 'cline',
     kind: 'beta',
     helperLevels: null,
-    parentLevels: [['plan'], E, E, E],
+    // Cline 3.0.74 `--acp` (apps/cli/src/acp/acpAgent.ts): modes plan / act only; act asks for every tool unless the `auto_approve`
+    // config option (a boolean, not a mode) is on: no bypass mode id exists over ACP, no edit-without-asking mode.
+    parentLevels: [['plan'], ['act'], E, E],
     workspaceModes: E,
     subagents: 'none',
     nativeOff: null,
     configEnv: E,
     toolsOffEnv: null,
     denyEnv: null,
+    denyFlag: null,
     restoresHooks: false,
     settlesEndedSubagents: false,
     wslSubagents: false,
@@ -374,7 +403,7 @@ export const AGENT_TABLE = {
     requestShape: 'generic',
     shellCommand: 'rawInput.command',
     keeperGuard: false,
-    testAuthRank: null,
+    testAuthRank: 10, // real-CLI probes run under acp/test_auth_guard.ts
     signinProbe: 'beta',
     wsl: { detect: true, picker: true, signinStatus: true },
     toolServers: { launch: false, discover: false, reach: null },
@@ -386,13 +415,17 @@ export const AGENT_TABLE = {
     id: 'kimi',
     kind: 'beta',
     helperLevels: null,
-    parentLevels: [E, E, E, E],
+    // kimi 2.5.3 `acp` (modes read from dist/main.mjs ACP_MODES): default (manual approvals), plan, auto, yolo. Its own permission names are
+    // manual / yolo "Ask When Needed" (routine commands run) / auto "Never Ask": both run shell commands without a request. No mode edits
+    // without asking for shell: no helper mode.
+    parentLevels: [['plan'], ['default'], E, ['auto', 'yolo']],
     workspaceModes: E,
     subagents: 'none',
     nativeOff: null,
     configEnv: E,
     toolsOffEnv: null,
     denyEnv: null,
+    denyFlag: null,
     restoresHooks: false,
     settlesEndedSubagents: false,
     wslSubagents: false,
@@ -400,7 +433,7 @@ export const AGENT_TABLE = {
     requestShape: 'generic',
     shellCommand: 'rawInput.command',
     keeperGuard: false,
-    testAuthRank: null,
+    testAuthRank: 9, // real-CLI probes run under acp/test_auth_guard.ts
     signinProbe: 'beta',
     wsl: { detect: true, picker: true, signinStatus: true },
     toolServers: { launch: false, discover: false, reach: null },
@@ -411,15 +444,20 @@ export const AGENT_TABLE = {
   kilo: {
     id: 'kilo',
     kind: 'beta',
-    helperLevels: null,
-    parentLevels: [['plan', 'architect', 'ask'], E, E, E],
-    workspaceModes: E,
+    // Kilo 7.8.27 `acp`: no session modes, one `mode` config option: code / debug / plan / ask / orchestrator (read from its source,
+    // packages/opencode/src/kilocode/agent/index.ts, and the real session/new reply). code and debug edit inside the folder without asking
+    // (all tools allow; bash asks except a read-only allowlist; paths outside ask); plan, ask and orchestrator cannot edit or run shell.
+    // The allow-everything (YOLO) toggle is a session permission rule, not a mode: no bypass mode id exists over ACP.
+    helperLevels: [['plan', 'ask'], E, ['code'], E],
+    parentLevels: [['plan', 'ask', 'orchestrator'], E, ['code', 'debug'], E],
+    workspaceModes: ['code'],
     subagents: 'deny',
     nativeOff: null,
     // UNCONFIRMED against a real run (no install): Kilo (an OpenCode fork) reads KILO_CONFIG_CONTENT; OPENCODE_CONFIG_CONTENT is set too
     configEnv: ['KILO_CONFIG_CONTENT', 'OPENCODE_CONFIG_CONTENT'],
     toolsOffEnv: null,
     denyEnv: null,
+    denyFlag: null,
     restoresHooks: false,
     settlesEndedSubagents: false,
     wslSubagents: false,
@@ -427,7 +465,7 @@ export const AGENT_TABLE = {
     requestShape: 'generic',
     shellCommand: 'rawInput.command',
     keeperGuard: false,
-    testAuthRank: null,
+    testAuthRank: 7, // real-CLI probes run under acp/test_auth_guard.ts
     signinProbe: 'beta',
     wsl: { detect: true, picker: true, signinStatus: true },
     toolServers: { launch: false, discover: false, reach: null },
@@ -438,14 +476,17 @@ export const AGENT_TABLE = {
   maki: {
     id: 'maki',
     kind: 'beta',
-    helperLevels: null,
-    parentLevels: [['plan'], E, E, E],
-    workspaceModes: E,
+    // Maki 0.7.2 `acp`: modes build / plan only. build: file writes inside the folder run without a request, bash asks (real run with the
+    // stub model, 2026-12-08; docs: Builtin Defaults). --yolo is a launch flag, not a mode: no bypass mode id exists over ACP.
+    helperLevels: [['plan'], E, ['build'], E],
+    parentLevels: [['plan'], E, ['build'], E],
+    workspaceModes: ['build'],
     subagents: 'off-flag',
     nativeOff: 'maki',
     configEnv: E,
     toolsOffEnv: null,
     denyEnv: null,
+    denyFlag: null,
     restoresHooks: true,
     settlesEndedSubagents: false,
     wslSubagents: false,
@@ -473,14 +514,18 @@ export const AGENT_TABLE = {
   antigravity: {
     id: 'antigravity',
     kind: 'beta',
-    helperLevels: [['plan'], ['default'], ['accept-edits'], E],
-    parentLevels: [['plan'], ['default'], ['accept-edits'], E],
+    // agy 1.5.17 `--mode`: accept-edits / auto / plan. `auto` is not in the ACP mode list; session/set_mode answers "Auto mode is not
+    // available: it needs the OS terminal sandbox and may not be rolled out to you yet" (real run): the id is real, offered only where
+    // rolled out, so a helper wanting it falls to accept-edits otherwise.
+    helperLevels: [['plan'], ['default'], ['accept-edits'], ['auto']],
+    parentLevels: [['plan'], ['default'], ['accept-edits'], ['auto']],
     workspaceModes: ['accept-edits'],
     subagents: 'hooks-key',
     nativeOff: null,
     configEnv: E,
     toolsOffEnv: null,
     denyEnv: null,
+    denyFlag: null,
     restoresHooks: true,
     settlesEndedSubagents: false,
     wslSubagents: true,

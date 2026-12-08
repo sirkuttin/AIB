@@ -100,6 +100,45 @@ export function testAuthProblem(provider: string, command: string[], env: Record
       if (!set(env, 'XDG_CONFIG_HOME') || !set(env, 'XDG_DATA_HOME')) return need("XDG_CONFIG_HOME / XDG_DATA_HOME are not set: it would read the owner's ~/.config/opencode and ~/.local/share/opencode");
       return null;
     }
+    case 'kilo': {
+      // Kilo (an OpenCode fork): the model provider is in its inline config (AIB sets KILO_CONFIG_CONTENT and OPENCODE_CONFIG_CONTENT); its folders must be the test's
+      const config = `${env.KILO_CONFIG_CONTENT ?? ''}\n${env.OPENCODE_CONFIG_CONTENT ?? ''}`;
+      const urls = [...config.matchAll(/"baseURL"\s*:\s*"([^"]+)"/g)].map((m) => m[1]);
+      if (!urls.length || !urls.every(isLoopbackUrl)) return need('no provider baseURL on a loopback address in KILO_CONFIG_CONTENT (the test stub)');
+      if (!set(env, 'XDG_CONFIG_HOME') || !set(env, 'XDG_DATA_HOME')) return need("XDG_CONFIG_HOME / XDG_DATA_HOME are not set: it would read the owner's ~/.config/kilo and ~/.local/share/kilo");
+      return null;
+    }
+    case 'goose':
+      // goose: its OpenAI provider on a loopback host and a key, the keyring off, its config folder (APPDATA / GOOSE_PATH_ROOT) the test's
+      if (!loopback(env, 'OPENAI_HOST')) return need('OPENAI_HOST is not a loopback address (the test stub)');
+      if (!set(env, 'OPENAI_API_KEY') || env.GOOSE_PROVIDER !== 'openai') return need('no GOOSE_PROVIDER=openai with an OPENAI_API_KEY: it would use the provider saved in its own config');
+      if (env.GOOSE_DISABLE_KEYRING !== '1') return need('GOOSE_DISABLE_KEYRING is not 1: it would read the OS keyring');
+      if (!set(env, 'GOOSE_PATH_ROOT') && !set(env, 'APPDATA') && !set(env, 'XDG_CONFIG_HOME')) return need("no GOOSE_PATH_ROOT / APPDATA / XDG_CONFIG_HOME: it would read the owner's goose folder");
+      return null;
+    case 'kimi':
+      // Kimi: its model fully by environment (loopback base url + key), its home folder (config.toml, sign-in) the test's
+      if (!loopback(env, 'KIMI_MODEL_BASE_URL')) return need('KIMI_MODEL_BASE_URL is not a loopback address (the test stub)');
+      if (!set(env, 'KIMI_MODEL_API_KEY')) return need('no KIMI_MODEL_API_KEY: it would use the Kimi sign-in');
+      if (!set(env, 'KIMI_CODE_HOME')) return need("KIMI_CODE_HOME is not set: it would read the owner's ~/.kimi-code");
+      return null;
+    case 'cline': {
+      // Cline: its own data and config folders (--data-dir, --config) holding a provider whose baseUrl is the test's loopback stub
+      const value = (flag: string) => {
+        const at = command.lastIndexOf(flag);
+        return at < 0 ? '' : String(command[at + 1] ?? '').trim();
+      };
+      const dir = value('--data-dir');
+      if (!dir || !value('--config')) return need("no --data-dir and --config: it would read the owner's ~/.cline");
+      const urls = [...readText(`${dir.replace(/[\\/]+$/, '')}/settings/providers.json`).matchAll(/"baseUrl"\s*:\s*"([^"]+)"/g)].map((m) => m[1]);
+      if (!urls.length || !urls.every(isLoopbackUrl)) return need('the data folder has no provider with a loopback baseUrl (the test stub)');
+      return null;
+    }
+    case 'cursor':
+      // Cursor: its endpoint on loopback (never api2.cursor.sh), an API key, its config folder the test's
+      if (!loopback(env, 'CURSOR_API_ENDPOINT')) return need('CURSOR_API_ENDPOINT is not a loopback address: Cursor would reach its cloud');
+      if (!set(env, 'CURSOR_API_KEY')) return need('no CURSOR_API_KEY: it would use the Cursor sign-in');
+      if (!set(env, 'CURSOR_CONFIG_DIR')) return need("CURSOR_CONFIG_DIR is not set: it would read the owner's ~/.cursor");
+      return null;
     default:
       return need('no test auth rule for this agent: refusing to start it');
   }

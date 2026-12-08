@@ -9,6 +9,8 @@ const ctx = (provider: string): MatchContext => ({
 });
 const execute = (rawInput: unknown) => ({ toolCall: { kind: 'execute', title: 'x', rawInput, status: 'pending' }, options: [] });
 
+const titled = (title: unknown) => ({ toolCall: { kind: 'execute', title, status: 'pending' }, options: [] });
+
 for (const a of AGENT_LIST.filter((a) => a.requestShape === 'generic')) {
   Deno.test(`shellCommand of ${a.id}: ${a.shellCommand ?? 'none (every command asks)'}`, () => {
     const read = readRequest(execute({ command: 'git status' }), ctx(a.id));
@@ -16,6 +18,15 @@ for (const a of AGENT_LIST.filter((a) => a.requestShape === 'generic')) {
       assertEquals(read.kind, 'shell');
       assertEquals(readRequest(execute({}), ctx(a.id)).kind, 'unknown'); // no command text: asks
       assertEquals(readRequest(execute({ command: 'git status', url: 'http://x' }), ctx(a.id)).kind, 'unknown');
+    } else if (a.shellCommand === 'title-backticks') {
+      assertEquals(read.kind, 'unknown'); // rawInput.command is not what this agent sends
+      const shell = readRequest(titled('`git status`'), ctx(a.id));
+      assertEquals(shell.kind, 'shell');
+      assertEquals(shell.kind === 'shell' ? shell.command : '', 'git status');
+      const escaped = readRequest(titled('`echo \\`x\\``'), ctx(a.id));
+      assertEquals(escaped.kind === 'shell' ? escaped.command : '', 'echo `x`');
+      assertEquals(readRequest(titled('git status'), ctx(a.id)).kind, 'unknown'); // not wrapped in backticks: not its shape
+      assertEquals(readRequest(titled('``'), ctx(a.id)).kind, 'unknown');
     } else assertEquals(read.kind, 'unknown');
   });
 }

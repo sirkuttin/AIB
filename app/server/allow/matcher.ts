@@ -229,6 +229,12 @@ export function readRequest(params: unknown, ctx: MatchContext): Request {
     if (isStr(raw.url) || isDict(raw.network)) return { kind: 'unknown', reason: 'asks for network access' };
     return { kind: 'shell', shell: googleShell(ctx), command: stripAibPrefix(raw.command), cwd: ctx.cwd, escalation: '' };
   }
+  // Cursor: no rawInput, the title is the command in backticks (agents/agent_table.ts shellCommand 'title-backticks')
+  if (shape === 'generic' && call.kind === 'execute' && shellCommandOf(ctx.provider) === 'title-backticks') {
+    const command = isStr(call.title) ? /^`([\s\S]*)`$/.exec(call.title)?.[1]?.replaceAll('\\`', '`') : undefined;
+    if (!command || !command.trim()) return { kind: 'unknown', reason: 'no command' };
+    return { kind: 'shell', shell: googleShell(ctx), command: stripAibPrefix(command), cwd: ctx.cwd, escalation: '' };
+  }
   return { kind: 'unknown', reason: `AIB can't read ${ctx.provider || 'this agent'}'s requests yet` };
 }
 

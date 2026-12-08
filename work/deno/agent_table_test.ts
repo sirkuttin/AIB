@@ -52,6 +52,7 @@ const FIELDS = [
   "configEnv",
   "toolsOffEnv",
   "denyEnv",
+  "denyFlag",
   "modelServer",
   "limits",
 ].sort();
