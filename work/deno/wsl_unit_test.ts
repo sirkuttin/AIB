@@ -346,7 +346,7 @@ Deno.test('mcp restricted: a WSL main chat gets the swarm helper tools (2026-11-
   const ctx = { key: 'k', conversation: 'c', worktree: false, restricted: true, main: false, cwd: null, roots: () => [] };
   const wslMain = await handle({ jsonrpc: '2.0', id: 5, method: 'tools/list' }, { ...ctx, main: true }) as Json;
   const mainHelper = ((wslMain.result as Json).tools as Json[]).find((t) => t.name === 'helper')!;
-  assertEquals((((mainHelper.inputSchema as Json).properties as Json).action as Json).enum, ['providers', 'start', 'status', 'stop', 'merge', 'work_list', 'work_land', 'work_diff', 'work_discard']);
+  assertEquals((((mainHelper.inputSchema as Json).properties as Json).action as Json).enum, ['providers', 'start', 'status', 'stop', 'merge', 'message', 'work_list', 'work_land', 'work_diff', 'work_discard']);
   const listed = await handle({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, ctx) as Json;
   assertEquals(((listed.result as Json).tools as Json[]).map((t) => t.name), ['publish', 'artifacts', 'doc', 'drawing', 'helper']);
   const helper = ((listed.result as Json).tools as Json[]).find((t) => t.name === 'helper')!;

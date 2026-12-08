@@ -753,8 +753,8 @@ Deno.test('host URL provider wins and can fail; the tool can be turned off', asy
 
 const ADVERTISED = { agentCapabilities: { sessionCapabilities: { systemPrompt: { mode: { override: {} } } } } };
 
-function connection(initial: unknown): Connection {
-  const c = new Connection([`${TESTS_DIR}${SEP}combined-fixture${SEP}agent.mjs`], Deno.cwd(), 'omp', { start: false } as never);
+function connection(initial: unknown): Connection { // claude: AIB controls its subagents by hooks, so no subagent line adds a prompt
+  const c = new Connection([`${TESTS_DIR}${SEP}combined-fixture${SEP}agent.mjs`], Deno.cwd(), 'claude', { start: false } as never);
   c.initial = initial;
   return c;
 }

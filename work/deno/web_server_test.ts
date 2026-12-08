@@ -13,6 +13,7 @@ Deno.test('the route table is exactly the frozen list (paths, scopes and kinds)'
   const routes = await py.callItems('shims', 'studio_routes') as [string, string, string][];
   // The one documented exception: routes the frozen list does not have (routes.ts DENO_ONLY). Kept to exactly this list.
   assertEquals(DENO_ONLY.map(([m, p]) => `${m} ${p}`), [
+    'GET /api/live/stored', // a chat ended in AIB: its history from AIB's own store
     'GET /api/live/project/changes', 'GET /api/live/project/changes/file', 'GET /api/live/project/artifacts', // the project right panel
     'GET /api/live/events', 'GET /api/live/event',
     'POST /api/live/allow/answer', // allow rules (page session only)

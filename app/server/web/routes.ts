@@ -124,6 +124,7 @@ export type RouteKind = 'get' | 'body' | 'bare' | 'own-gate' | 'monitor';
  * The phone port's own routes (remote/server.ts REMOTE_ROUTES) are not in this table: the page port never answers them.
  */
 export const DENO_ONLY: readonly [string, string, string, RouteKind][] = [
+  ['GET', '/api/live/stored', 'read', 'get'], // a chat ended in AIB: its history from AIB's own store (history/stored_chats.ts)
   ['GET', '/api/live/project/changes', 'read', 'get'], // the project right panel's Changes: main plus the active worktrees, one read
   ['GET', '/api/live/project/changes/file', 'read', 'get'], // one file's diff of main or of a worktree section (by record id)
   ['GET', '/api/live/project/artifacts', 'artifacts.read', 'get'], // the project right panel's Artifacts: every chat's, tagged
@@ -289,7 +290,6 @@ export const ROUTE_LIST: readonly [string, string, string, RouteKind][] = [
   ['GET', '/api/live/folders/start', 'read', 'get'],
   ['GET', '/api/live/list', 'read', 'get'],
   ['GET', '/api/live/ownership', 'read', 'get'],
-  ['GET', '/api/live/stored', 'read', 'get'], // a chat ended in AIB: its history from AIB's own store (history/stored_chats.ts)
   ['GET', '/api/live/project-prefs', 'read', 'get'],
   ['GET', '/api/live/prompts', 'read', 'get'],
   ['GET', '/api/live/read-state', 'read', 'get'],

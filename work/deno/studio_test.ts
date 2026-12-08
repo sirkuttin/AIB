@@ -599,6 +599,9 @@ Deno.test({
     assertEquals((await manager.agentLaunch('claude'))[1], {});
     const c = await manager.connect('claude', lab.dir);
     await until(() => c.ready, 'claude chat ready');
-    assertEquals(seen.at(-1), { provider: 'claude', env: preset === undefined ? expected : null });
+    const last = seen.at(-1)!;
+    const launched = { ...((last.env as Json | null) ?? {}) };
+    delete launched.AIB_REVIEW; // the Review folder is told to every agent (25a367f8); not what this test is about
+    assertEquals({ provider: last.provider, env: Object.keys(launched).length ? launched : null }, { provider: 'claude', env: preset === undefined ? expected : null });
   },
 });
