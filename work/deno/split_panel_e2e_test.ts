@@ -351,9 +351,9 @@ panelTest('split panel: the × that hides Activity is where it is with one chat,
   const page = lab.page;
   const { a, b } = await openSplit(lab);
   const box = `(() => { const n = document.getElementById('activityHide'); if (!n || !n.offsetParent) return null;
-    // where it sits in the Activity body, under the tab row (split view has no chat tab strip above the panel: the body starts higher)
+    // where it sits: the right end of the panel's tab row (owner 2026-11-28), measured from the panel's right edge and the row's top
     const r = n.getBoundingClientRect(), b = document.getElementById('subagentsPane').getBoundingClientRect(), t = document.getElementById('paneTabs').getBoundingClientRect();
-    return [Math.round(b.right - r.right), Math.round(r.top - t.bottom), Math.round(r.width), Math.round(r.height)]; })()`;
+    return [Math.round(b.right - r.right), Math.round(r.top - t.top), Math.round(r.width), Math.round(r.height), n.parentNode === document.getElementById('paneTabs') ? 1 : 0]; })()`;
   const single = await page.eval<number[] | null>(box);
   assert(single, 'the × shows with one chat');
   await split(lab, a, b);
@@ -361,10 +361,8 @@ panelTest('split panel: the × that hides Activity is where it is with one chat,
   await settle(1600);
   const inSplit = await page.eval<number[] | null>(box);
   assert(inSplit && JSON.stringify(inSplit) === JSON.stringify(single), `split × ${JSON.stringify(inSplit)} vs one chat ${JSON.stringify(single)}`);
-  // nothing under it: the first header's text stops before it
-  const clear = await page.eval<boolean>(`(() => { const x = document.getElementById('activityHide').getBoundingClientRect();
-    return [...document.querySelectorAll('#projectActivity .sp-grp:first-child .sp-head > *')].every((n) => n.getBoundingClientRect().right <= x.left + 1); })()`);
-  assert(clear, 'the first chat header does not run under the ×');
+  // it is in the tab row, not over the first chat header: nothing of the headers can run under it
+  assertEquals(single[4], 1, 'the × is in the panel tab row');
   await clickOther(page, b.key);
   assert(JSON.stringify(await page.eval(box)) === JSON.stringify(single), 'focus on B: the × did not move');
   await clickOther(page, a.key);

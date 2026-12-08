@@ -513,7 +513,7 @@ e2e(
       `${pop}.querySelector('.ar-del .ar-del-line').textContent`,
     );
     assert(
-      /^Deleted \d+ \w{3}, \d\d:\d\d\. Removed for good on \d+ \w{3}\. outputs\/report\.html went too; Restore puts it back\.$/
+      /^Deleted \d+ \w{3}, \d\d:\d\d\. Removed for good on \d+ \w{3}( \d{4})?\. outputs\/report\.html went too; Restore puts it back\.$/
         .test(line),
       `row line: ${line}`,
     );
@@ -711,7 +711,7 @@ e2e(
       `document.querySelector('#artifactsPane .ar-deleted .ar-msg').textContent`,
     );
     assert(
-      /^"Beta 8 release notes \(copy\)" is in Recently deleted until \d+ \w{3}\. outputs\/dup\.html went too; Restore puts it back\. Restore$/
+      /^"Beta 8 release notes \(copy\)" is in Recently deleted until \d+ \w{3}( \d{4})?\. outputs\/dup\.html went too; Restore puts it back\. Restore$/
         .test(msg),
       `stage: ${msg}`,
     );

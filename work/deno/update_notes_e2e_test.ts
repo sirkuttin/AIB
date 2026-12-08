@@ -134,14 +134,15 @@ async function run(fx: Fixture, base: string, keep: (b: Browser) => void): Promi
 
     const page = await browser.open(`http://127.0.0.1:${web.port}/`, 1600, 900);
     await page.waitFor(`(function(){var b=document.getElementById('updateButton');return !!b&&!b.hidden})()`, 30_000, 'the Update button');
-    const btn = await page.eval<{ text: string; title: string; parent: string; last: boolean; right: number; top: number; vw: number }>(
-      `(function(){var b=document.getElementById('updateButton'),r=b.getBoundingClientRect();return {text:b.textContent,title:b.title,parent:b.parentNode.id,last:b.parentNode.lastChild===b,right:r.right,top:r.top,vw:innerWidth}})()`,
+    const btn = await page.eval<{ text: string; title: string; parent: string; last: boolean; right: number; top: number; vw: number; panelLeft: number }>(
+      `(function(){var b=document.getElementById('updateButton'),r=b.getBoundingClientRect();return {text:b.textContent,title:b.title,parent:b.parentNode.id,last:b.parentNode.lastChild===b,right:r.right,top:r.top,vw:innerWidth,panelLeft:document.getElementById('subagentsPane').getBoundingClientRect().left}})()`,
     );
     assertEquals(btn.text, 'Update');
     // a source run cannot update itself, so the tooltip offers the how-to (the in-place wording is in test_update_button.js)
     assertEquals(btn.title, `AIB ${APP_VERSION} is downloaded and verified. This copy of AIB cannot install it by itself: click for how.`);
     assertEquals([btn.parent, btn.last], ['chatTabs', true], 'the right end of the tab strip');
-    assert(btn.vw - btn.right <= 24 && btn.top <= 12, `at the window's top right: ${JSON.stringify(btn)}`);
+    // the right panel's tabs share the top row (owner 2026-11-28), so the strip ends, and the button with it, at the panel's left edge
+    assert(btn.panelLeft - btn.right <= 24 && btn.top <= 12, `at the right end of the top row, beside the panel: ${JSON.stringify(btn)}`);
     assertEquals(await page.eval<number>(`document.querySelectorAll('#updateBanner, .update-banner').length`), 0, 'no amber line');
     assertEquals(await page.eval<number>(`document.querySelectorAll('.sf-notestab').length`), 0, 'no notes tab yet');
     // A source run cannot install in place: the click shows the instructions in the page, nothing is installed.

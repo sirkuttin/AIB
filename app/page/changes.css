@@ -18,6 +18,11 @@
     min-width: 16px;
     padding: 0 4px;
   }
+  /* the panel's × now shares this row: a little narrower so the four names still fit at the 320 px default */
+  .pane-tabs > .activity-hide {
+    flex-basis: 22px;
+    width: 22px;
+  }
   .pane-tabs .pane-expand {
     flex-basis: 24px;
     width: 24px;

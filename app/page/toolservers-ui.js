@@ -330,7 +330,7 @@
   // ---- the chip under the message box -----------------------------------------------------------------------------------------
   /** {on, total} for the chip of a chat in this project folder, or null (nothing to choose, or not read yet: it is read, then `redraw` runs). */
   function chipFor(path, host, redraw) {
-    if (!path || !host) return null;
+    if (!path || !host || root.AIBRemote) return null; // another computer's window: servers are the PC's setting, its read is refused there
     const known = chipCache.get(path);
     if ((!known || Date.now() - known.at > 30000) && !inflight.has(path)) {
       inflight.add(path);
