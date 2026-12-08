@@ -27,6 +27,16 @@ if (mode === 'fail') {
   process.stderr.write('npm error network request to https://registry.npmjs.org failed\n');
   process.exit(1);
 }
+// ci_usage: npm ci refuses the lockfile (EUSAGE), npm install works. usage_always: both refuse. ci_network: npm ci cannot reach the registry.
+if ((mode === 'ci_usage' && args[0] === 'ci') || mode === 'usage_always') {
+  process.stderr.write('npm error code EUSAGE\n');
+  process.stderr.write('npm error `npm ci` can only install packages when your package.json and package-lock.json are in sync. Missing: x@1.0.0 from lock file\n');
+  process.exit(1);
+}
+if (mode === 'ci_network' && args[0] === 'ci') {
+  process.stderr.write('npm error code ENOTFOUND\n');
+  process.exit(1);
+}
 if (mode === 'hang' || mode === 'slow') {
   fs.mkdirSync(path.join(folder, 'dist'), { recursive: true });
   fs.writeFileSync(path.join(folder, 'dist', 'partial.bin'), Buffer.alloc(200000, 'x')); // a half-made install

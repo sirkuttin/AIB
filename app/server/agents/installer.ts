@@ -382,21 +382,51 @@ const FAILURES: [RegExp, string][] = [
   [/EACCES|EPERM|EBUSY/i, 'AIB could not write to its install folder. Close programs that may be using it and try again.'],
   [/E404|E403/i, 'npm could not find that exact version of the adapter.'],
   [/EINTEGRITY/i, 'npm rejected the download because its checksum did not match.'],
-  [/ENOENT.*package-lock|EUSAGE|lock file/i, 'The saved lockfile does not match the package. This is an AIB bug.'],
+  [/ENOENT.*package-lock|EUSAGE|lock file/i, 'npm did not accept the saved lockfile.'],
 ];
 // deno-lint-ignore no-control-regex
 const LINE_BREAK = /\r\n|[\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029]/;
 const SKIP_PREFIXES = ['A complete log', 'code ', 'path ', 'errno ', 'syscall '];
 
-/** One plain line saying why npm failed, from the tail of its output. */
-export function failureLine(logText: string, code: number | string): string {
+/** npm's own error lines (prefix removed) of its output; the matching below looks at these, so a warning cannot decide the sentence. */
+function npmErrorLines(text: string): string[] {
+  return text.split(LINE_BREAK).filter((l) => /^\s*npm (?:error|ERR!)/.test(l)).map((l) => l.trim().replace(/^npm (?:error|ERR!)\s*/, ''))
+    .filter((l) => l);
+}
+
+/** npm's first error as it printed it: "EUSAGE: <message>" (code and message), the message alone when there is no code line. '' when none. */
+export function npmFirstError(logText: string): string {
+  const lines = npmErrorLines(logText || '');
+  const code = lines.find((l) => l.startsWith('code '))?.slice(5).trim() ?? '';
+  const message = lines.find((l) => !SKIP_PREFIXES.some((p) => l.startsWith(p)) && !(code && l.startsWith(code))) ?? '';
+  if (code && message) return `${code}: ${message}`;
+  return code || message || lines.find((l) => !l.startsWith('A complete log')) || '';
+}
+
+/** What kind of failure a log shows: a FAILURES entry's index, -1 for none (npm said something this list does not know). */
+function failureKind(logText: string): number {
   const text = logText || '';
-  for (const [pattern, line] of FAILURES) if (pattern.test(text)) return line;
-  const lines = text.split(LINE_BREAK).filter((l) => /^\s*npm (?:error|ERR!)/.test(l)).map((l) =>
-    l.trim().replace(/^npm (?:error|ERR!)\s*/, '')
-  )
-    .filter((l) => l && !SKIP_PREFIXES.some((p) => l.startsWith(p)));
-  if (lines.length) return clip('npm said: ' + lines[0], 160);
+  const errors = npmErrorLines(text).join('\n');
+  return FAILURES.findIndex(([pattern]) => pattern.test(errors || text));
+}
+
+/**
+ * True when `npm ci` failed because it did not accept the saved lockfile (EUSAGE, "lock file", a missing package-lock) or in a way
+ * AIB has no sentence for (an old npm that cannot read the lockfile format): then one `npm install <package>@<exact version>` is
+ * worth a try. Never for the network, the disk, permissions, a missing version or a checksum: those fail the same way again.
+ */
+export function lockfileRejected(logText: string): boolean {
+  const kind = failureKind(logText);
+  return kind === -1 || FAILURES[kind][1] === LOCKFILE_SENTENCE;
+}
+const LOCKFILE_SENTENCE = FAILURES[FAILURES.length - 1][1];
+
+/** One plain line saying why npm failed, from the tail of its output: the sentence for the known kinds, then npm's own first error. */
+export function failureLine(logText: string, code: number | string): string {
+  const kind = failureKind(logText);
+  const detail = npmFirstError(logText);
+  if (kind >= 0) return clip(detail ? `${FAILURES[kind][1]} (npm: ${detail})` : FAILURES[kind][1], 260);
+  if (detail) return clip('npm said: ' + detail, 160);
   return `npm stopped with exit code ${code}.`;
 }
 
@@ -834,65 +864,84 @@ export class Installer {
       npm_config_audit: 'false',
     });
     const logFile = pathOf(agentDir(this.stateDir, agentId), LOG_NAME);
-    const out = Deno.openSync(logFile, { write: true, create: true, truncate: true });
-    let code: number | null = null;
-    try {
-      const child = new Deno.Command(node, {
-        args,
-        cwd: folder,
-        env,
-        clearEnv: true,
-        stdin: 'null',
-        stdout: 'piped',
-        stderr: 'piped',
-        ...treeSpawnOptions(),
-      }).spawn();
-      const pump = async (stream: ReadableStream<Uint8Array>) => {
-        try {
-          for await (const chunk of stream) {
-            let written = 0;
-            while (written < chunk.length) written += out.writeSync(chunk.subarray(written));
-          }
-        } catch { /* the process was killed */ }
-      };
-      const pumps = Promise.all([pump(child.stdout), pump(child.stderr)]);
-      const exited = child.status.then((s) => (code = s.code));
-      job.tree = new ProcessTree(child);
-      if (job.cancelEvent.isSet()) job.tree.kill();
-      const expected = Math.max(1, toInt(entry.packageBytes || 0));
-      let lastSize = 0;
-      while (code === null) {
-        await job.cancelEvent.wait(POLL_SECONDS * 1000, exited);
-        if (job.cancelEvent.isSet()) break;
-        if (code !== null) break;
-        if (now() - lastSize >= SIZE_EVERY_SECONDS) {
-          lastSize = now();
-          this.#progress(job, 'downloading', 8 + 80 * Math.min(1.0, (await folderBytes(folder)) / expected));
-        }
-      }
-      // a killed tree is gone quickly; Windows needs a moment before its files can be deleted
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const finished = await Promise.race([
-        exited.then(() => true),
-        new Promise<boolean>((r) => (timer = setTimeout(() => r(false), 20_000))),
-      ]);
-      clearTimeout(timer);
-      if (!finished) job.tree.kill();
-      await exited;
-      await pumps;
-    } finally {
-      out.close();
-    }
-    if (job.cancelEvent.isSet()) return ['cancelled', ''];
-    if (code !== 0) {
-      let tail = '';
+    /** One npm run into the install log (the log holds this run only, after a note line); its exit code, null when cancelled. */
+    const runNpm = async (args: string[], note: string): Promise<number | null> => {
+      const out = Deno.openSync(logFile, { write: true, create: true, truncate: true });
+      if (note) out.writeSync(new TextEncoder().encode(note + '\n'));
+      let code: number | null = null;
       try {
-        const text = new TextDecoder().decode(Deno.readFileSync(logFile));
-        const chars = [...text];
-        tail = chars.slice(Math.max(0, chars.length - 6000)).join('');
+        const child = new Deno.Command(node, {
+          args,
+          cwd: folder,
+          env,
+          clearEnv: true,
+          stdin: 'null',
+          stdout: 'piped',
+          stderr: 'piped',
+          ...treeSpawnOptions(),
+        }).spawn();
+        const pump = async (stream: ReadableStream<Uint8Array>) => {
+          try {
+            for await (const chunk of stream) {
+              let written = 0;
+              while (written < chunk.length) written += out.writeSync(chunk.subarray(written));
+            }
+          } catch { /* the process was killed */ }
+        };
+        const pumps = Promise.all([pump(child.stdout), pump(child.stderr)]);
+        const exited = child.status.then((s) => (code = s.code));
+        job.tree = new ProcessTree(child);
+        if (job.cancelEvent.isSet()) job.tree.kill();
+        const expected = Math.max(1, toInt(entry.packageBytes || 0));
+        let lastSize = 0;
+        while (code === null) {
+          await job.cancelEvent.wait(POLL_SECONDS * 1000, exited);
+          if (job.cancelEvent.isSet()) break;
+          if (code !== null) break;
+          if (now() - lastSize >= SIZE_EVERY_SECONDS) {
+            lastSize = now();
+            this.#progress(job, 'downloading', 8 + 80 * Math.min(1.0, (await folderBytes(folder)) / expected));
+          }
+        }
+        // a killed tree is gone quickly; Windows needs a moment before its files can be deleted
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const finished = await Promise.race([
+          exited.then(() => true),
+          new Promise<boolean>((r) => (timer = setTimeout(() => r(false), 20_000))),
+        ]);
+        clearTimeout(timer);
+        if (!finished) job.tree.kill();
+        await exited;
+        await pumps;
+      } finally {
+        out.close();
+      }
+      return code;
+    };
+    const logTail = (): string => {
+      try {
+        const chars = [...new TextDecoder().decode(Deno.readFileSync(logFile))];
+        return chars.slice(Math.max(0, chars.length - 6000)).join('');
       } catch { /* unreadable */ }
-      return ['failed', failureLine(tail, code ?? -1)];
+      return '';
+    };
+    let code = await runNpm(args, '');
+    if (job.cancelEvent.isSet()) return ['cancelled', ''];
+    if (code !== 0 && useLock && lockfileRejected(logTail())) {
+      // The reviewed lockfile was refused (an npm that cannot use it): the same exact version, installed without it. npm still checks
+      // the integrity of every package it fetches, and verify() below accepts only the reviewed version.
+      const first = npmFirstError(logTail()) || `exit code ${code}`;
+      console.warn(`installer: npm ci refused the lockfile for ${agentId} (${first}); retrying with npm install ${pkg}@${version}`);
+      for (const stale of ['package-lock.json', 'node_modules']) await removeTree(pathOf(folder, stale)); // npm install overwrites what is left
+      Deno.writeTextFileSync(pathOf(folder, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
+      if (job.cancelEvent.isSet()) return ['cancelled', ''];
+      code = await runNpm(
+        [npmCli, 'install', `${pkg}@${version}`, '--prefix', folder, ...NPM_ARGS],
+        `AIB: npm ci refused the lockfile (${first}); retrying once with npm install ${pkg}@${version}`,
+      );
+      if (job.cancelEvent.isSet()) return ['cancelled', ''];
     }
+    if (code !== 0) return ['failed', failureLine(logTail(), code ?? -1)];
     this.#progress(job, 'verifying', 92);
     const problem = Installer.verify(folder, pkg, version);
     if (problem) return ['failed', problem];

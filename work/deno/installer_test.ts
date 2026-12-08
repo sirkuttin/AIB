@@ -5,7 +5,7 @@
  */
 import { assert, assertEquals, assertRejects } from './_assert.ts';
 import { Frozen } from './_frozen.ts';
-import { deadPid, exists, FAKE_NPM, join, makeInstall, NODE, tempDir, waitFor, withEnv } from './_agents.ts';
+import { deadPid, exists, FAKE_NPM, join, makeInstall, NODE, NODE_REAL, tempDir, waitFor, withEnv } from './_agents.ts';
 import { Aib } from '../../app/server/host/aib.ts';
 import * as adapters from '../../app/server/agents/adapters.ts';
 import * as installer from '../../app/server/agents/installer.ts';
@@ -277,7 +277,10 @@ Deno.test({
     await t.installer.start('claude');
     const done = (await t.finish())!;
     assertEquals(done.state, 'failed');
-    assertEquals(done.message, 'Could not reach the npm registry. Check the internet connection and try again.');
+    assertEquals(
+      done.message,
+      'Could not reach the npm registry. Check the internet connection and try again. (npm: ENOTFOUND: network request to https://registry.npmjs.org failed)',
+    );
     assert(!done.message.includes('\n'));
     assert(!exists(t.versionDir()));
     Deno.env.set('FAKE_NPM_MODE', 'ok');
@@ -301,18 +304,52 @@ const FAILURE_LOGS: [string, number][] = [
   ['npm error \u00e9t\u00e9 \ud83d\ude00 '.repeat(20), 1],
 ];
 
-Deno.test('failure lines match the frozen answers', async () => {
-  assertEquals(installer.failureLine('npm error code ENOSPC', 1), 'The disk is full.');
+Deno.test('failure lines: the known sentence, then the first error npm printed (code and message)', () => {
+  assertEquals(installer.failureLine('npm error code ENOSPC', 1), 'The disk is full. (npm: ENOSPC)');
   assert(installer.failureLine('', 3).includes('exit code 3'));
   assert(
     installer.failureLine('npm error something odd happened\nnpm error A complete log of this run', 1).startsWith(
       'npm said: something odd',
     ),
   );
-  const py = new Frozen();
+  const usage =
+    'npm error code EUSAGE\nnpm error `npm ci` can only install packages when your package.json and package-lock.json are in sync.';
+  const line = installer.failureLine(usage, 1);
+  assert(line.startsWith('npm did not accept the saved lockfile. (npm: EUSAGE: `npm ci` can only install'), line);
+  assert(!line.includes('AIB bug'), line);
+  assertEquals(
+    installer.npmFirstError(usage),
+    'EUSAGE: `npm ci` can only install packages when your package.json and package-lock.json are in sync.',
+  );
+  assertEquals(
+    installer.npmFirstError('npm ERR! code E404\nnpm ERR! 404 Not Found - GET https://x'),
+    'E404: 404 Not Found - GET https://x',
+  );
+  assertEquals(installer.npmFirstError('npm warn deprecated x\n'), '');
+  // a warning that happens to say "network" does not decide the sentence
+  assert(installer.failureLine('npm warn network is slow\nnpm error code EUSAGE\nnpm error boom', 1).startsWith('npm did not accept'));
   for (const [text, code] of FAILURE_LOGS) {
-    assertEquals(installer.failureLine(text, code), await py.call('agent_installer', 'failure_line', [text, code]), text);
+    const out = installer.failureLine(text, code);
+    assert(out.length > 0 && !out.includes('\n') && [...out].length <= 260, text);
   }
+  assertEquals(installer.lockfileRejected(usage), true);
+  assertEquals(installer.lockfileRejected('npm ERR! code ENOENT\nnpm ERR! syscall open\nnpm ERR! path C:\\x\\package-lock.json'), true);
+  assertEquals(installer.lockfileRejected('npm error TypeError: Cannot read properties of undefined'), true); // an old npm: the format is unknown to it
+  for (
+    const no of [
+      'npm error code ENOTFOUND',
+      'npm error code ENOSPC',
+      'npm error code EACCES',
+      'npm error code E404',
+      'npm error code EINTEGRITY',
+    ]
+  ) {
+    assertEquals(installer.lockfileRejected(no), false, no);
+  }
+});
+
+Deno.test('frozen sizes', async () => {
+  const py = new Frozen();
   for (const size of [0, 1, 5 * 1024 ** 2, 1.5 * 1024 ** 2, 2.5 * 1024 ** 2, 900 * 1024 ** 2, 1024 ** 3, 1.25 * 1024 ** 3, 420000000 * 2]) {
     assertEquals(installer.sizeText(size), await py.call('agent_installer', '_size', [size]), String(size));
   }
@@ -562,7 +599,12 @@ Deno.test({
     await using t = base();
     const folder = join(t.state, 'agents', 'claude');
     // another live process holds the lock and records a running job: a start joins it instead of running npm
-    const other = new Deno.Command(Deno.execPath(), { args: ['eval', 'setTimeout(() => {}, 60000)'], stdin: 'null', stdout: 'null', stderr: 'null' }).spawn();
+    const other = new Deno.Command(Deno.execPath(), {
+      args: ['eval', 'setTimeout(() => {}, 60000)'],
+      stdin: 'null',
+      stdout: 'null',
+      stderr: 'null',
+    }).spawn();
     try {
       await new Promise((r) => setTimeout(r, 300));
       Deno.mkdirSync(folder, { recursive: true });
@@ -711,7 +753,10 @@ Deno.test({
       ]);
       aib.store!.setReceipt('claude', 's1', 'sent-1', 'f1', 'working');
       aib.store!.setReceipt('claude', 's1', 'queued-2', 'f2', 'working');
-      aib.connections.set('c1', { id: 'c1', provider: 'claude', sessionId: 's1', closed: false, promptReceipts: receipts, close: async () => {} } as never);
+      aib.connections.set(
+        'c1',
+        { id: 'c1', provider: 'claude', sessionId: 's1', closed: false, promptReceipts: receipts, close: async () => {} } as never,
+      );
       aib.deliberateStop = deliberate;
       await aib.close();
       const unknown = aib.store!.unknownReceipts('claude', 's1').map((u) => u.clientMessageId).sort();
@@ -720,3 +765,118 @@ Deno.test({
     }
   },
 });
+
+// ---- npm ci refused the lockfile: one retry with npm install of the same exact version ------------------------------------
+
+function lockedAllow(t: ReturnType<typeof base>): Record<string, unknown> {
+  const lock = join(t.root, 'claude.lock.json');
+  Deno.writeTextFileSync(lock, '{"lockfileVersion": 3}');
+  const allow = clone(ALLOW) as Record<string, Record<string, unknown>>;
+  allow.claude.lockfile = lock;
+  allow.codex.lockfile = lock;
+  return allow;
+}
+
+for (const agent of ['claude', 'codex'] as const) {
+  Deno.test({
+    name: `${agent}: npm ci refuses the lockfile, then npm install of the exact version succeeds and the retry is logged`,
+    ...sanitize,
+    fn: async () => {
+      await using t = base();
+      Deno.env.set('FAKE_NPM_MODE', 'ci_usage');
+      const made = t.make({ allowList: lockedAllow(t) });
+      await made.start(agent);
+      const done = (await t.finish(agent, made))!;
+      assertEquals(done.state, 'done', JSON.stringify(done));
+      const runs = t.runs();
+      assertEquals(runs.map((r) => r.args[0]), ['ci', 'install']);
+      assertEquals(runs[1].args[1], `${ALLOW[agent].package}@${ALLOW[agent].version}`);
+      for (const flag of ['--ignore-scripts', '--omit=dev', '--no-audit', '--no-fund', '--prefix']) {
+        assert(runs[1].args.includes(flag), flag);
+      }
+      assert(!exists(join(t.versionDir(agent), 'package-lock.json')), 'the refused lockfile is not kept');
+      const log = Deno.readTextFileSync(join(t.state, 'agents', agent, installer.LOG_NAME));
+      assert(log.includes('retrying once with npm install') && log.includes('EUSAGE'), log);
+      assert(adapters.findAibInstall(agent, t.state) !== null);
+    },
+  });
+}
+
+Deno.test({
+  name: 'npm ci refused and npm install refuses too: one retry only, the failure shows the error line npm printed',
+  ...sanitize,
+  fn: async () => {
+    await using t = base();
+    Deno.env.set('FAKE_NPM_MODE', 'usage_always');
+    const made = t.make({ allowList: lockedAllow(t) });
+    await made.start('claude');
+    const done = (await t.finish('claude', made))!;
+    assertEquals(done.state, 'failed');
+    assertEquals(t.runs().map((r) => r.args[0]), ['ci', 'install']);
+    assert(done.message.includes('EUSAGE') && !done.message.includes('AIB bug'), done.message);
+    assert(!exists(t.versionDir()));
+  },
+});
+
+Deno.test({
+  name: 'a network failure of npm ci is not retried',
+  ...sanitize,
+  fn: async () => {
+    await using t = base();
+    Deno.env.set('FAKE_NPM_MODE', 'ci_network');
+    const made = t.make({ allowList: lockedAllow(t) });
+    await made.start('claude');
+    const done = (await t.finish('claude', made))!;
+    assertEquals(done.state, 'failed');
+    assertEquals(t.runs().map((r) => r.args[0]), ['ci']);
+    assert(done.message.startsWith('Could not reach the npm registry'), done.message);
+  },
+});
+
+// ---- real npm (needs the network; skipped offline): the reviewed lockfiles with older npm versions -------------------------
+
+async function online(): Promise<boolean> {
+  try {
+    return (await fetch('https://registry.npmjs.org/npm/9.9.4', { signal: AbortSignal.timeout(5000) })).ok;
+  } catch {
+    return false;
+  }
+}
+
+const REAL_NPM = (await online()) && !!installer.findNpmCli(NODE_REAL);
+for (const version of ['7.24.2', '8.19.4', '9.9.4', '10.9.0', '11.4.2']) {
+  Deno.test({
+    name: `real npm ${version}: npm ci --dry-run accepts the reviewed lockfiles of claude and codex`,
+    ignore: !REAL_NPM,
+    ...sanitize,
+    fn: async () => {
+      using dir = tempDir();
+      const own = join(dir.root, 'npm');
+      const env = { npm_config_cache: join(dir.root, 'cache'), npm_config_update_notifier: 'false', npm_config_audit: 'false' };
+      const run = async (args: string[], cwd: string) => {
+        const out = await new Deno.Command(NODE_REAL, { args, cwd, env, stdin: 'null', stdout: 'piped', stderr: 'piped' }).output();
+        return { code: out.code, text: new TextDecoder().decode(out.stdout) + new TextDecoder().decode(out.stderr) };
+      };
+      Deno.mkdirSync(own, { recursive: true });
+      const cli = installer.findNpmCli(NODE_REAL);
+      const got = await run([cli, 'install', '--prefix', own, `npm@${version}`, '--no-audit', '--no-fund', '--loglevel=error'], dir.root);
+      assertEquals(got.code, 0, got.text);
+      const oldCli = join(own, 'node_modules', 'npm', 'bin', 'npm-cli.js');
+      for (const [agent, entry] of Object.entries(installer.loadAllowList() as Record<string, Record<string, unknown>>)) {
+        if (!entry.lockfile) continue;
+        const folder = join(dir.root, agent);
+        Deno.mkdirSync(folder);
+        const manifest = {
+          name: `studio-agent-${agent}`,
+          version: '1.0.0',
+          private: true,
+          dependencies: { [String(entry.package)]: entry.version },
+        };
+        Deno.writeTextFileSync(join(folder, 'package.json'), JSON.stringify(manifest));
+        Deno.copyFileSync(join(APP_ROOT, String(entry.lockfile)), join(folder, 'package-lock.json'));
+        const ci = await run([oldCli, 'ci', '--dry-run', '--prefix', folder, ...installer.NPM_ARGS], folder);
+        assertEquals(ci.code, 0, `${agent}: ${installer.npmFirstError(ci.text)}\n${ci.text}`);
+      }
+    },
+  });
+}
