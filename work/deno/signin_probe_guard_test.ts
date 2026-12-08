@@ -25,7 +25,7 @@ for (const id of IDS) {
   Deno.test(`sign-in probe of ${id} is refused under test (no stub, no key)`, () => {
     underTest(() => {
       for (const command of [[id], [`/real/bin/${id}`, '--acp']]) {
-        assertThrows(() => new Handshake(command, {}, id), Error, 'Test auth guard');
+        assert(assertThrows(() => new Handshake(command, {}, id), Error).message.includes('Test auth guard'));
       }
     });
   });

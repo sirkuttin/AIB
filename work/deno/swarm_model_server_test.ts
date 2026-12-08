@@ -19,6 +19,12 @@ import { setDistroSource, setWslHostResolver } from '../../app/server/wsl/access
 import { pathOf } from '../../app/server/state/paths.ts';
 
 type Json = Record<string, unknown>;
+// AIB_REVIEW (the project's Review folder) is added to every agent's env at launch, by design; agentLaunch does not include it.
+const withoutReview = (env?: Record<string, string> | null) => {
+  const { AIB_REVIEW, ...rest } = env ?? {};
+  assert(AIB_REVIEW, 'every agent gets AIB_REVIEW');
+  return rest;
+};
 const T = { sanitizeResources: false, sanitizeOps: false };
 const UNIQUE = FAKE_UNIQUE;
 const KEY = 'test-key-not-real-55cc12';
@@ -145,7 +151,7 @@ Deno.test({
     const h = box.swarm.registry.get(id)!;
     const launch = box.launched.find((l) => l.provider === 'claude@strata')!;
     assertEquals(launch.command, newChatArgv, 'the same adapter argv as a New chat');
-    assertEquals(launch.env, newChatEnv, 'the same env as a New chat');
+    assertEquals(withoutReview(launch.env), newChatEnv, 'the same env as a New chat (AIB_REVIEW is added at launch for every agent)');
     for (const [name, value] of Object.entries(modelServerEnv(box.aib.settings.modelServer('strata')!, KEY))) assertEquals(launch.env![name], value, name);
     assertEquals(launch.env!.ANTHROPIC_BASE_URL, url);
     const helper = box.aib.connections.get(h.chat.live)!;
@@ -179,7 +185,7 @@ Deno.test({
     const id = String((out as Json).helper);
     await until(() => box.swarm.registry.get(id)?.state === 'working', 'the helper working', 30);
     const launch = box.launched.find((l) => l.provider === 'codex@strata')!;
-    assertEquals(launch.env, newChatEnv, 'the same env, CODEX_HOME included');
+    assertEquals(withoutReview(launch.env), newChatEnv, 'the same env, CODEX_HOME included');
     assertEquals(box.swarm.registry.get(id)!.chat.mode, 'auto');
   },
 });

@@ -68,6 +68,7 @@ deno task test:prerelease   # the full suite (all three attention modes), then p
 
 `deno task test` runs each file in `work/deno/` in its own `deno test` process, 3 at a time (more has crashed a PC), slowest first (`tools/test.ts`). Files can't see each other's environment variables, the same as when a file runs alone. `deno task test:slow` and `test:fast` split on the `SLOW` list in `tools/test.ts`; a new file is in the fast tier unless you add it there.
 
+- Type-check in every worktree: no install is needed (`nodeModulesDir: none`, npm types come from the shared Deno cache). Run `deno test -A ../work/deno/<file>` from `app/` WITHOUT `--no-check`; a result produced with `--no-check` does not count.
 - Run some files only: `deno task test worktree host_` (names containing either). Pass options to `deno test` after `--`: `deno task test -- --filter "parity"`.
 - `attention_modes_test.ts` runs one of its three host modes (in-process, keeper, split host) per run, in rotation (`.test-logs/attention-rotation.json`); `--attention-all` and `test:prerelease` run all three.
 - A file that fails in the pool gets only its failed tests run again (`deno test --filter`), two files at a time. A test that failed in the pool and passed alone is a flake: the summary lists it and `.test-logs/flaky.json` counts it per test. Fix those; do not rerun until green. A test listed in `tools/test-quarantine.json` (file, exact test name or `*`, reason, date) still runs and is reported, but its failure does not fail the run. The list starts empty.

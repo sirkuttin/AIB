@@ -494,8 +494,14 @@ Deno.test('Maki and Qwen Code entries start their normal adapter with the server
     await aib.connect('qwen@strata', lab.dir);
     await aib.connect('maki@strata', lab.dir);
     assertEquals(launched.map((l) => l.provider), ['qwen@strata', 'maki@strata']);
-    assertEquals(launched[0].env, { OPENAI_BASE_URL: up.url, OPENAI_API_KEY: KEY, OPENAI_MODEL: 'm-b', QWEN_CODE_LEGACY_MCP_BLOCKING: '1' });
-    assertEquals(launched[1].env, { ANTHROPIC_BASE_URL: up.url, ANTHROPIC_API_KEY: KEY });
+    // AIB_REVIEW (the project's Review folder) is set for every agent by design; the rest is the server env
+    const withoutReview = (env?: Record<string, string> | null) => {
+      const { AIB_REVIEW, ...rest } = env ?? {};
+      assert(AIB_REVIEW, 'every agent gets AIB_REVIEW');
+      return rest;
+    };
+    assertEquals(withoutReview(launched[0].env), { OPENAI_BASE_URL: up.url, OPENAI_API_KEY: KEY, OPENAI_MODEL: 'm-b', QWEN_CODE_LEGACY_MCP_BLOCKING: '1' });
+    assertEquals(withoutReview(launched[1].env), { ANTHROPIC_BASE_URL: up.url, ANTHROPIC_API_KEY: KEY });
     const [qwenArgv] = await aib.agentLaunch('qwen@strata');
     assertEquals(qwenArgv.slice(-2), ['--auth-type', 'openai'], 'Qwen Code is told to use OpenAI auth (a stale selectedType in its settings cannot win)');
     assert(!(await aib.agentLaunch('qwen').then(([a]) => a.includes('--auth-type'), () => false)), 'the normal Qwen entry is unchanged');
