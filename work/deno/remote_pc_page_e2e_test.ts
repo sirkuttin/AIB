@@ -454,7 +454,10 @@ async function serveAll(
           'Sec-Fetch-Mode': 'no-cors',
           'Sec-Fetch-Dest': kind.toLowerCase(),
         });}
-      if (url.pathname.startsWith('/api/')) seen.requests++;
+      if (url.pathname.startsWith('/api/')) {
+        seen.requests++;
+        if (Deno.env.get('REQ_LOG')) console.log('REQ', method, url.pathname);
+      }
       if (
         url.pathname.startsWith('/api/live/') ||
         !url.pathname.startsWith('/api/remote/') &&
@@ -508,6 +511,10 @@ async function serveAll(
     })().catch(() => {});
   });
 }
+
+// request budgets: a first load with a chat open takes under half of the bridge's burst (RATE_BURST = 100), a chat switch a fraction
+const LOAD_BUDGET = 48;
+const SWITCH_BUDGET = 22; // measured 12-17 (a second of pollers included)
 
 Deno.test({
   ...OPTS,
@@ -655,7 +662,17 @@ Deno.test({
         10000,
         'the chat opens',
       );
-      await new Promise((r) => setTimeout(r, 2000));
+      await new Promise((r) => setTimeout(r, 400));
+      // the page is up with its first chat open: bootstrap, layout, chat and project lists, the chat's events, state, files, helpers
+      const loadRequests = seen.requests;
+      // switching to another chat: its events and state, and what its panels read
+      const beforeSwitch = seen.requests;
+      await page.eval(
+        `document.querySelectorAll('#connections [data-key]')[1].click()`,
+      );
+      await new Promise((r) => setTimeout(r, 1000));
+      const switchRequests = seen.requests - beforeSwitch;
+      await new Promise((r) => setTimeout(r, 1000));
       const t = seen.bridged;
       let busiest = 0;
       for (let i = 0; i < t.length; i++) {
@@ -664,8 +681,11 @@ Deno.test({
           t.filter((x) => x >= t[i] && x < t[i] + 1000).length,
         );
       }
+      // the request budget (the burst is 100 per computer): a first load and one chat switch each use well under half of it
+      assert(loadRequests <= LOAD_BUDGET, `first load made ${loadRequests} API requests (budget ${LOAD_BUDGET})`);
+      assert(switchRequests <= SWITCH_BUDGET, `a chat switch made ${switchRequests} API requests (budget ${SWITCH_BUDGET})`);
       console.log(
-        `first load: ${seen.requests} API requests, ${t.length} bridged, busiest second ${busiest}`,
+        `first load: ${loadRequests} to load with a chat open, ${switchRequests} for a chat switch; ${seen.requests} API requests, ${t.length} bridged, busiest second ${busiest}`,
       );
       assertEquals(
         seen.limited,

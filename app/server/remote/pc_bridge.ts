@@ -67,10 +67,12 @@ export const REFUSED_HEADERS: readonly string[] = [
 
 /**
  * Rate limit per device (design v2 section 7). Phase 1b tuned it to the computer page: its first load and opening a chat send a
- * burst of page requests at once (13 in the busiest second with one chat and no tabs; several tabs and split panes multiply that),
- * then it polls 2-4 a second. Bursts of 60, 20 per second sustained: a page never waits, a runaway tab still cannot starve AIB.
+ * burst of page requests at once (about 40 for a first load with one chat open, after remote-auth.js shares in-flight reads and
+ * keeps slow-changing ones for 1.5 s; two windows or a split pane double that), then it polls 2-4 a second. A burst of 100 (the
+ * first load takes under half, so a second window or a reload mid-load still fits), 20 per second sustained: a page never waits, a
+ * runaway tab still cannot starve AIB (it is out of tokens after about 5 s above the sustained rate).
  */
-export const RATE_BURST = 60;
+export const RATE_BURST = 100;
 export const RATE_PER_SECOND = 20;
 export class RateLimit {
   #buckets = new Map<string, { tokens: number; at: number }>();

@@ -217,6 +217,8 @@
     if (path === '/api/live/settings') return method === 'GET' ? '/api/remote/pc/settings' : pcOnly;
     if (path === '/api/live/wsl/status' && method === 'GET') return '/api/remote/pc/wsl-status';
     // the PC's programs and screen: no editors here (Files offers Download), no desktop notifications or window lists
+    // no Terminal for this computer: its read is refused anyway, so no request is made for it
+    if (path === '/api/live/terminal/list' && method === 'GET' && S.boot && !can('pc.terminal')) return () => answer(200, { terminals: [] });
     if (path === '/api/live/editors') return () => answer(200, { editors: [], default: '', workspaces: [] });
     // phase 2: this computer's own presence (the PC makes the slot ids from the device; the answer lists only this computer's tabs
     // and says `quiet` while you are at another device: no chime or notification of this page's own then)
@@ -242,6 +244,13 @@
   }
 
   // ---- every request of the page ----
+  const reads = new Map(); // GETs in flight: address -> the fetch's promise
+  /* Slow-changing reads the page asks for again within a moment (every poll, every chat switch): a computer is far from the PC and has
+     a request budget, so an answer under 1.5 s old serves them. Any write the page makes (but not its own presence or layout posts,
+     which these answers do not show) drops the lot, so what the page just changed is read fresh. */
+  const SOON = /^\/api\/(live\/(branch|swarm|ownership|list|read-state|conversation-state|project-prefs|folders\/(gone|kinds)|docs\/list|project\/artifacts|terminal\/list)|sessions|agents|commands|remote\/pc\/(settings|wsl-status))$/;
+  const SOON_MS = 1500;
+  const soon = new Map(); // address -> { at, status, statusText, headers, bytes }
   async function remoteFetch(input, init) {
     const req = input instanceof Request ? input : null;
     let url;
@@ -267,9 +276,37 @@
     if (!options.method) options.method = method;
     // keepalive bodies are capped at 64 KB in all; a bigger one goes without
     if (options.keepalive && !(typeof options.body === 'string' && options.body.length < 32000)) delete options.keepalive;
+    // the same read asked twice at once (two scripts wanting the same list) goes to the PC once
+    if (method !== 'GET' && method !== 'HEAD' && !/^\/api\/(live\/presence|remote\/pc\/(presence|view-prefs))$/.test(url.pathname) && !/^\/api\/live\/view-prefs$/.test(url.pathname)) soon.clear();
+    const keep = method === 'GET' && !req && SOON.test(url.pathname) ? url.pathname + url.search : '';
+    if (keep) {
+      const hit = soon.get(keep);
+      if (hit && Date.now() - hit.at < SOON_MS) {
+        return new Response(hit.bytes.slice(0), { status: hit.status, statusText: hit.statusText, headers: hit.headers });
+      }
+    }
+    const share = method === 'GET' && !req && url.pathname !== '/api/remote/pc/bootstrap';
+    const flightKey = share ? url.pathname + url.search : '';
+    // the shared fetch is nobody's own: a caller that gives up (its AbortSignal) stops waiting, the read carries on for the others
+    const waiting = (p) => {
+      const sig = options.signal;
+      if (!sig) return p;
+      if (sig.aborted) return Promise.reject(new DOMException('Aborted', 'AbortError'));
+      return new Promise((resolve, reject) => {
+        sig.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+        p.then(resolve, reject);
+      });
+    };
+    if (share && reads.has(flightKey)) return waiting(reads.get(flightKey)).then((r) => r.clone());
     let response;
     try {
-      response = await realFetch(url.pathname + url.search, options);
+      if (share) {
+        const one = realFetch(url.pathname + url.search, Object.assign({}, options, { signal: undefined }));
+        reads.set(flightKey, one);
+        const done = () => reads.delete(flightKey);
+        one.then(done, done);
+        response = (await waiting(one)).clone(); // the original stays unread so every waiter can clone it
+      } else response = await realFetch(url.pathname + url.search, options);
     } catch (error) {
       // no answer at all (Tailscale off here, the PC asleep or offline). The page says "Connection lost …" for this request:
       // a POST may have arrived, so the page's own words (check the chat before retrying) stay true.
@@ -291,6 +328,16 @@
     if (response.status >= 502 && response.status <= 504 && !/json/i.test(response.headers.get('content-type') || '')) {
       lost('down');
       return offlineRefusal(method);
+    }
+    if (keep && response.status === 200) {
+      const kept = response.clone();
+      kept.arrayBuffer().then(
+        (bytes) => {
+          if (soon.size > 200) soon.clear();
+          soon.set(keep, { at: Date.now(), status: kept.status, statusText: kept.statusText, headers: Array.from(kept.headers.entries()), bytes });
+        },
+        () => {},
+      );
     }
     return response;
   }
@@ -387,7 +434,28 @@
   // ---- start ----
   const bootCall = () =>
     realFetch('/api/remote/pc/bootstrap', { headers: { 'X-AIB-Device': S.token }, cache: 'no-store', credentials: 'same-origin' });
-  async function refreshBoot() {
+  /* The page asks for its bootstrap from many scripts at once (and again on every chat switch): ones in flight share one request, and
+     an answer under 5 s old serves the page's own asks (`fresh` is for this file's start and retry, which want the PC's word now). */
+  let bootFlight = null;
+  let bootAt = 0;
+  function refreshBoot(fresh) {
+    if (!fresh && S.boot && Date.now() - bootAt < 5000) return Promise.resolve(S.boot);
+    if (!bootFlight) {
+      bootFlight = loadBoot().then(
+        (b) => {
+          bootFlight = null;
+          bootAt = Date.now();
+          return b;
+        },
+        (e) => {
+          bootFlight = null;
+          throw e;
+        },
+      );
+    }
+    return bootFlight;
+  }
+  async function loadBoot() {
     let r = await bootCall();
     if (r.status === 401 && S.session && (await renew())) r = await bootCall();
     if (r.status === 401 || r.status === 403) {
@@ -581,7 +649,7 @@
     let prefs;
     try {
       const both = await Promise.all([
-        refreshBoot(),
+        refreshBoot(true),
         realFetch('/api/remote/pc/view-prefs', {
           headers: { 'X-AIB-Device': S.token },
           cache: 'no-store',
