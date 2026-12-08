@@ -37,6 +37,8 @@ rules: a test that starts the whole server covers all of `server/`, a browser te
 a broad rule reaches is listed, not run (`--all-slow` runs it). A change to `deno.json`, `deno.lock`, `package-lock.json` or
 `go.mod` runs everything. `deno run -A tools/test.ts --help` has every option.
 
+Any change that touches an agent (`server/agents`, `acp`, `host/aib_setup_*`, `swarm`, `allow`, `subagents`) also runs `deno task test agent_parity` (the agent parity test: every catalog agent x every behaviour, with its ledger `work/deno/agent_parity_ledger.json`; `test:affected` picks it up through its imports).
+
 **Smoke: after every step (about 2 minutes).**
 
 ```text

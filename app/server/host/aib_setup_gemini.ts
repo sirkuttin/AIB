@@ -48,7 +48,7 @@ export const geminiSetupMethods = {
   ): Promise<{ id: string; args: string[]; env: Record<string, string>; setup: gemini.GeminiSetup } | null> {
     if (!this.subagents || !this.hasStateDir || !this.worktrees) return null;
     const realAllowed = Deno.env.get('STUDIO_REAL_ADAPTER_TESTS') === '1' || Deno.env.get('AGENT_STUDIO_ALLOW_REAL_AGENT') === '1';
-    if (Deno.env.get('AGENT_STUDIO_TEST') === '1' && !realAllowed) return null;
+    if (Deno.env.get('AGENT_STUDIO_TEST') === '1' && !realAllowed && Deno.env.get('AIB_TEST_PREPARE_FIXTURES') !== '1') return null; // the parity test runs the real setup on a fake
     const id = chatId ?? crypto.randomUUID().replaceAll('-', '');
     let gitProject: '' | 'not a git project' | 'the repository has no commits yet' = '';
     if (!aibWorktree && !wsl) {

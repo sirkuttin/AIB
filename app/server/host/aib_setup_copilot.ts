@@ -2,7 +2,7 @@
  * Aib methods: Copilot's AIB tools and the subagent setup of agents that have native subagents off.
  * Moved out of aib.ts (no change).
  */
-import { Connection, errorText } from '../acp/connection.ts';
+import { Connection, errorText, skipPrepareUnderTest } from '../acp/connection.ts';
 import * as nativeOff from '../subagents/native_off.ts';
 import * as copilotMcp from '../agents/copilot_mcp.ts';
 import { isFixture } from '../acp/connection.ts';
@@ -54,7 +54,7 @@ export const copilotSetupMethods = {
     const agent = nativeOff.nativeOffAgent(provider);
     if (!agent) return null;
     const realAllowed = Deno.env.get('STUDIO_REAL_ADAPTER_TESTS') === '1' || Deno.env.get('AGENT_STUDIO_ALLOW_REAL_AGENT') === '1';
-    if (Deno.env.get('AGENT_STUDIO_TEST') === '1' && (isFixture(command) || !realAllowed)) return null;
+    if (Deno.env.get('AGENT_STUDIO_TEST') === '1' && skipPrepareUnderTest(command, realAllowed)) return null;
     const r = nativeOff.nativeOffRecord(agent, command);
     return { ...(chatId ? { id: chatId } : {}), hooks: { ...offHooks(r.off, r.detail), prompt: r.prompt }, command: r.command, note: r.note };
   },

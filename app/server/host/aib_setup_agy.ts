@@ -2,7 +2,7 @@
  * Aib methods: Antigravity (agy) chat setup (subagent hooks, WSL hooks) and the agy hook route call.
  * Moved out of aib.ts (no change).
  */
-import { Connection, errorText } from '../acp/connection.ts';
+import { Connection, errorText, skipPrepareUnderTest } from '../acp/connection.ts';
 import * as artifactKeys from '../artifacts/keys.ts';
 import { FORWARD_FILE } from '../artifacts/mcp_http.ts';
 import { hookForwarderKnowsAgy, hookForwarderOf, keyForForwarder } from '../keeper/client.ts';
@@ -70,7 +70,7 @@ export const agySetupMethods = {
     wslDistro: string | null = null,
   ): Promise<{ id?: string; env?: Record<string, string>; hooks: NonNullable<Connection['subagentHooks']>; args?: string[] } | null> {
     const realAllowed = Deno.env.get('STUDIO_REAL_ADAPTER_TESTS') === '1' || Deno.env.get('AGENT_STUDIO_ALLOW_REAL_AGENT') === '1';
-    if (Deno.env.get('AGENT_STUDIO_TEST') === '1' && (isFixture(command) || !realAllowed)) return null;
+    if (Deno.env.get('AGENT_STUDIO_TEST') === '1' && skipPrepareUnderTest(command, realAllowed)) return null;
     if (!this.subagents || !this.hasStateDir) return { hooks: offHooks('AIB has no state folder', 'AIB has no state folder') };
     const id = chatId ?? crypto.randomUUID().replaceAll('-', '');
     const off = (why: string, detail: string, extra: Record<string, string> = {}, args?: string[]) => ({

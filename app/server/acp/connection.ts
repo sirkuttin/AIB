@@ -1585,7 +1585,7 @@ export { ThreadEvent, PyTextLines } from './thread_text.ts';
 export type { ClientCapsLike, CapsFactory, Receipt, ConnectionRecovery, SessionLease, AuthState, PendingChange, ConnectionOptions, ContinueStore, WslSpawn } from './conn_types.ts';
 export { SNAPSHOT_VERSION, MAX_SNAPSHOT_BYTES, HISTORY_FLUSH_MS, HISTORY_HELPER_TAIL, historyV2, EVENT_CHUNK_BYTES, KEEPER_LOST } from './conn_limits.ts';
 export type { CheckpointStep } from './conn_limits.ts';
-export { isFixture, guardRealAgent, HOME_VARS, TEMP_VARS, testHomeEnv, guardRealAgentAuth, resolveProgram } from './launch_env.ts';
+export { skipPrepareUnderTest, isFixture, guardRealAgent, HOME_VARS, TEMP_VARS, testHomeEnv, guardRealAgentAuth, resolveProgram } from './launch_env.ts';
 export { TOOLS_LOADING, COMMANDS_RULE, ARTIFACT_PROMPT, WSL_ARTIFACT_PROMPT, CODEX_MCP_STARTUP_WAIT_MS, WORKTREE_PROMPT, SHARED_FOLDER_PROMPT, LOCAL_ONLY_WORKTREE_PROMPT, IGNORED_SHARED_WORKTREE, SHARED_FOLDER_CONTEXT, sharedFolderNote } from './prompts.ts';
 export { OWN_ARTIFACT_TOOL, SWARM_TOOL_NAMES, ownToolName, ownToolAction, backgroundTask, NotStoppable, isOwnArtifactEntry, subagentEnd } from './tool_tracking.ts';
 export { STEER_AGENTS, TERMINAL_SIGNIN_PROVIDERS, steerTiming, isAgentBusyError, busyRetry, STEER_FAILED_NOTE, CODEX_UNREAD_NOTE } from './conn_steer.ts';

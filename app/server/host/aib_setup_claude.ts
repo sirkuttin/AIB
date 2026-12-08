@@ -2,7 +2,7 @@
  * Aib methods: Claude chat setup (subagent hooks, WSL hooks) and the Claude hook route call.
  * Moved out of aib.ts (no change).
  */
-import { Connection, errorText } from '../acp/connection.ts';
+import { Connection, errorText, skipPrepareUnderTest } from '../acp/connection.ts';
 import { isClaudeFamily } from '../agents/claude_family.ts';
 import * as artifactKeys from '../artifacts/keys.ts';
 import { FORWARD_FILE } from '../artifacts/mcp_http.ts';
@@ -47,7 +47,7 @@ export const claudeSetupMethods = {
     if (!this.subagents || !this.hasStateDir) return { hooks: offHooks('AIB has no state folder') };
     // under test only a real agent the run allowed gets hooks (a fixture or a test's own factory runs none, and must not pay for them)
     const realAllowed = Deno.env.get('STUDIO_REAL_ADAPTER_TESTS') === '1' || Deno.env.get('AGENT_STUDIO_ALLOW_REAL_AGENT') === '1';
-    if (Deno.env.get('AGENT_STUDIO_TEST') === '1' && (isFixture(command) || !realAllowed)) return null;
+    if (Deno.env.get('AGENT_STUDIO_TEST') === '1' && skipPrepareUnderTest(command, realAllowed)) return null;
     if (wslDistro) return await this.$wslClaudeHooks(wslDistro, folder, project, aibWorktree, env, chatId);
     try {
       if (!aibWorktree) {

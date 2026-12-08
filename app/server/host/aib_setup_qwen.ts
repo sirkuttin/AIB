@@ -2,7 +2,7 @@
  * Aib methods: Qwen chat setup (subagent hooks, WSL hooks) and the Qwen hook route call.
  * Moved out of aib.ts (no change).
  */
-import { Connection, errorText } from '../acp/connection.ts';
+import { Connection, errorText, skipPrepareUnderTest } from '../acp/connection.ts';
 import { isQwenFamily } from '../agents/claude_family.ts';
 import * as artifactKeys from '../artifacts/keys.ts';
 import { FORWARD_FILE } from '../artifacts/mcp_http.ts';
@@ -70,7 +70,7 @@ export const qwenSetupMethods = {
     wslDistro: string | null = null,
   ): Promise<{ id?: string; env?: Record<string, string>; hooks: NonNullable<Connection['subagentHooks']>; note?: string } | null> {
     const realAllowed = Deno.env.get('STUDIO_REAL_ADAPTER_TESTS') === '1' || Deno.env.get('AGENT_STUDIO_ALLOW_REAL_AGENT') === '1';
-    if (Deno.env.get('AGENT_STUDIO_TEST') === '1' && (isFixture(command) || !realAllowed)) return null;
+    if (Deno.env.get('AGENT_STUDIO_TEST') === '1' && skipPrepareUnderTest(command, realAllowed)) return null;
     if (!this.subagents || !this.hasStateDir) return { hooks: offHooks('AIB has no state folder') };
     const agentEnv = wslEnv ? { ...wslEnv, ...env } : { ...Deno.env.toObject(), ...testHomeEnv(command), ...env };
     const id = chatId ?? crypto.randomUUID().replaceAll('-', '');

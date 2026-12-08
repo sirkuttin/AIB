@@ -78,7 +78,7 @@ function parseArgs(argv, prog) {
       out[key] = value;
     } else out[key] = value;
   }
-  if (unknown.length) fail(`unrecognized arguments: ${unknown.join(' ')}`);
+  if (unknown.length && process.env.FAKE_ACP_IGNORE_UNKNOWN !== '1') fail(`unrecognized arguments: ${unknown.join(' ')}`);
   return out;
 }
 

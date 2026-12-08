@@ -45,6 +45,16 @@ export function isFixture(command: unknown): boolean {
 }
 
 /**
+ * Under test the connect-time setup of an agent (hooks, settings, launch flags: host/aib_setup_*.ts) runs only for a real agent the run
+ * allowed. AIB_TEST_PREPARE_FIXTURES=1 also runs it for a fixture agent under work/, so a fake exercises the real setup (the agent
+ * parity test, work/deno/agent_parity_test.ts). A real, non-fixture command never gets it that way.
+ */
+export function skipPrepareUnderTest(command: unknown, realAllowed: boolean): boolean {
+  if (realAllowed) return isFixture(command);
+  return !(Deno.env.get('AIB_TEST_PREPARE_FIXTURES') === '1' && isFixture(command));
+}
+
+/**
  * Under test (AGENT_STUDIO_TEST=1) a Connection may only start a fixture from the repo's work/ folder; anything else would launch
  * a real agent, so it fails loudly. STUDIO_REAL_ADAPTER_TESTS=1 or AGENT_STUDIO_ALLOW_REAL_AGENT=1 lifts it.
  */
