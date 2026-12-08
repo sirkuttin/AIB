@@ -9,7 +9,8 @@ import { makeRepo, runGit } from './_worktree_fixtures.ts';
 import { Connection } from '../../app/server/acp/connection.ts';
 import { Aib } from '../../app/server/host/aib.ts';
 import { resolveMode } from '../../app/server/agents/mode_ids.ts';
-import { helperModes, levelOf } from '../../app/server/swarm/levels.ts';
+import { BETA_IDS } from '../../app/server/agents/beta_catalog.ts';
+import { helperModes, levelOf, PARENT_LEVELS } from '../../app/server/swarm/levels.ts';
 import { pickProvider, workspaceModesOf } from '../../app/server/swarm/rules.ts';
 import { Swarm } from '../../app/server/swarm/service.ts';
 import { setSwarmEnabled } from '../../app/server/swarm/settings.ts';
@@ -64,9 +65,22 @@ Deno.test('opencode helpers: build is the edit level, plan the read-only one; a 
   }
   assertEquals(helperModes('claude', 'plan', 'opencode'), ['plan']);
   assertEquals(helperModes('opencode', 'plan', 'codex'), ['read-only']);
-  assertEquals(helperModes('opencode', 'build', 'claude'), ['acceptEdits']);
+  assertEquals(helperModes('opencode', 'build', 'claude'), ['bypassPermissions', 'acceptEdits']);
   const named = pickProvider('other', () => '', true, 'opencode', 'opencode/deepseek-v4.1-flash-free');
   assertEquals(named, { provider: 'opencode', model: 'opencode/deepseek-v4.1-flash-free', rule: '', picked_by: 'main agent', skipped: [] });
+});
+
+Deno.test('every provider of the catalog has a parent-level entry (a new provider cannot silently fall back)', () => {
+  for (const id of ['claude', 'codex', ...BETA_IDS]) assertEquals(id in PARENT_LEVELS, true, `no PARENT_LEVELS entry for ${id}`);
+});
+
+Deno.test('opencode build parent: helpers start at full access (no per-command approvals); plan parent: read-only', () => {
+  assertEquals(helperModes('opencode', 'build', 'claude')[0], 'bypassPermissions');
+  assertEquals(helperModes('opencode', 'build', 'codex')[0], 'agent-full-access');
+  assertEquals(helperModes('opencode', 'plan', 'claude'), ['plan']);
+  assertEquals(helperModes('opencode', 'plan', 'codex'), ['read-only']);
+  assertEquals(helperModes('qwen', 'yolo', 'claude')[0], 'bypassPermissions');
+  assertEquals(helperModes('maki', 'build', 'claude'), ['acceptEdits']); // unknown mode: the edit level
 });
 
 class Box {

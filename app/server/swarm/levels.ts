@@ -5,7 +5,8 @@
  *   0 plan / read-only   1 ask (default)   2 edit inside the folder   3 bypass (full access)
  *
  * A helper works in its own copy of the project, so asking per edit there protects nothing: it is never below level 2, except when
- * the starting chat is read-only (plan), whose helpers start read-only. An unknown parent mode gives the edit level (the safe default).
+ * the starting chat is read-only (plan), whose helpers start read-only. An unknown parent mode gives the edit level (the safe default,
+ * logged once so a gap gets noticed).
  * A helper's provider that does not offer a level gets the closest LOWER level it offers, never a broader one.
  */
 import { baseAgent } from '../agents/claude_family.ts';
@@ -24,6 +25,44 @@ export const MODE_LEVELS: Readonly<Record<string, readonly (readonly string[])[]
   opencode: [['plan'], [], ['build'], []],
 };
 
+/**
+ * The level of every mode a PARENT chat can be in, by what the chat really does: 3 = it runs shell commands without asking the owner,
+ * 0 = read-only. Every provider of the catalog has an entry (a test checks it); a mode not listed is unknown and gives the edit level.
+ * OpenCode build: AIB's config (acp/opencode_config.ts) only adds deny rules and OpenCode's default permission is allow, so build
+ * runs bash without asking: bypass. The other agents' ids come from their docs and are UNCONFIRMED against real runs; where a mode
+ * is not listed here the agent asks (copilot, cursor agent, cline act, maki build, kilo, kimi) so the edit level is the true level.
+ */
+export const PARENT_LEVELS: Readonly<Record<string, readonly (readonly string[])[]>> = {
+  ...MODE_LEVELS,
+  opencode: [['plan'], [], [], ['build']],
+  qwen: [['plan'], ['default'], ['auto-edit'], ['yolo']],
+  copilot: [['https://agentclientprotocol.com/protocol/session-modes#plan'], [], [], []],
+  cursor: [['plan', 'ask'], [], [], []],
+  goose: [['chat'], ['approve', 'smart_approve'], [], ['auto']],
+  vibe: [['plan'], ['default'], ['accept-edits'], ['auto-approve']],
+  cline: [['plan'], [], [], []],
+  kimi: [[], [], [], []],
+  kilo: [['plan', 'architect', 'ask'], [], [], []],
+  maki: [['plan'], [], [], []],
+  antigravity: [['plan'], ['default'], ['accept-edits'], []],
+};
+
+const warned = new Set<string>();
+
+/** The level of a PARENT chat's mode (see PARENT_LEVELS); null when unknown (logged once per provider and mode). */
+export function parentLevelOf(provider: string, modeId: string | null | undefined): Level | null {
+  const base = baseAgent(provider);
+  const table = PARENT_LEVELS[base];
+  const at = table && modeId ? table.findIndex((ids) => ids.includes(modeId)) : -1;
+  if (at >= 0) return at as Level;
+  const key = `${base}:${modeId ?? ''}`;
+  if (!warned.has(key)) {
+    warned.add(key);
+    console.warn(`[swarm] unknown parent mode "${modeId ?? ''}" of ${base}: its helpers start at the edit level`);
+  }
+  return null;
+}
+
 /** The level of a mode id of an agent (`claude@strata` counts as `claude`); null when it is not known. */
 export function levelOf(provider: string, modeId: string | null | undefined): Level | null {
   const table = MODE_LEVELS[baseAgent(provider)];
@@ -39,7 +78,7 @@ export function levelOf(provider: string, modeId: string | null | undefined): Le
 export function helperModes(parentProvider: string, parentMode: string | null | undefined, helper: string): string[] {
   const table = MODE_LEVELS[baseAgent(helper)];
   if (!table) return [];
-  const level = levelOf(parentProvider, parentMode);
+  const level = parentLevelOf(parentProvider, parentMode);
   if (level === READ_ONLY) return [...table[READ_ONLY]];
   const top = level === null || level < EDIT ? EDIT : level;
   const out: string[] = [];
