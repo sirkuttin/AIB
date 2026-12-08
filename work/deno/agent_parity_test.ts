@@ -19,6 +19,7 @@ import { assert, assertEquals } from "./_assert.ts";
 import { FAKE, NODE, until } from "./_connection.ts";
 import { Connection } from "../../app/server/acp/connection.ts";
 import { isOwnArtifactEntry } from "../../app/server/acp/tool_tracking.ts";
+import { Handshake } from "../../app/server/agents/signin.ts";
 import { testAuthProblem } from "../../app/server/acp/test_auth_guard.ts";
 import { BETA_IDS } from "../../app/server/agents/beta_catalog.ts";
 import {
@@ -37,6 +38,7 @@ import {
   storedSessions,
 } from "../../app/server/history/stored_chats.ts";
 import {
+  bypassModesOf,
   helperModes,
   MODE_LEVELS,
   PARENT_LEVELS,
@@ -467,7 +469,7 @@ function shellShapeReads(agent: string): boolean {
     const file = base === "gemini"
       ? "gemini_acp_permission_shapes.json"
       : "antigravity_acp_permission_shapes.json";
-    const label = base === "gemini" ? "shell_git_status" : "run_git_status";
+    const label = base === "gemini" ? "shell_git_push" : "run_git_status";
     const shapes = JSON.parse(read(here(file))) as {
       shapes: { label: string; request: Json }[];
     };
@@ -483,11 +485,6 @@ function shellShapeReads(agent: string): boolean {
     };}
   return readRequest(params, ctx).kind === "shell";
 }
-
-const GUARD_FILES = {
-  signin: read(SERVER("agents/signin.ts")),
-  beta: read(SERVER("agents/beta_signin.ts")),
-};
 
 interface Behaviour {
   name: string;
@@ -639,9 +636,8 @@ const BEHAVIOURS: Behaviour[] = [
   {
     name: "bypass-level-known",
     run(agent) {
-      const table = PARENT_LEVELS[baseOf(agent)];
       return yes(
-        table && table[3].length > 0,
+        bypassModesOf(agent).length > 0,
         "no bypass (full access) mode id known: its helpers cannot take that level",
       );
     },
@@ -786,13 +782,18 @@ const BEHAVIOURS: Behaviour[] = [
           "a real launch without a stub endpoint and key is not refused",
         );
       }
-      const base = baseOf(agent);
-      const usesSignin = base === "claude" || base === "codex";
-      const probe = isCustom(agent)
-        ? true
-        : usesSignin
-        ? GUARD_FILES.signin.includes("guardRealAgentAuth")
-        : GUARD_FILES.beta.includes("guardRealAgentAuth");
+      // the sign-in probe's launch (signin.ts Handshake: every probe's process) is refused before any process exists
+      let probe = false;
+      const was = Deno.env.get("AGENT_STUDIO_TEST");
+      Deno.env.set("AGENT_STUDIO_TEST", "1");
+      try {
+        new Handshake(real, {}, agent).process.kill();
+      } catch (e) {
+        probe = String((e as Error).message).includes("Test auth guard");
+      } finally {
+        if (was === undefined) Deno.env.delete("AGENT_STUDIO_TEST");
+        else Deno.env.set("AGENT_STUDIO_TEST", was);
+      }
       return yes(
         probe,
         "the sign-in check starts the real agent without the test auth guard (agents/signin.ts, beta_signin.ts)",

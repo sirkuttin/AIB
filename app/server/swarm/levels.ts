@@ -78,3 +78,19 @@ export function currentModeOf(state: Record<string, unknown>): string {
   const id = modes && typeof modes === 'object' ? (modes as { currentModeId?: unknown }).currentModeId : '';
   return typeof id === 'string' ? id : '';
 }
+
+const warnedBypass = new Set<string>();
+
+/**
+ * The agent's no-ask (bypass, level 3) mode ids from the agent table (parentLevels), best first. [] when none is known: logged once
+ * per agent, and its helpers cannot take that level (a helper gets the closest lower level it offers).
+ */
+export function bypassModesOf(provider: string): readonly string[] {
+  const base = baseAgent(provider);
+  const ids = PARENT_LEVELS[base]?.[3] ?? [];
+  if (!ids.length && !warnedBypass.has(base)) {
+    warnedBypass.add(base);
+    console.warn(`[swarm] no bypass (no-ask) mode id known for ${base}: its helpers cannot take that level`);
+  }
+  return ids;
+}

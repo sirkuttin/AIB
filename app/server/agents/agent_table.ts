@@ -49,6 +49,15 @@ export type McpRoute = 'acp' | 'codex-config' | 'opencode-config' | 'copilot-fil
 /** The permission request shapes AIB's allow rules can read (allow/matcher.ts readRequest); 'generic' is the ACP common shape only. */
 export type RequestShape = 'claude' | 'codex' | 'gemini' | 'antigravity' | 'generic';
 
+/**
+ * Where AIB's allow rules read the shell command of a permission request (allow/matcher.ts readRequest):
+ * 'shape'             the recorded shape of requestShape ('claude' | 'codex' | 'gemini' | 'antigravity') carries it;
+ * 'rawInput.command'  an ACP `execute` request whose rawInput.command is the command string (the argument name of the agent's own
+ *                     shell tool; UNCONFIRMED against a recorded request: no real CLI is installed for tests);
+ * null                the agent's request carries no command text AIB knows of: every command asks (honest gap).
+ */
+export type ShellCommandSource = 'shape' | 'rawInput.command' | null;
+
 export interface AgentFacts {
   readonly id: AgentKey;
   readonly kind: 'builtin' | 'beta';
@@ -76,6 +85,8 @@ export interface AgentFacts {
   readonly wslSubagents: boolean;
   readonly mcpRoute: McpRoute;
   readonly requestShape: RequestShape;
+  /** Where the shell command of this agent's permission requests is read for allow rules (see ShellCommandSource). */
+  readonly shellCommand: ShellCommandSource;
   /** The keeper's hook forwarder guards this agent's shell commands (keeper/hookforward.go, hookforward_agy.go). */
   readonly keeperGuard: boolean;
   /** Position in the test auth guard's program-name guess (acp/test_auth_guard.ts); null: no rule, a real launch is refused. */
@@ -117,6 +128,7 @@ export const AGENT_TABLE = {
     wslSubagents: true,
     mcpRoute: 'acp',
     requestShape: 'claude',
+    shellCommand: 'shape',
     keeperGuard: true,
     testAuthRank: 0,
     signinProbe: 'builtin',
@@ -142,6 +154,7 @@ export const AGENT_TABLE = {
     wslSubagents: true,
     mcpRoute: 'codex-config',
     requestShape: 'codex',
+    shellCommand: 'shape',
     keeperGuard: true,
     testAuthRank: 1,
     signinProbe: 'builtin',
@@ -166,6 +179,7 @@ export const AGENT_TABLE = {
     wslSubagents: false,
     mcpRoute: 'copilot-file',
     requestShape: 'generic',
+    shellCommand: 'rawInput.command',
     keeperGuard: false,
     testAuthRank: 5,
     signinProbe: 'beta',
@@ -192,6 +206,7 @@ export const AGENT_TABLE = {
     wslSubagents: false,
     mcpRoute: 'opencode-config',
     requestShape: 'generic',
+    shellCommand: 'rawInput.command',
     keeperGuard: false,
     testAuthRank: 6,
     signinProbe: 'beta',
@@ -216,6 +231,7 @@ export const AGENT_TABLE = {
     wslSubagents: false,
     mcpRoute: 'acp',
     requestShape: 'gemini',
+    shellCommand: 'shape',
     keeperGuard: true,
     testAuthRank: 2,
     signinProbe: 'beta',
@@ -240,6 +256,7 @@ export const AGENT_TABLE = {
     wslSubagents: true,
     mcpRoute: 'acp',
     requestShape: 'generic',
+    shellCommand: 'rawInput.command',
     keeperGuard: true,
     testAuthRank: 3,
     signinProbe: 'beta',
@@ -264,6 +281,7 @@ export const AGENT_TABLE = {
     wslSubagents: false,
     mcpRoute: 'acp',
     requestShape: 'generic',
+    shellCommand: null,
     keeperGuard: false,
     testAuthRank: null,
     signinProbe: 'beta',
@@ -288,6 +306,7 @@ export const AGENT_TABLE = {
     wslSubagents: false,
     mcpRoute: 'acp',
     requestShape: 'generic',
+    shellCommand: 'rawInput.command',
     keeperGuard: false,
     testAuthRank: null,
     signinProbe: 'beta',
@@ -313,6 +332,7 @@ export const AGENT_TABLE = {
     wslSubagents: false,
     mcpRoute: 'acp',
     requestShape: 'generic',
+    shellCommand: 'rawInput.command',
     keeperGuard: false,
     testAuthRank: null,
     signinProbe: 'beta',
@@ -337,6 +357,7 @@ export const AGENT_TABLE = {
     wslSubagents: false,
     mcpRoute: 'acp',
     requestShape: 'generic',
+    shellCommand: 'rawInput.command',
     keeperGuard: false,
     testAuthRank: null,
     signinProbe: 'beta',
@@ -361,6 +382,7 @@ export const AGENT_TABLE = {
     wslSubagents: false,
     mcpRoute: 'acp',
     requestShape: 'generic',
+    shellCommand: 'rawInput.command',
     keeperGuard: false,
     testAuthRank: null,
     signinProbe: 'beta',
@@ -386,6 +408,7 @@ export const AGENT_TABLE = {
     wslSubagents: false,
     mcpRoute: 'opencode-config',
     requestShape: 'generic',
+    shellCommand: 'rawInput.command',
     keeperGuard: false,
     testAuthRank: null,
     signinProbe: 'beta',
@@ -410,6 +433,7 @@ export const AGENT_TABLE = {
     wslSubagents: false,
     mcpRoute: 'acp',
     requestShape: 'generic',
+    shellCommand: 'rawInput.command',
     keeperGuard: false,
     testAuthRank: 4,
     signinProbe: 'beta',
@@ -443,6 +467,7 @@ export const AGENT_TABLE = {
     wslSubagents: true,
     mcpRoute: 'acp',
     requestShape: 'antigravity',
+    shellCommand: 'shape',
     keeperGuard: true,
     testAuthRank: -1, // matched by its own program-name test before the list
     signinProbe: 'beta',
@@ -486,6 +511,12 @@ export function factsOf(provider: string): AgentFacts | null {
 
 /** What AIB's allow rules can read of this agent's permission requests ('generic' for custom-* and every agent with no recorded shape). */
 export const requestShapeOf = (provider: string): RequestShape => factsOf(provider)?.requestShape ?? 'generic';
+
+/** Where this agent's shell command is read for allow rules; custom-* and unknown ids use the ACP common shape (rawInput.command). */
+export const shellCommandOf = (provider: string): ShellCommandSource => {
+  const facts = factsOf(provider);
+  return facts ? facts.shellCommand : 'rawInput.command';
+};
 
 /** The agent's chats run with subagent hooks (worktree rules + landing): Claude, Codex, Qwen, Antigravity (the last only with a key). */
 export const hasSubagentHooks = (provider: string): boolean => {

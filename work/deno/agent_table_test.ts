@@ -42,6 +42,7 @@ const FIELDS = [
   "wslSubagents",
   "mcpRoute",
   "requestShape",
+  "shellCommand",
   "keeperGuard",
   "testAuthRank",
   "signinProbe",

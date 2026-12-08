@@ -5,7 +5,7 @@
  */
 import { basename, isAbsolute, relative, resolve } from 'node:path';
 import { isClaudeFamily, isCodexFamily } from '../agents/claude_family.ts';
-import { requestShapeOf } from '../agents/agent_table.ts';
+import { requestShapeOf, shellCommandOf } from '../agents/agent_table.ts';
 import {
   batArgProblem,
   downloadAndRun,
@@ -222,6 +222,12 @@ export function readRequest(params: unknown, ctx: MatchContext): Request {
     // On Windows Codex runs commands through PowerShell: a string without its wrapper can't be read as bash (review H10).
     if (Deno.build.os === 'windows' && !ctx.linux && !Array.isArray(raw.command)) return { kind: 'unknown', reason: 'Codex command without its shell' };
     return { kind: 'shell', shell: 'bash', command: stripAibPrefix(command), cwd, escalation };
+  }
+  // every other agent: the table says whether its execute request carries the command in rawInput.command (agents/agent_table.ts shellCommand)
+  if (shape === 'generic' && call.kind === 'execute' && shellCommandOf(ctx.provider) === 'rawInput.command') {
+    if (!isStr(raw.command) || !raw.command.trim()) return { kind: 'unknown', reason: 'no command' };
+    if (isStr(raw.url) || isDict(raw.network)) return { kind: 'unknown', reason: 'asks for network access' };
+    return { kind: 'shell', shell: googleShell(ctx), command: stripAibPrefix(raw.command), cwd: ctx.cwd, escalation: '' };
   }
   return { kind: 'unknown', reason: `AIB can't read ${ctx.provider || 'this agent'}'s requests yet` };
 }
