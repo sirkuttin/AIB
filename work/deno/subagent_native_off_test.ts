@@ -20,6 +20,7 @@ import { makeRepo, Sandbox } from './_worktree_fixtures.ts';
 import { FakeWslHost } from './_wsl_fake.ts';
 import { INSTRUCTIONS_MARK } from '../../app/server/acp/prompts.ts';
 import { Connection } from '../../app/server/acp/connection.ts';
+import { withLaunchDeny } from '../../app/server/acp/launch_deny.ts';
 import { Aib } from '../../app/server/host/aib.ts';
 import { setWslHostResolver } from '../../app/server/wsl/access.ts';
 import { KeeperLink } from '../../app/server/keeper/link.ts';
@@ -149,7 +150,7 @@ for (const [agent, command, flag] of [['maki', MAKI, MAKI_FLAG], ['copilot', COP
       const aib = host.aib(command);
       const c = await aib.connect(agent, host.box.project, null, {});
       await until(() => c.ready, 'the chat is ready', 30);
-      assertEquals(host.commands.at(-1), nativeOffCommand(agent, command), 'the agent is started with the flag');
+      assertEquals(host.commands.at(-1), withLaunchDeny(agent, nativeOffCommand(agent, command) ?? []), 'the agent is started with the flag');
       assert(host.commands.at(-1)!.includes(flag));
       assertEquals(c.subagentHooks!.off, NATIVE_OFF_REASON);
       assertEquals(c.subagentHooks!.prompt, nativeOffPrompt(agent));
@@ -303,7 +304,7 @@ Deno.test({
         const sent = lab.commands.at(-1)!;
         assertEquals(
           sent,
-          agent === 'maki' ? ['/usr/local/bin/maki', MAKI_FLAG, 'acp'] : ['/usr/local/bin/copilot', '--acp', COPILOT_FLAG],
+          agent === 'maki' ? ['/usr/local/bin/maki', MAKI_FLAG, 'acp'] : withLaunchDeny('copilot', ['/usr/local/bin/copilot', '--acp', COPILOT_FLAG]),
           JSON.stringify(lab.commands),
         );
         assertEquals(c.subagentHooks!.off, NATIVE_OFF_REASON);
