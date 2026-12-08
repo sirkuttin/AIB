@@ -9,7 +9,8 @@
  */
 import { sharedGuardGlobs } from '../allow/shell_guard.ts';
 import type { McpServer } from './breadth.ts';
-import { mcpRouteOf } from '../agents/agent_table.ts';
+import { factsOf, mcpRouteOf } from '../agents/agent_table.ts';
+import { nativeOffConfigEnabled } from './native_off_env.ts';
 
 export const OPENCODE_CONFIG_ENV = 'OPENCODE_CONFIG_CONTENT';
 
@@ -19,8 +20,11 @@ export const OPENCODE_CONFIG_ENV = 'OPENCODE_CONFIG_CONTENT';
  * it is on again. AIB_OPENCODE_DENY_TASK=0 turns it off.
  */
 export function opencodeDenyTaskEnabled(): boolean {
-  return Deno.env.get('AIB_OPENCODE_DENY_TASK') !== '0';
+  return nativeOffConfigEnabled();
 }
+
+/** The environment variables the inline config goes in for this agent (table configEnv: OpenCode's; Kilo's own plus OpenCode's). */
+export const configEnvOf = (provider: string): readonly string[] => factsOf(provider)?.configEnv ?? [];
 
 export function isOpenCodeProvider(provider: string): boolean {
   return mcpRouteOf(provider) === 'opencode-config'; // agents/agent_table.ts mcpRoute
@@ -96,6 +100,7 @@ export function withOpenCodeGuard(
   servers: McpServer[] = [],
 ): Record<string, string> {
   if (!isOpenCodeProvider(provider)) return env;
-  const merged = withOpenCodeDeny(env[OPENCODE_CONFIG_ENV] ?? inherited, helperTool, servers);
-  return merged === null ? env : { ...env, [OPENCODE_CONFIG_ENV]: merged };
+  const names = configEnvOf(provider);
+  const merged = withOpenCodeDeny(names.map((n) => env[n]).find((v) => v) ?? inherited, helperTool, servers);
+  return merged === null ? env : { ...env, ...Object.fromEntries(names.map((n) => [n, merged])) };
 }

@@ -81,13 +81,14 @@ import {
   LOCAL_ONLY_WORKTREE_PROMPT,
   IGNORED_SHARED_WORKTREE,
   INSTRUCTIONS_MARK,
-  OPENCODE_SUBAGENTS_OFF_NOTE,
+  nativeSubagentLine,
 } from './prompts.ts';
 import { type ToolSeen, type BackgroundTool, isOwnArtifactEntry, subagentEnd } from './tool_tracking.ts';
 import { STEER_AGENTS } from './conn_steer.ts';
 import { ReplayWindow, quietSeconds, followUpSeconds } from './replay_window.ts';
 import { OpenCodeChildren } from './opencode_children.ts';
-import { OPENCODE_CONFIG_ENV, opencodeDenyTaskEnabled, opencodeUsable, withOpenCodeGuard } from './opencode_config.ts';
+import { configEnvOf, opencodeDenyTaskEnabled, opencodeUsable, withOpenCodeGuard } from './opencode_config.ts';
+import { nativeOffByConfig, toolsOffInherited, withToolsOff } from './native_off_env.ts';
 import { replayMethods, type ReplayMethods } from './conn_replay.ts';
 import { installMethods } from './install_methods.ts';
 import { historyMethods, type HistoryMethods } from './conn_history.ts';
@@ -656,9 +657,12 @@ export class Connection {
     return this.swarm?.role === 'main' && this.mcpServers.some(isOwnArtifactEntry);
   }
 
-  /** OpenCode: is its native `task` tool denied in this chat? Opt-in (opencodeDenyTaskEnabled) and only with the helper tool. */
-  deniesNativeTask(): boolean {
-    return opencodeDenyTaskEnabled() && this.hasHelperTool();
+  /**
+   * Are this agent's native subagents turned off through its own config in this chat (OpenCode, Kilo: task denied; Vibe: task tool
+   * disabled; acp/native_off_env.ts)? Only with the helper tool: without it the agent keeps them (never neither).
+   */
+  deniesNativeSubagents(): boolean {
+    return nativeOffByConfig(this.provider) && opencodeDenyTaskEnabled() && this.hasHelperTool();
   }
 
   /** CODEX_CONFIG could not take the MCP servers (not a JSON object): the chat keeps the ACP route. */
@@ -689,7 +693,11 @@ export class Connection {
 
   /** The agent's environment with the chat's MCP servers merged into its CODEX_CONFIG (Codex family; `inherited`: the server's own). */
   #withMcpConfig(env: Record<string, string>, inherited: string | undefined): Record<string, string> {
-    env = withOpenCodeGuard(this.provider, env, Deno.env.get(OPENCODE_CONFIG_ENV), this.deniesNativeTask(), this.#openCodeMcp() ? this.mcpServers : []); // OpenCode: the shell_guard deny rules, every mode
+    const names = configEnvOf(this.provider);
+    const denies = this.deniesNativeSubagents();
+    // OpenCode family: the shell_guard deny rules, every mode, the task deny and the MCP servers
+    env = withOpenCodeGuard(this.provider, env, names.map((n) => Deno.env.get(n)).find((v) => v), denies, this.#openCodeMcp() ? this.mcpServers : []);
+    env = withToolsOff(this.provider, env, toolsOffInherited(this.provider), denies); // Vibe: its task tool off
     if (!this.#codexMcp()) return env;
     const merged = withCodexMcp(env.CODEX_CONFIG ?? inherited, this.mcpServers, (server) => isOwnArtifactEntry(server));
     if (merged === null) {
@@ -1090,7 +1098,7 @@ export class Connection {
     const subagents = this.subagentHooks?.prompt ? this.subagentHooks.prompt : isDict(this.subagentHooks?.settings?.hooks) ? SUBAGENT_PROMPT : this.subagentHooks?.deny
       ? (this.subagentHooks.off === 'Git Bash not found' ? SUBAGENTS_OFF_NO_BASH_PROMPT : SUBAGENTS_OFF_PROMPT)
       : this.subagentRule || // Antigravity: asked for, not enforced
-        (subagentControlOf(this.provider) === 'deny' && this.deniesNativeTask() ? OPENCODE_SUBAGENTS_OFF_NOTE : ''); // OpenCode: its task tool is denied
+        nativeSubagentLine(this.provider, this.deniesNativeSubagents()); // task denied/disabled by config, or asked only
     const base = this.promptBase(servers);
     if (!own && !local && !brief && !subagents && !review) {
       this.promptServed?.('', base);

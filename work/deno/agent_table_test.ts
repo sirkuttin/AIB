@@ -48,6 +48,8 @@ const FIELDS = [
   "wsl",
   "toolServers",
   "connectHook",
+  "configEnv",
+  "toolsOffEnv",
   "modelServer",
   "limits",
 ].sort();

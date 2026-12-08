@@ -76,7 +76,8 @@ Deno.test('opencode config: an earlier inline config is kept, rules go last, bad
   const env = { A: 'b' };
   assertEquals(withOpenCodeGuard('opencode', { [OPENCODE_CONFIG_ENV]: 'not json' }), { [OPENCODE_CONFIG_ENV]: 'not json' });
   assertEquals(withOpenCodeGuard('claude', env), env);
-  assertEquals(withOpenCodeGuard('kilo', env), env);
+  assert('KILO_CONFIG_CONTENT' in withOpenCodeGuard('kilo', env), 'Kilo takes the same config (agent table configEnv)');
+  assertEquals(withOpenCodeGuard('cursor', env), env);
   assert(OPENCODE_CONFIG_ENV in withOpenCodeGuard('opencode', env));
 });
 
@@ -102,7 +103,8 @@ Deno.test({
     const got = await launched('opencode');
     const config = JSON.parse(String(got.OPENCODE_CONFIG_CONTENT)) as Json;
     for (const command of MUST_DENY) assert(denied(config, command), command);
-    assertEquals((await launched('kilo')).OPENCODE_CONFIG_CONTENT, null);
+    const kilo = await launched('kilo');
+    assert(denied(JSON.parse(String(kilo.KILO_CONFIG_CONTENT)) as Json, MUST_DENY[0]), 'Kilo gets the same deny rules in KILO_CONFIG_CONTENT');
     assertEquals((await launched('claude')).OPENCODE_CONFIG_CONTENT, null);
   },
 });

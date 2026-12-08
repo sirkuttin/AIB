@@ -2,7 +2,8 @@
  * Aib methods: opening a chat (connect) and wiring a connection to the host.
  * Moved out of aib.ts (no change).
  */
-import { INSTRUCTIONS_MARK } from '../acp/prompts.ts';
+import { INSTRUCTIONS_MARK, NATIVE_ASKED_CHAT_NOTE, NATIVE_CONFIG_OFF_CHAT_NOTE } from '../acp/prompts.ts';
+import { nativeOffByConfig } from '../acp/native_off_env.ts';
 import { Connection, type ConnectionOptions, errorText } from '../acp/connection.ts';
 import * as agentRegistry from '../agents/agent_registry.ts';
 import { isClaudeFamily, isCodexFamily, isModelServerId, isQwenFamily, serverIdOf } from '../agents/claude_family.ts';
@@ -30,7 +31,7 @@ import { log } from './aib_util.ts';
 import { reviewDirOf } from '../review/service.ts';
 import { type ConnectOptions, OWN_CONTEXT } from './aib_options.ts';
 import { NO_GIT_BASH, SUBAGENTS_OFF_NO_BASH, recheckSubagentHooks, offHooks } from './aib_helpers.ts';
-import { type ConnectCtx, connectHookOf } from './aib_connect_hooks.ts';
+import { type ConnectCtx, effectiveHookOf } from './aib_connect_hooks.ts';
 import type { Aib } from './aib.ts';
 
 export const connectMethods = {
@@ -154,7 +155,7 @@ export const connectMethods = {
       const chatId = reopen?.id ?? null;
       // Each agent's connect-time rules sit behind its hook (aib_connect_hooks.ts, written in its aib_setup_<agent>.ts); connect() runs
       // the same steps for every agent. Order kept from before the split: prepare (subagent setup, may add to env), then the options.
-      const hook = connectHookOf(provider);
+      const hook = effectiveHookOf(provider);
       const x: ConnectCtx = {
         provider,
         resume,
@@ -262,7 +263,8 @@ export const connectMethods = {
           if (warming) await warming; // bounded by the helper call's own time limit; never throws
           // The first chat line about subagents being off: the agent's own (Claude's), else the generic ones. Then the agent's own
           // prompt rule and lines (afterSetup); an agent has one hook, so no two agents' lines mix.
-          const offNote = hook.offNote?.call(this, x, c) ?? null;
+          const offNote = hook.offNote?.call(this, x, c) ??
+            (resume || !nativeOffByConfig(provider) ? null : c.deniesNativeSubagents() ? NATIVE_CONFIG_OFF_CHAT_NOTE : NATIVE_ASKED_CHAT_NOTE); // OpenCode, Kilo, Vibe: said once, in a new chat
           if (offNote) {
             c.recordedEvent('studio_note', { message: offNote, sessionId: c.sessionId });
           } else if (c.subagentHooks?.off === NO_GIT_BASH) {

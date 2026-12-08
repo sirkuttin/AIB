@@ -15,6 +15,7 @@
  */
 import type { Connection } from '../acp/connection.ts';
 import { baseAgent } from '../agents/claude_family.ts';
+import { subagentControlOf } from '../agents/agent_table.ts';
 import type { Plan } from '../worktrees/worktrees.ts';
 import type { GeminiSetup } from '../subagents/gemini.ts';
 import type { Aib } from './aib.ts';
@@ -23,7 +24,7 @@ import { codexConnectHook } from './aib_setup_codex.ts';
 import { geminiConnectHook } from './aib_setup_gemini.ts';
 import { qwenConnectHook } from './aib_setup_qwen.ts';
 import { agyConnectHook } from './aib_setup_agy.ts';
-import { opencodeConnectHook } from './aib_setup_opencode.ts';
+import { askedConnectHook, opencodeConnectHook } from './aib_setup_opencode.ts';
 import { copilotConnectHook, makiConnectHook } from './aib_setup_copilot.ts';
 
 /** What connect() knows when it calls a hook. `prepared` and `launchCommand` are filled as connect() goes. */
@@ -93,6 +94,8 @@ const CONNECT_HOOKS: Record<string, ConnectHook> = {
   maki: makiConnectHook,
   gemini: geminiConnectHook,
   opencode: opencodeConnectHook,
+  kilo: opencodeConnectHook, // an OpenCode fork: MCP servers, deny rules and the task deny in its inline config
+  vibe: opencodeConnectHook, // starts late: its task tool is turned off in its environment once the helper tool is known
 };
 
 /** The connect hook of this provider id, or an empty one (an agent without connect-time rules). */
@@ -101,5 +104,15 @@ export function connectHookOf(provider: string): ConnectHook {
   return hook && (!hook.exact || hook.exact === provider) ? hook : NO_HOOK;
 }
 const NO_HOOK: ConnectHook = {};
+
+/**
+ * The hook connect() runs: the agent's own, or for an agent AIB can neither isolate nor turn off (subagents 'none': Cursor, Goose,
+ * Cline, Kimi, custom agents) the "asked only" one, so the chat is never silent about its subagents. Not connectHookOf: the agent
+ * table's connectHook flag stays the map's.
+ */
+export function effectiveHookOf(provider: string): ConnectHook {
+  const hook = connectHookOf(provider);
+  return hook === NO_HOOK && subagentControlOf(provider) === 'none' ? askedConnectHook : hook;
+}
 
 export type { Plan };

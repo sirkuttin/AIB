@@ -3,6 +3,7 @@
  * Moved out of connection.ts (no change).
  */
 import { DOCS_RULE } from '../docs/tool_defs.ts';
+import { subagentControlOf } from '../agents/agent_table.ts';
 
 /**
  * An agent connects to MCP servers in the background: a first prompt sent as the chat opens can find no studio_artifact tools yet.
@@ -43,6 +44,28 @@ export const INSTRUCTIONS_MARK = 'AIB instructions for this chat (written by AIB
 /** An OpenCode chat whose native `task` tool AIB denied: the built-in subagent tool is gone and what replaces it (its subagent line of the instructions). */
 export const OPENCODE_SUBAGENTS_OFF_NOTE = 'Built-in subagents (the `task` / subagent tool) are off in AIB; use the `helper` tool (one of the studio_artifact tools in AIB, ' +
   'listed as studio_artifact_helper in some clients) for parallel work. ' + PARALLEL_RULE;
+
+/**
+ * Agents whose native subagents AIB cannot isolate or turn off (no flag, config or hook known), and the config-off agents (OpenCode,
+ * Kilo, Vibe) in a chat with no helper tool: the subagents stay, so the agent is asked, in the chat's instructions, not to let them edit files.
+ * A request, not a guarantee (the parity ledger lists it).
+ */
+export const NATIVE_ASKED_NOTE = "Do not start built-in subagents that edit files: AIB can't give them their own worktree or show them in Activity in this chat, " +
+  'so they would change this folder unseen. Do that work yourself, in this chat.';
+
+/** The chat line said once in a new chat of such an agent. */
+export const NATIVE_ASKED_CHAT_NOTE = "This agent's own subagents are not isolated and not turned off in this chat: AIB can't give them their own worktree or show them in Activity. " +
+  'AIB asks the agent not to start subagents that edit files and to do that work itself; that is a request, not a guarantee. Check what a subagent changed in Changes.';
+
+/** The chat line of a chat whose native subagents AIB turned off through the agent's own config. */
+export const NATIVE_CONFIG_OFF_CHAT_NOTE = "This agent's own subagents are off in this chat: AIB turned its task tool off, and the agent starts AIB helpers (own worktree, shown in Activity) for parallel work.";
+
+/** The subagent line of the chat instructions of an agent controlled by config or only asked: `denied` = its tool is off in this chat. */
+export function nativeSubagentLine(provider: string, denied: boolean): string {
+  const control = subagentControlOf(provider);
+  if (control === 'deny' || control === 'env-off') return denied ? OPENCODE_SUBAGENTS_OFF_NOTE : NATIVE_ASKED_NOTE;
+  return control === 'none' ? NATIVE_ASKED_NOTE : '';
+}
 
 export const ARTIFACT_PROMPT =
   'You are running inside AIB, which shows artifacts beside the chat; when the user says "artifact" they ' +

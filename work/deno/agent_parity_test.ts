@@ -59,6 +59,38 @@ const read = (path: URL) => Deno.readTextFileSync(path);
 const SERVER = (name: string) => here(`../../app/server/${name}`);
 
 // ---- the throwaway world: the agents' real setup runs on a fake, so nothing may reach the owner's own agent folders -------------
+// Every variable this file sets or clears, as it was before: restored at the end (the last test, and on unload) so a test file that
+// runs in the same process after this one (local_only_agents, wsl_linking_helper) sees the environment it had.
+const ENV_TOUCHED = [
+  "AGENT_STUDIO_TEST",
+  "AIB_TEST_PREPARE_FIXTURES",
+  "FAKE_ACP_IGNORE_UNKNOWN",
+  "HOME",
+  "USERPROFILE",
+  "CLAUDE_CONFIG_DIR",
+  "CODEX_HOME",
+  "XDG_CONFIG_HOME",
+  "XDG_DATA_HOME",
+  "XDG_STATE_HOME",
+  "XDG_CACHE_HOME",
+  "APPDATA",
+  "LOCALAPPDATA",
+  "GEMINI_CLI_HOME",
+  "QWEN_HOME",
+  "FAKE_ACP_LOG",
+  "FAKE_ACP_ENV_FILE",
+  "OPENCODE_CONFIG_CONTENT",
+  "KILO_CONFIG_CONTENT",
+  "VIBE_DISABLED_TOOLS",
+  "AIB_OPENCODE_DENY_TASK",
+];
+const ENV_BEFORE = new Map(ENV_TOUCHED.map((n) => [n, Deno.env.get(n)]));
+function restoreEnv(): void {
+  for (const [name, value] of ENV_BEFORE) {
+    if (value === undefined) Deno.env.delete(name);
+    else Deno.env.set(name, value);
+  }
+}
 Deno.env.set("AGENT_STUDIO_TEST", "1");
 Deno.env.set("AIB_TEST_PREPARE_FIXTURES", "1");
 Deno.env.set("FAKE_ACP_IGNORE_UNKNOWN", "1"); // the real setup adds the agent's own launch flags; the fake ignores them
@@ -90,6 +122,8 @@ for (
     "FAKE_ACP_LOG",
     "FAKE_ACP_ENV_FILE",
     "OPENCODE_CONFIG_CONTENT",
+    "KILO_CONFIG_CONTENT",
+    "VIBE_DISABLED_TOOLS",
     "AIB_OPENCODE_DENY_TASK",
   ]
 ) Deno.env.delete(name);
@@ -266,14 +300,19 @@ async function measure(agent: string): Promise<Facts> {
       facts.extra.geminiFence =
         !!(c as unknown as { geminiSubagents?: unknown }).geminiSubagents;
       try {
-        const config = JSON.parse(
-          String(
-            (JSON.parse(Deno.readTextFileSync(envFile)) as Json)
-              .OPENCODE_CONFIG_CONTENT ?? "null",
-          ),
-        ) as Json | null;
+        // the agent's own config turned its task tool off (table: configEnv inline config, or toolsOffEnv list)
+        const launched = JSON.parse(Deno.readTextFileSync(envFile)) as Json;
+        const own = factsOf(agent);
+        const configEnv = own?.configEnv[0];
+        const config = configEnv
+          ? JSON.parse(String(launched[configEnv] ?? "null")) as Json | null
+          : null;
+        const list = own?.toolsOffEnv
+          ? JSON.parse(String(launched[own.toolsOffEnv.env] ?? "[]")) as string[]
+          : [];
         facts.extra.taskDenied =
-          (config?.permission as Json | undefined)?.task === "deny";
+          (config?.permission as Json | undefined)?.task === "deny" ||
+          (!!own?.toolsOffEnv && own.toolsOffEnv.tools.every((t) => list.includes(t)));
       } catch {
         /* the fake wrote no env file */
       }
@@ -690,11 +729,11 @@ const BEHAVIOURS: Behaviour[] = [
     // an agent that runs commands without asking needs AIB's guard inside its own launch (keeper hook or deny config), not only on request
     run(agent) {
       const base = baseOf(agent);
-      if (base === "opencode") {
+      if (factsOf(base)?.mcpRoute === "opencode-config") { // OpenCode, Kilo: the deny rules in their inline config
         const text = read(SERVER("acp/opencode_config.ts"));
         return yes(
           /kill|taskkill|killsByName|KILL_BY_NAME/i.test(text),
-          "OpenCode build mode never asks and its deny rules have no kill-by-name rule",
+          "this agent's build mode never asks and its deny rules have no kill-by-name rule",
         );
       }
       return yes(
@@ -886,7 +925,17 @@ Deno.test({
   },
 });
 
+Deno.test({
+  name: "parity: the environment is put back as it was",
+  ...T,
+  fn() {
+    restoreEnv();
+    for (const [name, value] of ENV_BEFORE) assertEquals(Deno.env.get(name), value);
+  },
+});
+
 addEventListener("unload", () => {
+  restoreEnv();
   if (Deno.env.get("AIB_PARITY_PRINT") === "1") return; // the printed ledger lives here
   try {
     Deno.removeSync(WORLD, { recursive: true });

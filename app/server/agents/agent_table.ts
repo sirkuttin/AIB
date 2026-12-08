@@ -38,8 +38,9 @@ export type SubagentControl =
   | 'hooks' // hooks with worktree rules and landing (Claude, Codex, Qwen)
   | 'hooks-key' // Antigravity: hooks only with an API key saved (its own --gemini-dir)
   | 'fence' // Gemini: the admin-policy fence and redirect
-  | 'deny' // OpenCode: its task tool denied in the inline config
+  | 'deny' // OpenCode, Kilo: its task tool denied in the inline config (configEnv), only when the chat has AIB's helper tool
   | 'off-flag' // Maki, Copilot: turned off by a launch flag
+  | 'env-off' // Vibe: its task tool listed in a config environment variable (toolsOffEnv), only when the chat has AIB's helper tool
   | 'none'; // nothing (a gap: the parity ledger lists it)
 
 /** How AIB's own tool server reaches the agent. */
@@ -60,6 +61,13 @@ export interface AgentFacts {
   readonly subagents: SubagentControl;
   /** `maki` / `copilot`: the launch flag that turns subagents off (subagents/native_off.ts); null for the others. */
   readonly nativeOff: 'maki' | 'copilot' | null;
+  /**
+   * OpenCode family (mcpRoute 'opencode-config'): the environment variables whose inline JSON config AIB writes (MCP servers, the
+   * shell_guard deny rules, the task deny; acp/opencode_config.ts). [] for every other agent.
+   */
+  readonly configEnv: readonly string[];
+  /** 'env-off': the environment variable holding a JSON list of tool names to turn off, and the tools (acp/native_off_env.ts); null otherwise. */
+  readonly toolsOffEnv: { readonly env: string; readonly tools: readonly string[] } | null;
   /** Take-over restores the chat's subagent hooks record (host/aib_keeper.ts). */
   readonly restoresHooks: boolean;
   /** Take-over settles subagents that ended while AIB was down (host/aib_keeper.ts). */
@@ -102,6 +110,8 @@ export const AGENT_TABLE = {
     workspaceModes: ['acceptEdits'], // claude-agent-acp
     subagents: 'hooks',
     nativeOff: null,
+    configEnv: E,
+    toolsOffEnv: null,
     restoresHooks: true,
     settlesEndedSubagents: true,
     wslSubagents: true,
@@ -125,6 +135,8 @@ export const AGENT_TABLE = {
     workspaceModes: ['workspace-write', 'auto'],
     subagents: 'hooks',
     nativeOff: null,
+    configEnv: E,
+    toolsOffEnv: null,
     restoresHooks: true,
     settlesEndedSubagents: false,
     wslSubagents: true,
@@ -147,6 +159,8 @@ export const AGENT_TABLE = {
     workspaceModes: E,
     subagents: 'off-flag',
     nativeOff: 'copilot',
+    configEnv: E,
+    toolsOffEnv: null,
     restoresHooks: true,
     settlesEndedSubagents: false,
     wslSubagents: false,
@@ -171,6 +185,8 @@ export const AGENT_TABLE = {
     workspaceModes: ['build'],
     subagents: 'deny',
     nativeOff: null,
+    configEnv: ['OPENCODE_CONFIG_CONTENT'],
+    toolsOffEnv: null,
     restoresHooks: false,
     settlesEndedSubagents: false,
     wslSubagents: false,
@@ -193,6 +209,8 @@ export const AGENT_TABLE = {
     workspaceModes: ['autoEdit'], // gemini --experimental-acp: default / autoEdit / yolo
     subagents: 'fence',
     nativeOff: null,
+    configEnv: E,
+    toolsOffEnv: null,
     restoresHooks: false,
     settlesEndedSubagents: false,
     wslSubagents: false,
@@ -215,6 +233,8 @@ export const AGENT_TABLE = {
     workspaceModes: E,
     subagents: 'hooks',
     nativeOff: null,
+    configEnv: E,
+    toolsOffEnv: null,
     restoresHooks: true,
     settlesEndedSubagents: false,
     wslSubagents: true,
@@ -237,6 +257,8 @@ export const AGENT_TABLE = {
     workspaceModes: E,
     subagents: 'none',
     nativeOff: null,
+    configEnv: E,
+    toolsOffEnv: null,
     restoresHooks: false,
     settlesEndedSubagents: false,
     wslSubagents: false,
@@ -259,6 +281,8 @@ export const AGENT_TABLE = {
     workspaceModes: E,
     subagents: 'none',
     nativeOff: null,
+    configEnv: E,
+    toolsOffEnv: null,
     restoresHooks: false,
     settlesEndedSubagents: false,
     wslSubagents: false,
@@ -279,8 +303,11 @@ export const AGENT_TABLE = {
     helperLevels: null,
     parentLevels: [['plan'], ['default'], ['accept-edits'], ['auto-approve']],
     workspaceModes: E,
-    subagents: 'none',
+    subagents: 'env-off',
     nativeOff: null,
+    configEnv: E,
+    // vibe 2.x config layer: VIBE_<FIELD> is parsed as JSON for a list; `disabled_tools` concatenates with the user's own (read from its source)
+    toolsOffEnv: { env: 'VIBE_DISABLED_TOOLS', tools: ['task'] },
     restoresHooks: false,
     settlesEndedSubagents: false,
     wslSubagents: false,
@@ -291,7 +318,7 @@ export const AGENT_TABLE = {
     signinProbe: 'beta',
     wsl: { detect: true, picker: true, signinStatus: true },
     toolServers: { launch: false, discover: false, reach: null },
-    connectHook: false,
+    connectHook: true,
     modelServer: null,
     limits: true,
   },
@@ -303,6 +330,8 @@ export const AGENT_TABLE = {
     workspaceModes: E,
     subagents: 'none',
     nativeOff: null,
+    configEnv: E,
+    toolsOffEnv: null,
     restoresHooks: false,
     settlesEndedSubagents: false,
     wslSubagents: false,
@@ -325,6 +354,8 @@ export const AGENT_TABLE = {
     workspaceModes: E,
     subagents: 'none',
     nativeOff: null,
+    configEnv: E,
+    toolsOffEnv: null,
     restoresHooks: false,
     settlesEndedSubagents: false,
     wslSubagents: false,
@@ -345,19 +376,22 @@ export const AGENT_TABLE = {
     helperLevels: null,
     parentLevels: [['plan', 'architect', 'ask'], E, E, E],
     workspaceModes: E,
-    subagents: 'none',
+    subagents: 'deny',
     nativeOff: null,
+    // UNCONFIRMED against a real run (no install): Kilo (an OpenCode fork) reads KILO_CONFIG_CONTENT; OPENCODE_CONFIG_CONTENT is set too
+    configEnv: ['KILO_CONFIG_CONTENT', 'OPENCODE_CONFIG_CONTENT'],
+    toolsOffEnv: null,
     restoresHooks: false,
     settlesEndedSubagents: false,
     wslSubagents: false,
-    mcpRoute: 'acp',
+    mcpRoute: 'opencode-config',
     requestShape: 'generic',
     keeperGuard: false,
     testAuthRank: null,
     signinProbe: 'beta',
     wsl: { detect: true, picker: true, signinStatus: true },
     toolServers: { launch: false, discover: false, reach: null },
-    connectHook: false,
+    connectHook: true,
     modelServer: null,
     limits: false,
   },
@@ -369,6 +403,8 @@ export const AGENT_TABLE = {
     workspaceModes: E,
     subagents: 'off-flag',
     nativeOff: 'maki',
+    configEnv: E,
+    toolsOffEnv: null,
     restoresHooks: true,
     settlesEndedSubagents: false,
     wslSubagents: false,
@@ -400,6 +436,8 @@ export const AGENT_TABLE = {
     workspaceModes: E,
     subagents: 'hooks-key',
     nativeOff: null,
+    configEnv: E,
+    toolsOffEnv: null,
     restoresHooks: true,
     settlesEndedSubagents: false,
     wslSubagents: true,
