@@ -26,6 +26,7 @@ import { spawnInNewConsole } from '../platform/console_spawn.ts';
 import { ProcessTree, treeSpawnOptions } from '../platform/process_tree.ts';
 import { pathOf } from '../state/paths.ts';
 import { which } from '../platform/pypath.ts';
+import { guardSigninProbe } from '../acp/launch_env.ts';
 
 export const CACHE_NAME = 'signin.json';
 export const JOB_NAME = 'signin-job.json';
@@ -358,7 +359,8 @@ export class Handshake {
   readonly #writer: WritableStreamDefaultWriter<Uint8Array>;
   #nextId = 0;
 
-  constructor(argv: string[], env: Record<string, string>) {
+  constructor(argv: string[], env: Record<string, string>, provider = '') {
+    guardSigninProbe(provider, argv, env); // under test a real agent is refused before it starts
     this.process = new Deno.Command(argv[0], {
       args: argv.slice(1),
       stdin: 'piped',
@@ -528,6 +530,11 @@ export class Signer {
    */
   async probeCodex(argv: string[]): Promise<SignState> {
     const env = this.#env();
+    try {
+      guardSigninProbe('codex', argv, env);
+    } catch {
+      return 'unknown'; // under test: no real codex, and no reading the owner's auth.json either
+    }
     let cli: string[] | null = null;
     try {
       cli = await this.codexCli(argv);
@@ -568,6 +575,7 @@ export class Signer {
     if (agentId !== 'claude') return 'unknown';
     let child: Deno.ChildProcess;
     try {
+      guardSigninProbe('claude', argv, this.#env());
       child = new Deno.Command(argv[0], {
         args: [...argv.slice(1), '--cli', 'auth', 'status', '--json'],
         stdin: 'null',
@@ -707,7 +715,7 @@ export class Signer {
     let methods: Method[] = [];
     let handshake: Handshake | null = null;
     try {
-      handshake = new Handshake(argv, env);
+      handshake = new Handshake(argv, env, agentId);
       this.#track(job, handshake.tree);
       const init = await handshake.request(
         'initialize',
@@ -763,6 +771,7 @@ export class Signer {
     const command = [...argv, ...method.args];
     const shown = command.map((part) => (part.includes(' ') ? `"${part}"` : part)).join(' ');
     if (!this.windows) return ['manual', 'Run this in a terminal, finish the sign-in there, then choose Check again.', shown];
+    guardSigninProbe(agentId, command, env); // under test a real sign-in console is refused
     const process = this.spawnConsole(command, env);
     let code: number | null = null;
     const exited = process.status.then((s) => (code = s.code), () => (code = -1));

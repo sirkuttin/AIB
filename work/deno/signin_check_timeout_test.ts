@@ -37,6 +37,7 @@ function fakeCli(root: string, mode: 'hang' | 'answer', delayMs = 0): { argv: st
 
 Deno.test('signin check: a hung status command is killed within the timeout and counts as unknown', sanitize, async () => {
   using t = tempDir();
+  Deno.env.set('AIB_TEST_FIXTURE_ROOT', t.root); // its fake CLI lives here: the test auth guard lets only this folder's programs run
   const cli = fakeCli(t.root, 'hang');
   const signer = new Signer(join(t.root, 'state'), () => ({ argv: cli.argv, found: true, problem: '' }), { statusTimeout: 2 });
   const started = Date.now();
@@ -52,6 +53,7 @@ Deno.test('signin check: a hung status command is killed within the timeout and 
 
 Deno.test('signin check: callers at the same time share one status command (plain and forced)', sanitize, async () => {
   using t = tempDir();
+  Deno.env.set('AIB_TEST_FIXTURE_ROOT', t.root); // its fake CLI lives here: the test auth guard lets only this folder's programs run
   const cli = fakeCli(t.root, 'answer', 1500);
   const signer = new Signer(join(t.root, 'state'), () => ({ argv: cli.argv, found: true, problem: '' }), { statusTimeout: 20 });
   // three forced checks at once (Settings opened in two tabs and a retry): one command

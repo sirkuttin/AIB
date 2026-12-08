@@ -14,6 +14,7 @@
  * A file that cannot be read, is too big or is not the expected JSON is 'unknown'.
  */
 import { isDict } from '../../core/py.ts';
+import { signinReadProblem } from '../../acp/test_auth_guard.ts';
 
 export const MAX_CREDENTIAL_BYTES = 1024 * 1024;
 const ENV_SIGNIN: Record<string, string[]> = {
@@ -115,7 +116,9 @@ function opencodeStatus(env: Record<string, string>, home: string): SigninRow {
 }
 
 export function signinStatus(ids: string[], env: Record<string, string>, home: string): SigninRow[] {
+  const refused = signinReadProblem(home);
   return ids.map((id) => {
+    if (refused) return { id, state: 'unknown' as const, note: refused };
     try {
       if (id === 'claude') return claudeStatus(env, home);
       if (id === 'codex') return codexStatus(env, home);

@@ -157,7 +157,7 @@ export class BetaSigner {
     } catch { /* the agent reports the folder problem */ }
     let shake: Handshake | null = null;
     try {
-      shake = new Handshake(argv, this.#env(agentId));
+      shake = new Handshake(argv, this.#env(agentId), agentId);
       const deadline = Date.now() + this.#checkTimeout * 1000; // one budget for both steps, so a slow agent cannot take it twice
       await shake.request('initialize', PROTOCOL_INIT, this.#checkTimeout);
       const left = Math.max(1, (deadline - Date.now()) / 1000);
@@ -220,7 +220,7 @@ export class BetaSigner {
   async methods(argv: string[], agentId: string, timeout = START_TIMEOUT, cancel?: Flag): Promise<[Method[], Handshake | null]> {
     let shake: Handshake | null = null;
     try {
-      shake = new Handshake(argv, this.#env(agentId));
+      shake = new Handshake(argv, this.#env(agentId), agentId);
       const init = await shake.request('initialize', PROTOCOL_INIT, timeout, cancel);
       return [normalizeMethods(isDict(init) ? init.authMethods : null), shake];
     } catch (error) {

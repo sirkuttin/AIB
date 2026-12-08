@@ -127,6 +127,11 @@ export function guardRealAgentAuth(
   assertTestAuth(provider, command, { ...base, ...env });
 }
 
+/** Every sign-in probe that starts an agent process goes through here: under test it is refused unless it is a fixture or a stub-and-key setup. */
+export function guardSigninProbe(provider: string, command: string[], env: Record<string, string>): void {
+  guardRealAgentAuth(provider, command, env, {});
+}
+
 /**
  * A built app under test cannot see work/, so isFixture misses its fake agent: the test names the folder that holds its fakes in
  * AIB_TEST_FIXTURE_ROOT, and only a program inside that folder passes. Not a switch that lets any agent through.

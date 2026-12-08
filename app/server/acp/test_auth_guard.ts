@@ -124,3 +124,16 @@ export function assertTestAuth(provider: string, command: string[], env: Record<
     );
   }
 }
+
+/**
+ * Sign-in status probes that only read credential files (the WSL helper's signinStatus): under test the folder they read must be a
+ * temp folder, never the owner's real home. Returns the refusal reason, or null when allowed (not under test, or a temp home).
+ */
+export function signinReadProblem(home: string, testing: boolean = Deno.env.get('AGENT_STUDIO_TEST') === '1'): string | null {
+  if (!testing) return null;
+  const norm = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  const h = norm(home);
+  const temps = ['TMPDIR', 'TEMP', 'TMP'].map((n) => Deno.env.get(n) ?? '').filter(Boolean).map(norm).concat(['/tmp']);
+  if (h && temps.some((t) => t && (h === t || h.startsWith(t + '/')))) return null;
+  return 'Test auth guard: refusing to read agent sign-in files outside a temp folder under test (they are the account of whoever runs the test).';
+}
