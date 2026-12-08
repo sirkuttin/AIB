@@ -151,7 +151,7 @@ Deno.test('own tools: Gemini shows no action, so it gets a card (as today)', () 
 });
 
 Deno.test('own tools: the alias table covers every old name once and only the 6 new tools', () => {
-  assertEquals(Object.keys(OLD_TO_NEW).length, 30);
+  assertEquals(Object.keys(OLD_TO_NEW).length, 31);
   const tools = new Set(Object.values(OLD_TO_NEW).map((v) => v.tool));
   assertEquals([...tools].sort(), ['artifacts', 'doc', 'drawing', 'helper', 'merge_into_project', 'publish']);
   assertEquals(canonicalTool('doc_restore'), { tool: 'doc', action: 'restore' });
