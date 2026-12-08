@@ -3,7 +3,8 @@
  * except a read-only parent whose helpers start read-only; an unknown parent mode gives the edit level; a level the helper's provider
  * does not offer gives the closest lower one, never a broader one.
  */
-import { assertEquals } from './_assert.ts';
+import { assert, assertEquals } from './_assert.ts';
+import { AGENT_LIST } from '../../app/server/agents/agent_table.ts';
 import { FAKE_UNIQUE, NODE, until } from './_connection.ts';
 import { makeRepo, runGit } from './_worktree_fixtures.ts';
 import { Connection } from '../../app/server/acp/connection.ts';
@@ -141,4 +142,14 @@ Deno.test({
     const c = await plan.helperFrom('plan');
     assertEquals([c.state, c.recordMode], ['working', 'read-only']);
   },
+});
+
+Deno.test('helper-capable is table-driven: a workspace mode and a helper level table go together, and the mode is the edit level', () => {
+  for (const a of AGENT_LIST) {
+    assertEquals(a.workspaceModes.length > 0, a.helperLevels !== null, `${a.id}: workspaceModes and helperLevels are both given or both empty`);
+    if (!a.helperLevels) continue;
+    for (const m of a.workspaceModes) assert(a.helperLevels[2].includes(m) || a.helperLevels[3].includes(m), `${a.id}: ${m} is an edit-level mode`);
+    assert(helperModes(a.id, null, a.id).length > 0, `${a.id}: an unknown parent gets edit-level helper modes`);
+  }
+  for (const id of ['qwen', 'vibe', 'antigravity']) assert(AGENT_LIST.find((a) => a.id === id)!.workspaceModes.length > 0, id);
 });

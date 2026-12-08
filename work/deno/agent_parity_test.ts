@@ -32,6 +32,8 @@ import {
 } from "../../app/server/agents/claude_family.ts";
 import { Aib } from "../../app/server/host/aib.ts";
 import { factsOf } from "../../app/server/agents/agent_table.ts";
+import { withOpenCodeDeny } from "../../app/server/acp/opencode_config.ts";
+import { vibeToolsWithDeny } from "../../app/server/acp/vibe_deny.ts";
 import { HistoryStore } from "../../app/server/history/store.ts";
 import {
   resetStoredIndex,
@@ -726,10 +728,22 @@ const BEHAVIOURS: Behaviour[] = [
     run(agent) {
       const base = baseOf(agent);
       if (factsOf(base)?.mcpRoute === "opencode-config") { // OpenCode, Kilo: the deny rules in their inline config
-        const text = read(SERVER("acp/opencode_config.ts"));
+        const config = JSON.parse(withOpenCodeDeny(undefined)!) as {
+          permissions: { action: string; resource: string; effect: string }[];
+        };
+        const denies = (resource: string) =>
+          config.permissions.some((r) => r.effect === "deny" && r.resource === resource);
         return yes(
-          /kill|taskkill|killsByName|KILL_BY_NAME/i.test(text),
-          "this agent's build mode never asks and its deny rules have no kill-by-name rule",
+          denies("*taskkill*/IM*") && denies("*git*worktree remove*"),
+          "this agent's build mode never asks and its deny rules lack the kill-by-name or aib-shared rules",
+        );
+      }
+      if (factsOf(base)?.denyEnv) { // Vibe: its own bash denylist (VIBE_TOOLS), merged with the user's
+        const tools = vibeToolsWithDeny("", undefined) as { bash: { denylist: string[] } } | null;
+        return yes(
+          !!tools && tools.bash.denylist.includes("git worktree remove") &&
+            tools.bash.denylist.includes("pkill"),
+          "this agent's own deny list lacks AIB's rules",
         );
       }
       return yes(

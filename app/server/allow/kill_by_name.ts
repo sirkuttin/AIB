@@ -48,6 +48,34 @@ export function killsByName(command: string, depth = 0): boolean {
   return false;
 }
 
+/**
+ * The same rule as glob patterns (`*` = any text), for an agent that has its own deny list and no hook (OpenCode, Kilo: acp/opencode_config.ts).
+ * A glob cannot strip quoted text and cannot tell `Get-Process -Id 5 | Stop-Process` (a PID) from a name, so it is a little wider than
+ * killsByName; each pattern is given as written, lower-case and upper-case (a glob match may be case-sensitive).
+ */
+export function killByNameGlobs(): string[] {
+  const base = [
+    '*taskkill*/IM*',
+    '*taskkill*//IM*',
+    '*taskkill*/FI*imagename*',
+    '*Stop-Process*-Name*',
+    '*Stop-Process*-ProcessName*',
+    '*spps*-Name*',
+    '*Get-Process*|*Stop-Process*',
+    '*Get-Process*|*kill*',
+    '*gps*|*Stop-Process*',
+    '*gps*|*kill*',
+    'pkill *',
+    '* pkill *',
+    'killall *',
+    '* killall *',
+    '*wmic*process*name=*',
+  ];
+  const all: string[] = [];
+  for (const g of base) for (const v of [g, g.toLowerCase(), g.toUpperCase()]) if (!all.includes(v)) all.push(v);
+  return all;
+}
+
 type Dict = Record<string, unknown>;
 const dict = (v: unknown): v is Dict => typeof v === 'object' && v !== null && !Array.isArray(v);
 

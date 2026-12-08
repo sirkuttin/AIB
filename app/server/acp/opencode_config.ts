@@ -8,6 +8,7 @@
  * the unknown `permissions` key.
  */
 import { sharedGuardGlobs } from '../allow/shell_guard.ts';
+import { killByNameGlobs } from '../allow/kill_by_name.ts';
 import type { McpServer } from './breadth.ts';
 import { factsOf, mcpRouteOf } from '../agents/agent_table.ts';
 import { nativeOffConfigEnabled } from './native_off_env.ts';
@@ -42,7 +43,7 @@ export function withOpenCodeDeny(current: string | undefined, helperTool = true,
       return null;
     }
   }
-  const globs = sharedGuardGlobs();
+  const globs = [...sharedGuardGlobs(), ...killByNameGlobs()]; // aib-shared links, worktree remove, kill by name
   const rules = Array.isArray(base.permissions) ? [...base.permissions] : [];
   for (const resource of globs) rules.push({ action: 'shell', resource, effect: 'deny' });
   const old = base.permission;

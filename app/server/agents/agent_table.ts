@@ -77,6 +77,11 @@ export interface AgentFacts {
   readonly configEnv: readonly string[];
   /** 'env-off': the environment variable holding a JSON list of tool names to turn off, and the tools (acp/native_off_env.ts); null otherwise. */
   readonly toolsOffEnv: { readonly env: string; readonly tools: readonly string[] } | null;
+  /**
+   * The environment variable that carries AIB's shell deny rules into the agent's own settings (acp/vibe_deny.ts: Vibe's VIBE_TOOLS,
+   * merged with the user's own tools table, never replacing it); null: no such path (the keeper hook list, the inline config, or none).
+   */
+  readonly denyEnv: string | null;
   /** Take-over restores the chat's subagent hooks record (host/aib_keeper.ts). */
   readonly restoresHooks: boolean;
   /** Take-over settles subagents that ended while AIB was down (host/aib_keeper.ts). */
@@ -123,6 +128,7 @@ export const AGENT_TABLE = {
     nativeOff: null,
     configEnv: E,
     toolsOffEnv: null,
+    denyEnv: null,
     restoresHooks: true,
     settlesEndedSubagents: true,
     wslSubagents: true,
@@ -149,6 +155,7 @@ export const AGENT_TABLE = {
     nativeOff: null,
     configEnv: E,
     toolsOffEnv: null,
+    denyEnv: null,
     restoresHooks: true,
     settlesEndedSubagents: false,
     wslSubagents: true,
@@ -174,6 +181,7 @@ export const AGENT_TABLE = {
     nativeOff: 'copilot',
     configEnv: E,
     toolsOffEnv: null,
+    denyEnv: null,
     restoresHooks: true,
     settlesEndedSubagents: false,
     wslSubagents: false,
@@ -201,6 +209,7 @@ export const AGENT_TABLE = {
     nativeOff: null,
     configEnv: ['OPENCODE_CONFIG_CONTENT'],
     toolsOffEnv: null,
+    denyEnv: null,
     restoresHooks: false,
     settlesEndedSubagents: false,
     wslSubagents: false,
@@ -226,6 +235,7 @@ export const AGENT_TABLE = {
     nativeOff: null,
     configEnv: E,
     toolsOffEnv: null,
+    denyEnv: null,
     restoresHooks: false,
     settlesEndedSubagents: false,
     wslSubagents: false,
@@ -244,13 +254,14 @@ export const AGENT_TABLE = {
   qwen: {
     id: 'qwen',
     kind: 'beta',
-    helperLevels: null,
+    helperLevels: [['plan'], ['default'], ['auto-edit'], ['yolo']],
     parentLevels: [['plan'], ['default'], ['auto-edit'], ['yolo']],
-    workspaceModes: E,
+    workspaceModes: ['auto-edit'],
     subagents: 'hooks',
     nativeOff: null,
     configEnv: E,
     toolsOffEnv: null,
+    denyEnv: null,
     restoresHooks: true,
     settlesEndedSubagents: false,
     wslSubagents: true,
@@ -276,6 +287,7 @@ export const AGENT_TABLE = {
     nativeOff: null,
     configEnv: E,
     toolsOffEnv: null,
+    denyEnv: null,
     restoresHooks: false,
     settlesEndedSubagents: false,
     wslSubagents: false,
@@ -301,6 +313,7 @@ export const AGENT_TABLE = {
     nativeOff: null,
     configEnv: E,
     toolsOffEnv: null,
+    denyEnv: null,
     restoresHooks: false,
     settlesEndedSubagents: false,
     wslSubagents: false,
@@ -319,14 +332,15 @@ export const AGENT_TABLE = {
   vibe: {
     id: 'vibe',
     kind: 'beta',
-    helperLevels: null,
+    helperLevels: [['plan'], ['default'], ['accept-edits'], ['auto-approve']],
     parentLevels: [['plan'], ['default'], ['accept-edits'], ['auto-approve']],
-    workspaceModes: E,
+    workspaceModes: ['accept-edits'],
     subagents: 'env-off',
     nativeOff: null,
     configEnv: E,
     // vibe 2.x config layer: VIBE_<FIELD> is parsed as JSON for a list; `disabled_tools` concatenates with the user's own (read from its source)
     toolsOffEnv: { env: 'VIBE_DISABLED_TOOLS', tools: ['task'] },
+    denyEnv: 'VIBE_TOOLS',
     restoresHooks: false,
     settlesEndedSubagents: false,
     wslSubagents: false,
@@ -352,6 +366,7 @@ export const AGENT_TABLE = {
     nativeOff: null,
     configEnv: E,
     toolsOffEnv: null,
+    denyEnv: null,
     restoresHooks: false,
     settlesEndedSubagents: false,
     wslSubagents: false,
@@ -377,6 +392,7 @@ export const AGENT_TABLE = {
     nativeOff: null,
     configEnv: E,
     toolsOffEnv: null,
+    denyEnv: null,
     restoresHooks: false,
     settlesEndedSubagents: false,
     wslSubagents: false,
@@ -403,6 +419,7 @@ export const AGENT_TABLE = {
     // UNCONFIRMED against a real run (no install): Kilo (an OpenCode fork) reads KILO_CONFIG_CONTENT; OPENCODE_CONFIG_CONTENT is set too
     configEnv: ['KILO_CONFIG_CONTENT', 'OPENCODE_CONFIG_CONTENT'],
     toolsOffEnv: null,
+    denyEnv: null,
     restoresHooks: false,
     settlesEndedSubagents: false,
     wslSubagents: false,
@@ -428,6 +445,7 @@ export const AGENT_TABLE = {
     nativeOff: 'maki',
     configEnv: E,
     toolsOffEnv: null,
+    denyEnv: null,
     restoresHooks: true,
     settlesEndedSubagents: false,
     wslSubagents: false,
@@ -455,13 +473,14 @@ export const AGENT_TABLE = {
   antigravity: {
     id: 'antigravity',
     kind: 'beta',
-    helperLevels: null,
+    helperLevels: [['plan'], ['default'], ['accept-edits'], E],
     parentLevels: [['plan'], ['default'], ['accept-edits'], E],
-    workspaceModes: E,
+    workspaceModes: ['accept-edits'],
     subagents: 'hooks-key',
     nativeOff: null,
     configEnv: E,
     toolsOffEnv: null,
+    denyEnv: null,
     restoresHooks: true,
     settlesEndedSubagents: false,
     wslSubagents: true,

@@ -51,6 +51,7 @@ const FIELDS = [
   "connectHook",
   "configEnv",
   "toolsOffEnv",
+  "denyEnv",
   "modelServer",
   "limits",
 ].sort();

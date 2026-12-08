@@ -89,6 +89,7 @@ import { ReplayWindow, quietSeconds, followUpSeconds } from './replay_window.ts'
 import { OpenCodeChildren } from './opencode_children.ts';
 import { configEnvOf, opencodeDenyTaskEnabled, opencodeUsable, withOpenCodeGuard } from './opencode_config.ts';
 import { nativeOffByConfig, toolsOffInherited, withToolsOff } from './native_off_env.ts';
+import { withVibeDeny } from './vibe_deny.ts';
 import { replayMethods, type ReplayMethods } from './conn_replay.ts';
 import { installMethods } from './install_methods.ts';
 import { historyMethods, type HistoryMethods } from './conn_history.ts';
@@ -698,6 +699,7 @@ export class Connection {
     // OpenCode family: the shell_guard deny rules, every mode, the task deny and the MCP servers
     env = withOpenCodeGuard(this.provider, env, names.map((n) => Deno.env.get(n)).find((v) => v), denies, this.#openCodeMcp() ? this.mcpServers : []);
     env = withToolsOff(this.provider, env, toolsOffInherited(this.provider), denies); // Vibe: its task tool off
+    env = withVibeDeny(this.provider, env); // Vibe: shell deny list merged into its own
     if (!this.#codexMcp()) return env;
     const merged = withCodexMcp(env.CODEX_CONFIG ?? inherited, this.mcpServers, (server) => isOwnArtifactEntry(server));
     if (merged === null) {

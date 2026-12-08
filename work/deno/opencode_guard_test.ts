@@ -10,6 +10,7 @@ import { FakeWslHost } from './_wsl_fake.ts';
 import { Connection } from '../../app/server/acp/connection.ts';
 import { OPENCODE_CONFIG_ENV, withOpenCodeDeny, withOpenCodeGuard } from '../../app/server/acp/opencode_config.ts';
 import { sharedGuard, sharedGuardGlobs } from '../../app/server/allow/shell_guard.ts';
+import { killByNameGlobs, killsByName } from '../../app/server/allow/kill_by_name.ts';
 import { Aib } from '../../app/server/host/aib.ts';
 import { KeeperLink } from '../../app/server/keeper/link.ts';
 import { keeperBinary, KeeperClient, readKeeperInfo } from '../../app/server/keeper/client.ts';
@@ -58,6 +59,22 @@ Deno.test('opencode config: deny rules for every shell_guard pattern, in both th
   }
   for (const command of MUST_ALLOW) {
     assertEquals(sharedGuard(command), '', 'the shell guard lets ' + command + ' through');
+    assert(!denied(config, command), 'the OpenCode rules let ' + command + ' through');
+  }
+});
+
+Deno.test('opencode config: kill-by-name deny rules too (an agent in a mode that never asks)', () => {
+  const config = JSON.parse(withOpenCodeDeny(undefined)!) as Json;
+  const bash = (config.permission as Json).bash as Json;
+  for (const g of killByNameGlobs()) {
+    assertEquals(bash[g], 'deny', g);
+    assert((config.permissions as Json[]).some((r) => r.action === 'shell' && r.resource === g && r.effect === 'deny'), g);
+  }
+  for (const command of ['taskkill /F /IM node.exe', 'taskkill /IM node.exe /F', 'Stop-Process -Name node', 'Get-Process node | Stop-Process', 'pkill -f node', 'killall node', 'wmic process where name="node.exe" delete']) {
+    assert(killsByName(command), 'the kill-by-name rule itself refuses ' + command);
+    assert(denied(config, command), 'the OpenCode rules refuse ' + command);
+  }
+  for (const command of ['taskkill /PID 1234 /T /F', 'Stop-Process -Id 12', 'kill 1234', 'git status', 'ls']) {
     assert(!denied(config, command), 'the OpenCode rules let ' + command + ' through');
   }
 });
