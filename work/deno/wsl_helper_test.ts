@@ -516,6 +516,11 @@ Deno.test('the ready line can list every method of the contract', () => {
     'localOnly.backup',
     'allow.facts',
     'toolservers.discover',
+    'review.root',
+    'review.state',
+    'review.plan',
+    'review.move',
+    'review.undo',
   ];
   assertEquals(Object.keys(methods).sort(), [...names].sort());
 });
