@@ -23,6 +23,7 @@ import { codexConnectHook } from './aib_setup_codex.ts';
 import { geminiConnectHook } from './aib_setup_gemini.ts';
 import { qwenConnectHook } from './aib_setup_qwen.ts';
 import { agyConnectHook } from './aib_setup_agy.ts';
+import { opencodeConnectHook } from './aib_setup_opencode.ts';
 import { copilotConnectHook, makiConnectHook } from './aib_setup_copilot.ts';
 
 /** What connect() knows when it calls a hook. `prepared` and `launchCommand` are filled as connect() goes. */
@@ -91,6 +92,7 @@ const CONNECT_HOOKS: Record<string, ConnectHook> = {
   copilot: copilotConnectHook,
   maki: makiConnectHook,
   gemini: geminiConnectHook,
+  opencode: opencodeConnectHook,
 };
 
 /** The connect hook of this provider id, or an empty one (an agent without connect-time rules). */

@@ -4,6 +4,11 @@
  * answer "ok". A test hands it to a real agent as a session/new mcpServers entry to see whether the agent offers its tools to the model.
  */
 'use strict';
+// STUB_MCP_LOG=<file>: a line per start and per end of this server (stdin closed), so a test sees whether one is alive
+const note = (what) => process.env.STUB_MCP_LOG && require('node:fs').appendFileSync(process.env.STUB_MCP_LOG, `${what} pid=${process.pid}
+`);
+note('start');
+process.stdin.on('close', () => { note('exit'); process.exit(0); });
 const rl = require('node:readline').createInterface({ input: process.stdin });
 const send = (o) => process.stdout.write(JSON.stringify(o) + '\n');
 rl.on('line', (line) => {

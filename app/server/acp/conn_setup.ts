@@ -8,7 +8,7 @@ import { describeAuthMethods, isAuthRequired, RpcError, withDetail } from './rpc
 import { findOption as findPickOption } from '../state/agent_options.ts';
 import { betaAgent } from '../agents/beta_catalog.ts';
 import { offeredModeIds, resolveMode } from '../agents/mode_ids.ts';
-import { isClaudeFamily } from '../agents/claude_family.ts';
+import { isClaudeFamily, isCodexFamily } from '../agents/claude_family.ts';
 import { APP_VERSION } from '../core/app.ts';
 import { clip, isDict, isStr, pyTypeName, ValueError } from '../core/py.ts';
 import { log, type Json, RuntimeError, TimeoutError, errorText, pget, get, pyEq, now } from './conn_util.ts';
@@ -469,7 +469,7 @@ export const setupMethods = {
     const served = this.toolsServed;
     // only the keeper forwarder's and the WSL tunnel's tools/list leave a record (artifacts/served.ts)
     const forwarded = this.mcpServers.some((s) => isOwnArtifactEntry(s) && 'args' in s && s.args[0] === 'mcp-forward');
-    if (!served || !this.mcpInConfig() || !forwarded) return;
+    if (!served || !isCodexFamily(this.provider) || !this.mcpInConfig() || !forwarded) return;
     const until = Date.now() + CODEX_MCP_STARTUP_WAIT_MS;
     while (!served(this.processStartedAt) && Date.now() < until && !this.closed) await new Promise((r) => setTimeout(r, 50));
   },

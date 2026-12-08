@@ -1,6 +1,6 @@
 /**
- * OpenCode: native `task` is denied only where the chat really has AIB's helper tool, and only with AIB_OPENCODE_DENY_TASK=1
- * (2026-12-07: test build 28 denied it for every chat, and the owner's chat ended with neither the subagent nor the helper tool).
+ * OpenCode: native `task` is denied only where the chat really has AIB's helper tool (AIB_OPENCODE_DENY_TASK=0 turns it off; it was
+ * opt-in 2026-12-07 until AIB's tools stayed after OpenCode unloads an idle folder: AIB's servers are in the OpenCode config now).
  * Also: the chat's session setup lists AIB's tool server whatever the project's tool-server chip says, and the one-time
  * "built-in subagents are off" note goes out once, also after a take-over. Temp folders only; fake agent.
  */
@@ -26,7 +26,7 @@ Deno.test('opencode config: without the helper tool native task stays allowed (n
 });
 
 Deno.test({
-  name: 'opencode launch: task is denied only with the switch on AND the helper tool (own tool server, main chat)',
+  name: 'opencode launch: task is denied only with the helper tool (own tool server, main chat) and the switch not off',
   ...T,
   async fn() {
     const run = async (own: boolean, role: 'main' | 'helper') => {
@@ -46,10 +46,11 @@ Deno.test({
       }
     };
     Deno.env.delete(FLAG);
-    assertEquals((await run(true, 'main')).task, undefined, 'default: native task stays');
-    Deno.env.set(FLAG, '1');
+    assertEquals((await run(true, 'main')).task, 'deny', 'default: denied');
+    Deno.env.set(FLAG, '0');
     try {
-      assertEquals((await run(true, 'main')).task, 'deny');
+      assertEquals((await run(true, 'main')).task, undefined, 'switched off: native task stays');
+      Deno.env.delete(FLAG);
       assertEquals((await run(false, 'main')).task, undefined, 'no AIB tool server: native task stays');
       assertEquals((await run(true, 'helper')).task, undefined, 'a helper chat cannot lead helpers: native task stays');
     } finally {
@@ -75,7 +76,7 @@ Deno.test({
       aibs.push(aib);
       return aib;
     };
-    Deno.env.set(FLAG, '1');
+    Deno.env.delete(FLAG);
     try {
       const aib = make();
       // the project's tool server choice: another server off (the "Tools 1 of 12" chip)
@@ -94,7 +95,7 @@ Deno.test({
       const other = make(); // a take-over by a newer AIB, same state folder
       other.tellOpenCodeSubagentsOff(c);
       assertEquals(other.$ownContext.get(c.id) ?? [], []);
-      Deno.env.delete(FLAG); // switch off: nothing was denied, so no note
+      Deno.env.set(FLAG, '0'); // switch off: nothing was denied, so no note
       const quiet = new Connection([NODE, FAKE], work, 'opencode', { start: false });
       quiet.swarm = { role: 'main' };
       quiet.mcpServers = c.mcpServers;

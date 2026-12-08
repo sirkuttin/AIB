@@ -84,7 +84,7 @@ import { type ToolSeen, type BackgroundTool, isOwnArtifactEntry, subagentEnd } f
 import { STEER_AGENTS } from './conn_steer.ts';
 import { ReplayWindow, quietSeconds, followUpSeconds } from './replay_window.ts';
 import { OpenCodeChildren } from './opencode_children.ts';
-import { OPENCODE_CONFIG_ENV, opencodeDenyTaskEnabled, withOpenCodeGuard } from './opencode_config.ts';
+import { OPENCODE_CONFIG_ENV, opencodeDenyTaskEnabled, opencodeUsable, withOpenCodeGuard } from './opencode_config.ts';
 import { replayMethods, type ReplayMethods } from './conn_replay.ts';
 import { installMethods } from './install_methods.ts';
 import { historyMethods, type HistoryMethods } from './conn_history.ts';
@@ -662,7 +662,16 @@ export class Connection {
    * own servers. `mcpServers` stays the record (prompt, approvals, take-over).
    */
   mcpInConfig(): boolean {
+    return this.#codexMcp() || this.#openCodeMcp();
+  }
+
+  #codexMcp(): boolean {
     return isCodexFamily(this.provider) && !this.#codexConfigRefused && codexUsable(this.mcpServers).length > 0;
+  }
+
+  /** OpenCode: its servers go in the `mcp` of OPENCODE_CONFIG_CONTENT (opencode_config.ts: a runtime add is lost when it unloads the folder). */
+  #openCodeMcp(): boolean {
+    return this.provider === 'opencode' && opencodeUsable(this.mcpServers).length > 0;
   }
 
   /** What session/new, session/load and session/resume list as `mcpServers`: nothing when the servers are in CODEX_CONFIG. */
@@ -672,8 +681,8 @@ export class Connection {
 
   /** The agent's environment with the chat's MCP servers merged into its CODEX_CONFIG (Codex family; `inherited`: the server's own). */
   #withMcpConfig(env: Record<string, string>, inherited: string | undefined): Record<string, string> {
-    env = withOpenCodeGuard(this.provider, env, Deno.env.get(OPENCODE_CONFIG_ENV), this.deniesNativeTask()); // OpenCode: the shell_guard deny rules, every mode
-    if (!this.mcpInConfig()) return env;
+    env = withOpenCodeGuard(this.provider, env, Deno.env.get(OPENCODE_CONFIG_ENV), this.deniesNativeTask(), this.#openCodeMcp() ? this.mcpServers : []); // OpenCode: the shell_guard deny rules, every mode
+    if (!this.#codexMcp()) return env;
     const merged = withCodexMcp(env.CODEX_CONFIG ?? inherited, this.mcpServers, (server) => isOwnArtifactEntry(server));
     if (merged === null) {
       this.#codexConfigRefused = true;

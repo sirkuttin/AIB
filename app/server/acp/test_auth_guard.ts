@@ -11,12 +11,12 @@
 
 /** The provider of a launch: the chat's provider id, else a guess from the program name. */
 function providerOf(provider: string, command: string[]): string {
-  const known = ['claude', 'codex', 'gemini', 'antigravity', 'qwen', 'maki', 'copilot'];
+  const known = ['claude', 'codex', 'gemini', 'antigravity', 'qwen', 'maki', 'copilot', 'opencode'];
   const p = provider.toLowerCase();
   if (known.includes(p)) return p;
   const text = command.map((c) => String(c).toLowerCase().replace(/\\/g, '/')).join(' ');
   if (/(^|[ /])agy(\.exe)?( |$)/.test(text) || text.includes('antigravity')) return 'antigravity';
-  for (const name of ['claude', 'codex', 'gemini', 'qwen', 'maki', 'copilot']) if (text.includes(name)) return name;
+  for (const name of ['claude', 'codex', 'gemini', 'qwen', 'maki', 'copilot', 'opencode']) if (text.includes(name)) return name;
   return p || 'unknown';
 }
 
@@ -89,6 +89,14 @@ export function testAuthProblem(provider: string, command: string[], env: Record
       if (!loopback(env, 'COPILOT_PROVIDER_BASE_URL')) return need('COPILOT_PROVIDER_BASE_URL is not a loopback address: Copilot would use the GitHub sign-in');
       if (!anyKey(env, 'COPILOT_PROVIDER_API_KEY', 'COPILOT_PROVIDER_BEARER_TOKEN')) return need('no COPILOT_PROVIDER_API_KEY');
       return null;
+    case 'opencode': {
+      // OpenCode: the model provider is in its inline config; its own config and data folders must be the test's (XDG_*), never ~/.config/opencode
+      const config = env.OPENCODE_CONFIG_CONTENT ?? '';
+      const urls = [...config.matchAll(/"baseURL"\s*:\s*"([^"]+)"/g)].map((m) => m[1]);
+      if (!urls.length || !urls.every(isLoopbackUrl)) return need('no provider baseURL on a loopback address in OPENCODE_CONFIG_CONTENT (the test stub)');
+      if (!set(env, 'XDG_CONFIG_HOME') || !set(env, 'XDG_DATA_HOME')) return need("XDG_CONFIG_HOME / XDG_DATA_HOME are not set: it would read the owner's ~/.config/opencode and ~/.local/share/opencode");
+      return null;
+    }
     default:
       return need('no test auth rule for this agent: refusing to start it');
   }

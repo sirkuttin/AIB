@@ -8,16 +8,17 @@
  * the unknown `permissions` key.
  */
 import { sharedGuardGlobs } from '../allow/shell_guard.ts';
+import type { McpServer } from './breadth.ts';
 
 export const OPENCODE_CONFIG_ENV = 'OPENCODE_CONFIG_CONTENT';
 
 /**
- * 2026-12-07: with the deny on, an OpenCode chat lost its subagents and never saw AIB's helper tool (AIB's tools came and went in the
- * owner's chat; cause not reproduced, no OpenCode here). So the deny is OFF unless AIB_OPENCODE_DENY_TASK=1, and even then only for a
- * chat that has the helper tool (Connection.deniesNativeTask).
+ * OpenCode's native `task` tool is denied in a chat that has AIB's helper tool (parallel work goes to AIB's helpers). It was off by
+ * default from 2026-12-07 because AIB's tools vanished from OpenCode chats; the cause was found (see opencodeUsable) and fixed, so
+ * it is on again. AIB_OPENCODE_DENY_TASK=0 turns it off.
  */
 export function opencodeDenyTaskEnabled(): boolean {
-  return Deno.env.get('AIB_OPENCODE_DENY_TASK') === '1';
+  return Deno.env.get('AIB_OPENCODE_DENY_TASK') !== '0';
 }
 
 export function isOpenCodeProvider(provider: string): boolean {
@@ -25,7 +26,7 @@ export function isOpenCodeProvider(provider: string): boolean {
 }
 
 /** The JSON text for OPENCODE_CONFIG_CONTENT: `current` (an inline config already in the environment) plus the deny rules last. */
-export function withOpenCodeDeny(current: string | undefined, helperTool = true): string | null {
+export function withOpenCodeDeny(current: string | undefined, helperTool = true, servers: McpServer[] = []): string | null {
   let base: Record<string, unknown> = {};
   if (current && current.trim()) {
     try {
@@ -48,12 +49,52 @@ export function withOpenCodeDeny(current: string | undefined, helperTool = true)
   // Only when this chat really has the helper tool: a chat without it (no AIB tool server, a helper chat that cannot lead helpers)
   // keeps its native `task`, so it never ends up with neither.
   if (helperTool) rules.push({ action: 'task', resource: '*', effect: 'deny' });
-  return JSON.stringify({ ...base, permissions: rules, permission: { ...oldObject, bash, ...(helperTool ? { task: 'deny' } : {}) } });
+  return JSON.stringify({
+    ...base,
+    permissions: rules,
+    permission: { ...oldObject, bash, ...(helperTool ? { task: 'deny' } : {}) },
+    experimental: { ...asObject(base.experimental), location_idle_timeout: false },
+    ...(servers.length ? { mcp: { ...asObject(base.mcp), ...opencodeMcp(servers) } } : {}),
+  });
+}
+
+const asObject = (value: unknown): Record<string, unknown> =>
+  value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+
+const record = (items: { name: string; value: string }[]): Record<string, string> => Object.fromEntries(items.map((i) => [i.name, i.value]));
+
+/**
+ * Why the servers go in the config and not in ACP session/new: OpenCode 2.2.7 adds the MCP servers of session/new and session/load
+ * once, at runtime. After 60 minutes idle it unloads the project folder, which stops AIB's forwarder for good, and the next prompt
+ * reloads the folder WITHOUT them: AIB's tools (helper, doc, publish) vanished. Servers in the config are started again on every
+ * reload. (Same idea as Codex: acp/codex_mcp.ts.) `experimental.location_idle_timeout: false` also keeps the folder from unloading.
+ * The first server of a name wins.
+ */
+export function opencodeUsable(servers: McpServer[]): McpServer[] {
+  const given = new Set<string>();
+  return servers.filter((s) => !given.has(s.name) && given.add(s.name));
+}
+
+/** AIB's servers as OpenCode `mcp` entries: `{type: "local", command: [...], environment, enabled}` / `{type: "remote", url, headers, enabled}`. */
+export function opencodeMcp(servers: McpServer[]): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const s of opencodeUsable(servers)) {
+    out[s.name] = 'type' in s
+      ? { type: 'remote', url: s.url, headers: record(s.headers), enabled: true }
+      : { type: 'local', command: [s.command, ...s.args], environment: record(s.env), enabled: true };
+  }
+  return out;
 }
 
 /** `env` with the deny rules for an OpenCode chat; `env` itself for any other agent. */
-export function withOpenCodeGuard(provider: string, env: Record<string, string>, inherited?: string, helperTool = true): Record<string, string> {
+export function withOpenCodeGuard(
+  provider: string,
+  env: Record<string, string>,
+  inherited?: string,
+  helperTool = true,
+  servers: McpServer[] = [],
+): Record<string, string> {
   if (!isOpenCodeProvider(provider)) return env;
-  const merged = withOpenCodeDeny(env[OPENCODE_CONFIG_ENV] ?? inherited, helperTool);
+  const merged = withOpenCodeDeny(env[OPENCODE_CONFIG_ENV] ?? inherited, helperTool, servers);
   return merged === null ? env : { ...env, [OPENCODE_CONFIG_ENV]: merged };
 }
