@@ -271,7 +271,7 @@ print("hello")
 
   /** Allow rules: 'allow:<command>' asks like claude-agent-acp's Bash; 'allowcodex:<command>' asks like codex-acp (kind execute, rawInput.command, no tool name). */
   function allowPrompt(key, params) {
-    const text = textOf(params.prompt ?? []);
+    const text = userText(params.prompt ?? []);
     if (text.startsWith('allowraw:')) {
       // 'allowraw:<json>' replays a request recorded from a real agent (work/deno/gemini_acp_permission_shapes.json and the Antigravity one)
       const rawReq = JSON.parse(partition(text, ':')[2]);

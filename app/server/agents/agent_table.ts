@@ -498,3 +498,12 @@ export const subagentControlOf = (provider: string): SubagentControl => factsOf(
 
 /** How AIB's own tool server reaches this agent ('acp' for custom-* and unknown ids: session/new mcpServers). */
 export const mcpRouteOf = (provider: string): McpRoute => factsOf(provider)?.mcpRoute ?? 'acp';
+
+/**
+ * Agents on mcpRoute 'opencode-config' whose servers ALSO go in ACP session/new|load until a real run shows their inline config
+ * starts them (OpenCode does not need it: confirmed 2026-12-07). Kilo: KILO_CONFIG_CONTENT is in Kilo's own config docs
+ * (Kilo-Org/kilocode, kilo-config.md) but no real run has shown its `mcp` key starting AIB's tools; losing them costs the chat all of
+ * AIB's tools, a duplicate (same name, first wins in the config) costs nothing. Remove the id once a run confirms.
+ */
+const MCP_ALSO_ACP: ReadonlySet<string> = new Set(['kilo']);
+export const mcpAlsoAcp = (provider: string): boolean => MCP_ALSO_ACP.has(provider);

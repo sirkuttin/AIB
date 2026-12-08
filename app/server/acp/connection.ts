@@ -26,7 +26,7 @@ import { type AuthMethod } from './rpc_errors.ts';
 import { eventImageSize, MAX_EVENT_IMAGE_BYTES } from './attachments.ts';
 import { WriteTracker } from '../artifacts/artifacts.ts';
 import { claudeBase, isCodexFamily } from '../agents/claude_family.ts';
-import { mcpRouteOf, subagentControlOf } from '../agents/agent_table.ts';
+import { mcpAlsoAcp, mcpRouteOf, subagentControlOf } from '../agents/agent_table.ts';
 import { ProcessTree, treeSpawnOptions } from '../platform/process_tree.ts';
 import { INBOX } from '../attention/inbox_rules.ts';
 import type { KeeperRecord } from '../keeper/client.ts';
@@ -688,7 +688,7 @@ export class Connection {
 
   /** What session/new, session/load and session/resume list as `mcpServers`: nothing when the servers are in CODEX_CONFIG. */
   $acpMcp(servers: McpServer[]): McpServer[] {
-    return this.mcpInConfig() ? [] : servers;
+    return this.mcpInConfig() && !mcpAlsoAcp(this.provider) ? [] : servers; // Kilo: both ways until a run confirms its config route
   }
 
   /** The agent's environment with the chat's MCP servers merged into its CODEX_CONFIG (Codex family; `inherited`: the server's own). */
