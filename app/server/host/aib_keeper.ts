@@ -25,6 +25,7 @@ import { log, type Json } from './aib_util.ts';
 import { proofFromNote } from '../lifecycle/control.ts';
 import { hooksFromNote, isForwardEntry, chatIdOfChannel, providerOfCommand, testTakeOverDelay } from './aib_helpers.ts';
 import type { Aib } from './aib.ts';
+import { type Picks, type PickKind, picksOf } from '../state/chat_picks.ts';
 
 export const keeperMethods = {
   // ---- the keeper: chats that outlive this process -------------------------------------------------------------------------
@@ -554,8 +555,11 @@ export const keeperMethods = {
       // the chat's own model / mode / effort (state/chat_picks.ts): a rebuilt record that shows another one (a keeper record that was
       // lost or cut) gets them back while the chat is idle; a chat with no saved record gets what it runs now
       const savedPicks = this.chatPicks.get(provider, c.sessionId);
-      if (savedPicks && !c.busy) {
-        c.startPicks = savedPicks;
+      // the replayed record already carries what the keeper's agent runs: only a pick that differs is applied (normally none)
+      const running = picksOf(c.settings);
+      const differing = Object.fromEntries(Object.entries(savedPicks ?? {}).filter(([k, v]) => running[k as PickKind] !== v)) as Picks;
+      if (savedPicks && !c.busy && Object.keys(differing).length) {
+        c.startPicks = differing;
         await c.applyStartPicks().catch((error) => log.warning('keeper: putting back the picks of %s failed: %s', label, errorText(error)));
       }
       this.rememberPicks(c, true);

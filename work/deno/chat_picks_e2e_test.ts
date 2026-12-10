@@ -152,6 +152,30 @@ for (const provider of Object.keys(SETUPS) as Provider[]) {
   });
 
   Deno.test({
+    name: `chat picks (${provider}): a take-over with matching picks applies nothing; a differing pick applies only that one`,
+    ...T,
+    async fn() {
+      await keeperBinary();
+      await using lab = new Lab(provider);
+      const a = lab.aib();
+      const c = await openChat(lab, a);
+      await lab.crash(a);
+      const b = lab.aib();
+      assertEquals(await b.adoptKeeper(), 1);
+      const r = b.connections.get(c.id)!;
+      assertEquals(r.pickResults, [], 'matching picks: nothing applied on the take-over');
+      assertKept(r, await agentRuns(r), provider, 'after a matching take-over');
+      await lab.crash(b);
+      const d = lab.aib();
+      d.chatPicks.set(provider, c.sessionId!, { effort: SETUPS[provider].defaults.effort });
+      assertEquals(await d.adoptKeeper(), 1);
+      const r2 = d.connections.get(c.id)!;
+      assertEquals(r2.pickResults.map((x) => x.kind), ['effort'], 'only the differing pick is applied');
+      assertEquals(await agentRuns(r2), { ...SETUPS[provider].picks, effort: SETUPS[provider].defaults.effort });
+    },
+  });
+
+  Deno.test({
     name: `chat picks (${provider}): the stale idle restart (new AIB tools, hooks, control) keeps the chat's model, mode and effort`,
     ...T,
     async fn() {
