@@ -288,12 +288,12 @@ Deno.test({
     const p = aib.project;
     const gone = seeded['left empty'];
     await aib.wait('the empty leftover to go', () => !byDescription(aib, 'left empty').length && !branches(p).has(gone.branch as string) && !exists(gone.path as string), 60);
-    await sleep(5000); // a few polls more: the one with work must stay for its chat
+    // The one with work ended naturally and its chat is closed: it lands by itself (lifecycle design 2.2 row 4, S2 (d) "parent closed ->
+    // still lands"; the old rule "nothing lands without its chat" is gone). It is neither dropped as empty nor left behind.
     const kept = seeded['left changed'];
-    assert(byDescription(aib, 'left changed').length, 'the leftover with a commit must be kept');
-    assert(isFile(join(kept.path as string, 'kept.txt')));
-    assert(branches(p).has(kept.branch as string));
-    assert(!isFile(join(p, 'kept.txt')), 'nothing lands without its chat');
+    await aib.wait('the leftover with work to land in the project', () => isFile(join(p, 'kept.txt')), 60);
+    assertEquals(Deno.readTextFileSync(join(p, 'kept.txt')).trim(), 'work');
+    await aib.wait('its worktree, branch and record to go after landing', () => !byDescription(aib, 'left changed').length && !branches(p).has(kept.branch as string) && !exists(kept.path as string), 60);
     void isDir;
     void normcase;
   },

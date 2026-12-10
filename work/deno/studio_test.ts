@@ -50,6 +50,7 @@ class FakeConnection {
   caps = {};
   openDone = new ThreadEvent();
   worktree = null;
+  pickResults: Record<string, unknown>[] = []; // the real Connection always has this list (8fcefe40)
   error = '';
   setupHook: (resume: string | null) => Promise<void> | void = () => {};
   constructor(id: string, ready = true) {
@@ -453,6 +454,7 @@ Deno.test({
       // the inbox's facts (inbox-rules.js) next to the old four
       'asksAt',
       'busySince',
+      'endedHow', // the run's end (lifecycle S1)
       'error',
       'failKind',
       'failedAt',

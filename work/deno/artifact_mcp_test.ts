@@ -787,7 +787,7 @@ Deno.test('helper rule: in the prompt of every provider that gets AIB tools, and
     const text = (((c.artifactPrompt(own) as Json).systemPrompt as Json).content as Json[])[0].text as string;
     assert(text.includes(HELPER_RULE), provider);
   }
-  assert(HELPER_RULE.includes('chat: true') && HELPER_RULE.includes('built-in subagents') && HELPER_RULE.includes('chat list'));
+  assert(HELPER_RULE.includes('chat: true') && HELPER_RULE.includes('built-in subagents') && HELPER_RULE.includes('with `message`'));
   assert(ARTIFACT_PROMPT.includes(HELPER_RULE) && WSL_ARTIFACT_PROMPT.includes(HELPER_RULE));
   const helper = consolidatedTools({ main: true }, { artifacts: true, merge: true, swarm: true, docs: true }).find((t) => t.name === 'helper')!;
   assert(String(helper.description).includes(HELPER_RULE));
