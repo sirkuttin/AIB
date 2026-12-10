@@ -2450,6 +2450,8 @@ export class Swarm {
         const status = await this.#workStatus(w);
         this.#workFailed.delete(w.id);
         if (!status?.landed) continue;
+        // a helper copy with no changes (stopped before it wrote anything) landed nothing: never "merged by hand"
+        if (w.kind === 'helper' && !status.files.length) continue;
         log.info('swarm: %s %s was merged by hand', w.kind, w.id);
         if (w.kind === 'helper') {
           if (await this.#chatOpen(hh)) { // its chat is open: it keeps its copy; its next job starts from the target's tip
