@@ -33,7 +33,7 @@ import { readJsonFile, saveJson } from '../state/json.ts';
 import { pathOf } from '../state/paths.ts';
 import { normcase, realpath, SEP } from '../platform/ospath.ts';
 import * as wt from '../worktrees/worktrees.ts';
-import { backupBeforeRemoval } from '../worktrees/local_backup.ts';
+import { removeWorktreeSafe, unlinkLinks } from '../worktrees/safe_remove.ts';
 import { pathFormProblem } from '../allow/paths.ts';
 import { readHelpers } from '../swarm/registry.ts';
 import { claudeConfigDir, isForkSkill, SHARED_RULE_SUFFIX } from './claude_config.ts';
@@ -1938,43 +1938,15 @@ export function ownSubagentPath(root: string, rec: { path: string; project?: str
   }
 }
 
-/**
- * P0b R11 / security review MF 6: every junction and symbolic link inside `dir` is removed (the link only, never what it points at)
- * before anything deletes the tree: `git worktree remove` and a recursive delete both follow junctions on Windows and would empty
- * the target (the project's node_modules, a linked package). The .git file of a worktree is a plain file, so it is left alone.
- */
-export function unlinkLinks(dir: string): void {
-  let entries: Deno.DirEntry[];
-  try {
-    entries = [...Deno.readDirSync(dir)];
-  } catch {
-    return;
-  }
-  for (const entry of entries) {
-    const full = pathOf(dir, entry.name);
-    let st: Deno.FileInfo;
-    try {
-      st = Deno.lstatSync(full);
-    } catch {
-      continue;
-    }
-    if (st.isSymlink) {
-      try {
-        Deno.removeSync(full); // non-recursive: the link or junction itself
-      } catch (error) {
-        log.warning('Could not unlink %s before removing a subagent worktree: %s', full, error instanceof Error ? error.message : error);
-        throw error; // never go on to a delete that would follow it
-      }
-    } else if (st.isDirectory) unlinkLinks(full);
-  }
-}
+export { unlinkLinks }; // moved to worktrees/safe_remove.ts (the one removal path)
 
-/** The one way a subagent worktree folder is removed: links first (unlinkLinks), then unlock and `git worktree remove --force`. */
+/**
+ * The one way a subagent worktree folder is removed: worktrees/safe_remove.ts removeWorktreeSafe (every link first, re-checked, a plain
+ * delete, then `git worktree prune`; AIB never runs `git worktree remove`). Throws when the folder had to stay because of a link.
+ */
 export async function removeSubagentWorktree(path: string, gitCwd: string): Promise<void> {
-  unlinkLinks(path);
-  await wt.git(['worktree', 'unlock', path], gitCwd, { check: false });
-  await backupBeforeRemoval(path, gitCwd);
-  await wt.git(['worktree', 'remove', '--force', path], gitCwd, { check: false });
+  const done = await removeWorktreeSafe(path, gitCwd);
+  if (!done.removed && /link/.test(done.reason)) throw new Error(`worktree not removed: ${done.reason}`);
 }
 
 /** The projects/<folder> of each Claude Code session found (the folder name is Claude's encoding of its cwd: looked up, not built). */

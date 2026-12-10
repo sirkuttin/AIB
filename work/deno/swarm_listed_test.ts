@@ -22,6 +22,7 @@ import { chatDigest, summaryOpening, turnsOf } from '../../app/server/swarm/fork
 import { consolidatedTools } from '../../app/server/artifacts/mcp_tools.ts';
 import { WSL_TOOL_GROUPS } from '../../app/server/artifacts/mcp.ts';
 import { pathOf } from '../../app/server/state/paths.ts';
+import { assertInvariants } from './_invariants.ts';
 
 type Json = Record<string, unknown>;
 const T = { sanitizeResources: false, sanitizeOps: false };
@@ -381,6 +382,7 @@ Deno.test({
     // it is not an agent-started helper: it does not use a place of the cap
     const caps = ((await box.swarm.tool(main.id, 'helper_providers', {}))[1] as { caps: Json }).caps;
     assertEquals(caps.running, 0);
+    assertInvariants(box.state); // the lifecycle invariants hold for a listed fork (parent chain, state, no AIB-ended listed chat)
   },
 });
 

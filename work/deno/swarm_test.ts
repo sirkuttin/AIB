@@ -20,6 +20,7 @@ import { Registry } from '../../app/server/swarm/registry.ts';
 import { Swarm } from '../../app/server/swarm/service.ts';
 import { CLAUDE_HELPERS_DEFAULT, SWARM_ENABLED_DEFAULT, claudeHelpers, setClaudeHelpers, setSwarmEnabled, swarmEnabled } from '../../app/server/swarm/settings.ts';
 import { pathOf } from '../../app/server/state/paths.ts';
+import { assertInvariants } from './_invariants.ts';
 
 type Json = Record<string, unknown>;
 const T = { sanitizeResources: false, sanitizeOps: false };
@@ -305,6 +306,7 @@ Deno.test({
     const tip = runGit(box.project, 'rev-parse', 'main').trim();
     const blocked = await box.swarm.undo(id);
     assertEquals((blocked[1] as Json).state, 'cannot_undo');
+    assertInvariants(box.state); // the lifecycle invariants hold after the helper's report, merge, Undo and Merge again
     assertEquals(runGit(box.project, 'rev-parse', 'main').trim(), tip);
   },
 });

@@ -332,6 +332,6 @@ Deno.test('static guard: every `git worktree remove` and rmtree of a worktree in
       if (!UNLINK.test(lines.slice(start, i).join('\n'))) bad.push(`${file}:${i + 1}: ${line.trim()}`);
     });
   }
-  assert(seen >= 6, `the scan looks at the removal sites (saw ${seen})`);
+  assert(seen >= 3, `the scan looks at the removal sites (saw ${seen})`);
   assertEquals(bad, [], 'a worktree removal without an aib-shared unlink before it in the same function');
 });

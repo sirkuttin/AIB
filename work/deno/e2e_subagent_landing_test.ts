@@ -48,6 +48,7 @@ import {
   uuid,
 } from './_e2e_real.ts';
 import { acpProbe } from './_e2e.ts';
+import { assertInvariants } from './_invariants.ts';
 
 const OFF_LINE = 'Subagents that edit files are off in this chat';
 const HOOKS_OFF_DENY = ['Agent(general-purpose)', 'Agent(claude)', 'Agent(fork)', 'Task(general-purpose)', 'Task(claude)', 'Task(fork)', 'Workflow', 'EnterWorktree'];
@@ -211,6 +212,7 @@ Deno.test({
     assert(kept.length && isDir(kept[0].path as string));
     await aib.turn('SR-AFTER go');
     assert(dumped(aib.stub).includes('changed protected files (.husky/pre-commit)'));
+    assertInvariants(fx.state); // the lifecycle invariants hold after landing, clash, protected-path and kept worktrees
   },
 });
 

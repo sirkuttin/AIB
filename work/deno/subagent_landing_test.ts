@@ -18,6 +18,7 @@ import { Connection } from '../../app/server/acp/connection.ts';
 import { Aib } from '../../app/server/host/aib.ts';
 import { LANDING_BUSY_WAKE_S, LANDING_DIRTY_RETRY_S, LANDING_REMIND_S, Swarm } from '../../app/server/swarm/service.ts';
 import { pathOf } from '../../app/server/state/paths.ts';
+import { assertInvariants } from './_invariants.ts';
 import { landingWords, ownSubagentPath, readSubagents, type SubagentRecord } from '../../app/server/subagents/service.ts';
 import * as wt from '../../app/server/worktrees/worktrees.ts';
 import * as merge from '../../app/server/worktrees/merge.ts';
@@ -213,6 +214,7 @@ Deno.test({
     const [code] = await box.swarm.undo(id);
     assertEquals(code, 200);
     assert(!exists(pathOf(box.project, 'sub.txt')), 'undone');
+    assertInvariants(box.state); // the lifecycle invariants hold after the landing, its cleanup and the Undo
   },
 });
 

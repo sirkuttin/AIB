@@ -9,7 +9,7 @@
  *                      one whose changes are not in main yet, one touched in the last hour, one that is not a plain folder at its own path.
  *   chat scratch       `<state>/scratch/<connection id>`: removed when no open chat uses it and nothing in it changed for 14 days.
  *
- * Every delete goes through removeSubagentWorktree / unlinkLinks (every junction and link inside is unlinked first, the link only; then a
+ * Every delete goes through removeWorktreeSafe (safe_remove.ts) / unlinkLinks (every junction and link inside is unlinked first, the link only; then a
  * backup of the project's local-only files, then git's removal), and scratch folders are unlinked the same way before the recursive
  * delete, so nothing here ever follows a link into aib-shared or a project. Bounded: a capped number of removals and of folders
  * examined per pass (oldest first; a folder that was kept is not looked at again until it changes or 6 hours pass), cheap stat calls,
@@ -18,7 +18,8 @@
 import * as wt from './worktrees.ts';
 import { workStatus } from './subagent_work.ts';
 import { porcelainPaths, repoLock } from './merge.ts';
-import { dropSubagentRecord, readSubagents, removeSubagentWorktree, unlinkLinks } from '../subagents/service.ts';
+import { dropSubagentRecord, readSubagents } from '../subagents/service.ts';
+import { removeWorktreeSafe, unlinkLinks } from './safe_remove.ts';
 import { ownWorkReason } from '../subagents/own_work.ts';
 import type { SubagentRecord } from '../subagents/service.ts';
 import { readHelpers } from '../swarm/registry.ts';
@@ -222,15 +223,7 @@ async function judge(
 
 /** Remove one worktree folder (the branch stays). True when it is gone. */
 async function removeFolder(path: string, main: string): Promise<boolean> {
-  await removeSubagentWorktree(path, main); // links first, backup, git's removal
-  if (wt.lexists(path)) {
-    try {
-      unlinkLinks(path);
-      wt.rmtree(path);
-    } catch { /* in use: the next pass */ }
-  }
-  await wt.git(['worktree', 'prune'], main, { check: false });
-  return !wt.lexists(path);
+  return (await removeWorktreeSafe(path, main)).removed; // links first (re-checked), backup, plain delete, prune; in use: the next pass
 }
 
 export async function sweepWorktreeFolders(stateDir: string, options: SweepOptions = {}): Promise<SweepResult> {

@@ -29,8 +29,8 @@ import { pathOf } from '../state/paths.ts';
 import { isdir, normcase, normpath, SEP } from '../platform/ospath.ts';
 import { isDict, pyStrip } from '../core/py.ts';
 import { getLogger } from '../core/log.ts';
-import { unlinkShared, unlinkSharedFor } from './shared_link.ts';
-import { backupBeforeRemoval } from './local_backup.ts';
+import { unlinkShared } from './shared_link.ts';
+import { removeWorktreeSafe } from './safe_remove.ts';
 
 const log = getLogger('cleanup');
 
@@ -563,16 +563,9 @@ async function removeItem(manager: wt.Manager, project: string, item: CleanupIte
       // a copy without a record: git's own removal; only a studio/ branch goes with it
       if (item.own || item.path) {
         if (wt.same(item.path, project)) return 'the project folder itself';
-        // its aib-shared link first: git would follow a junction and empty the main folder's real aib-shared/
-        if (!(await unlinkSharedFor(item.path, project))) return "its aib-shared link couldn't be removed";
-        await backupBeforeRemoval(item.path, project);
-        await git(['worktree', 'remove', '--force', item.path], project);
-        if (wt.lexists(item.path) && item.own) {
-          try {
-            wt.rmtree(item.path);
-          } catch { /* in use */ }
-        }
-        if (wt.lexists(item.path)) return 'in use';
+        // removeWorktreeSafe: its aib-shared link and every other link first (git would follow a junction and empty the real folder)
+        const done = await removeWorktreeSafe(item.path, project);
+        if (!done.removed) return /aib-shared link/.test(done.reason) ? "its aib-shared link couldn't be removed" : 'in use';
       }
       await git(['worktree', 'prune'], project);
       return await removeBranch(project, item.branch);

@@ -369,7 +369,7 @@ Deno.test('--force is used only after the confirmation, also on the startup retr
     assert(!calls.some((c) => c.includes('--force')), 'a pending removal without the confirmation never retries with force');
     assert(exists(dirty.path));
     assertEquals(await dirty.manager.remove(dirty.plan.key, true), 'removed');
-    assertEquals(calls.filter((c) => c[0] === 'worktree' && c[1] === 'remove' && c.includes('--force')).length, 1);
+    assertEquals(calls.filter((c) => c[0] === 'worktree' && c[1] === 'remove').length, 0, 'AIB never runs git worktree remove (removeWorktreeSafe)');
   } finally {
     wt.testing.git = null;
   }
