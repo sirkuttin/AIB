@@ -255,7 +255,8 @@ const DROP = new Set([
  * turnEndedAt, busySince}); the rules behind these live in one file (inbox-rules.js), covered by work/test_inbox_rules.js and
  * work/deno/inbox_facts_test.ts. Dropped only from attention objects ('error' is also a snapshot key).
  */
-const INBOX_FACTS = new Set(['phase', 'helpers', 'shells', 'followUntil', 'failedAt', 'error', 'failKind', 'asksAt', 'question', 'lastOutputAt', 'stalledAt', 'stallKind', 'stallStep']);
+const INBOX_FACTS = new Set(['phase', 'helpers', 'shells', 'followUntil', 'failedAt', 'error', 'failKind', 'asksAt', 'question', 'lastOutputAt', 'stalledAt', 'stallKind', 'stallStep', 'endedHow']);
+// 'endedHow' (lifecycle S2, design 2.2 R2: natural or stopped; only a natural end lands by itself) is Deno only too, like the facts above.
 const isAttention = (o: Json) => 'needs' in o && 'state' in o && 'phase' in o;
 
 /**
