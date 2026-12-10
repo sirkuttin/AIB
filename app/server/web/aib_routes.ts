@@ -459,8 +459,8 @@ export function aibRoutes(): Map<string, AibHandler> {
     }
   });
   // ---- swarm phase 1: the merge line's Undo / Merge again, and a chat's helpers (page only; never the agent key) ----
-  routes.set('POST /api/live/swarm/undo', (ctx, _url, body) => swarmOf(ctx).undo(body?.helper));
-  routes.set('POST /api/live/swarm/merge-again', (ctx, _url, body) => swarmOf(ctx).mergeAgain(body?.helper));
+  routes.set('POST /api/live/swarm/undo', (ctx, _url, body) => swarmOf(ctx).undo(body?.helper, body?.job));
+  routes.set('POST /api/live/swarm/merge-again', (ctx, _url, body) => swarmOf(ctx).mergeAgain(body?.helper, body?.job));
   routes.set('POST /api/live/swarm/list', (ctx, _url, body) => swarmOf(ctx).setListed(body?.helper, body?.listed));
   routes.set('POST /api/live/swarm/fork', (ctx, _url, body) => swarmOf(ctx).fork(body));
   routes.set('GET /api/live/swarm', async (ctx, url) => {

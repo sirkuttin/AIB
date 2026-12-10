@@ -110,6 +110,11 @@ export interface Helper {
     undo: null | { revert: string; at: number };
     again: null | { commit: string; at: number };
   };
+  /**
+   * Earlier jobs of a lead that took more jobs (design agent-work-lifecycle 2, S1): each keeps its own landing result and its own
+   * Undo / Merge again. `merge` above is always the latest job's; a new job moves it here when it starts. `start`: where it was measured from.
+   */
+  jobs?: Job[];
   notes: Note[];
   /**
    * Subagent worktrees P2: this entry is a Claude subagent's work, not a helper chat (no chat of its own: `chat` is empty). It lands
@@ -117,6 +122,13 @@ export interface Helper {
    */
   kind?: 'subagent';
   sub?: SubagentLanding;
+}
+
+/** One finished job of a helper: its landing result, with its own Undo (never another job's). */
+export interface Job {
+  n: number;
+  merge: NonNullable<Helper['merge']>;
+  start: string;
 }
 
 /** What the swarm knows of a subagent entry (AIB's subagent-worktrees.json record is the source; this side only reads it). */
@@ -154,6 +166,8 @@ export interface SubagentLanding {
  */
 export interface Landing {
   what: 'merge' | 'undo' | 'again';
+  /** Undo / Merge again of an earlier job (its number in `jobs`); missing: the latest job's. */
+  undoJob?: number;
   /** 'tool' (merge_helper) or 'page' (Undo, Merge again). */
   by: 'tool' | 'page';
   queuedAt: number;

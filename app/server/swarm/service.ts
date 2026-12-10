@@ -808,6 +808,7 @@ export class Swarm {
         minutes: Math.round((now / 1000 - h.createdAt) / 60),
         branch: h.worktree.branch,
         merged: h.merge && !h.merge.undo ? { commits: h.merge.commits, range: [h.merge.tipBefore, h.merge.landed] } : null,
+        ...(h.jobs?.length ? { jobs: h.jobs.map((j) => ({ n: j.n, commits: j.merge.commits, range: [j.merge.tipBefore, j.merge.landed], undone: !!j.merge.undo && !j.merge.again })) } : {}),
       })),
     };
     this.#statusAt.set(key, [now, out]);
@@ -879,7 +880,8 @@ export class Swarm {
     }
     const listing = obj(await this.ctx.host.liveList());
     const chats = (Array.isArray(listing.connections) ? listing.connections : []).map(obj).filter((c) => !c.closed);
-    const chat = (h.chat.lasting ? chats.find((c) => lasting(c) === h.chat.lasting) : undefined) ?? chats.find((c) => c.id === h.chat.live);
+    let chat = (h.chat.lasting ? chats.find((c) => lasting(c) === h.chat.lasting) : undefined) ?? chats.find((c) => c.id === h.chat.live);
+    if (!chat && h.kind !== 'subagent' && h.listed && h.state !== 'failed') chat = await this.#reopen(h); // a closed lead reopens (design 9, decision 3)
     if (!chat) {
       throw new Refusal(
         'closed',
@@ -905,6 +907,51 @@ export class Swarm {
     const idle = idleNow; // idle: the steer became an ordinary prompt (a new turn)
     if (idle && h.state !== 'working' && h.state !== 'starting') await this.#restarted(h, chat);
     return { ok: true, helper: h.id, delivered: idle ? 'as a new turn' : 'into its running turn (steered, or queued behind an open approval)' };
+  }
+
+  /**
+   * A message to a closed lead reopens it (design agent-work-lifecycle 9, decision 3): its copy is cut again from the current target when
+   * it is gone (adding the copy on its branch, never removing one), and its session is resumed in it. Returns the open chat,
+   * or undefined when it cannot be reopened (a WSL helper, a session that cannot be resumed): the caller refuses as before.
+   */
+  async #reopen(h: Helper): Promise<Json | undefined> {
+    const session = h.chat.lasting.slice(h.chat.lasting.indexOf(':') + 1);
+    if (!h.chat.lasting || !session || !h.worktree.path || this.#wslOf(h)) return undefined;
+    this.#working.add(h.id);
+    try {
+      if (!wt.lexists(h.worktree.path)) {
+        const target = await this.#target(h);
+        await wt.git(['worktree', 'prune'], h.project, { check: false });
+        const cut = await wt.git(['worktree', 'add', '-B', h.worktree.branch, h.worktree.path, target], h.project, { check: false });
+        if (cut.returncode !== 0) {
+          log.info('swarm: could not cut the copy of lead %s again: %s', h.id, cut.stderr.trim());
+          return undefined;
+        }
+      }
+      const [code, payload] = await this.ctx.host.liveCall('connect', {
+        provider: h.chat.provider,
+        cwd: h.worktree.path,
+        resume: session,
+        background: true,
+      }).catch((error) => [500, { error: String(error) }] as [number, unknown]);
+      if (code !== 200 || !isDict(payload) || !s(payload.id)) {
+        log.info('swarm: lead %s could not be reopened: %s', h.id, pyStr(obj(payload).error ?? code));
+        return undefined;
+      }
+      await this.registry.patch(h.id, { chat: { ...h.chat, live: s(payload.id) } });
+      const deadline = this.clock() + this.openMs; // the resumed session is loading: wait until it can take the message
+      for (;;) {
+        const state = obj(await this.ctx.host.liveState(s(payload.id), 0).catch(() => null));
+        if (state.closed || this.clock() >= deadline) return undefined;
+        if (state.setupDone && state.ready) break;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      await this.note(h.id, 'swarm-restart', `“${h.title}” (${chatName(h)}) was closed; its main agent's message opened it again.`);
+      const listing = obj(await this.ctx.host.liveList());
+      return (Array.isArray(listing.connections) ? listing.connections : []).map(obj).find((c) => c.id === s(payload.id));
+    } finally {
+      this.#working.delete(h.id);
+    }
   }
 
   /**
@@ -946,7 +993,9 @@ export class Swarm {
       }
       await this.registry.update(h.id, (cur) => {
         if (!cur) return cur;
-        const next: Helper = { ...cur, state: 'working', reason: '', merge: null, landing: null, worktree: { ...cur.worktree, start } };
+        // the finished job keeps its own result and Undo (design 2, S1): the next job's start never erases it
+        const jobs = cur.merge ? [...(cur.jobs ?? []), { n: (cur.jobs?.length ?? 0) + 1, merge: cur.merge, start: cur.merge.tipBefore }] : cur.jobs;
+        const next: Helper = { ...cur, state: 'working', reason: '', merge: null, landing: null, worktree: { ...cur.worktree, start }, ...(jobs ? { jobs } : {}) };
         delete next.endedAt;
         delete next.ended;
         delete next.cleanedAt;
@@ -1196,10 +1245,19 @@ export class Swarm {
     const branchTip = wsl
       ? (facts?.worktreeExists === true ? s(facts.headTip) : '')
       : h.worktree.path && wt.lexists(h.worktree.path) ? await merge.rev(h.worktree.path, 'HEAD').catch(() => '') : '';
-    await this.registry.patch(h.id, {
-      state: 'merged',
-      merge: { tipBefore, landed, commits, at: this.clock() / 1000, ...(branchTip ? { branchTip } : {}), undo: null, again: null },
-    });
+    // A lead keeps its chat for more jobs: its start commit moves to the target as landed now (not only when its chat is idle later),
+    // so its next job is measured from what main holds. Only when everything on its branch is in the landing (else the old start stays).
+    const moveStart = !wsl && h.kind !== 'subagent' && h.listed && !!branchTip && !!landed && await merge.isAncestor(h.project, branchTip, landed).catch(() => false);
+    await this.registry.update(h.id, (cur) =>
+      cur
+        ? {
+          ...cur,
+          state: 'merged',
+          merge: { tipBefore, landed, commits, at: this.clock() / 1000, ...(branchTip ? { branchTip } : {}), undo: null, again: null },
+          ...(moveStart ? { worktree: { ...cur.worktree, start: landed } } : {}),
+        }
+        : null
+    );
     await this.note(
       h.id,
       'swarm-merge',
@@ -1306,7 +1364,7 @@ export class Swarm {
    * entry (files committed since) and, when it is explicit, marks it so; a landing that runs now is left alone. `explicit`: the main
    * agent or the user asked for it (the only way a job that did not end naturally lands).
    */
-  async #queue(h: Helper, what: Landing['what'], by: Landing['by'], explicit = false): Promise<void> {
+  async #queue(h: Helper, what: Landing['what'], by: Landing['by'], explicit = false, undoJob = 0): Promise<void> {
     const job = this.#jobOf(h);
     await this.registry.update(h.id, (cur) => {
       if (!cur) return null;
@@ -1314,7 +1372,7 @@ export class Swarm {
       if (now && now.stage === 'queued' && now.what === what && (now.job ?? 0) === job) {
         return { ...cur, landing: { ...now, waitsFor: '', by, explicit: !!now.explicit || explicit, ...(explicit ? { tryAt: 0 } : {}) } };
       }
-      const next = enqueueEntry(now, newLanding(what, by, this.clock(), job, explicit));
+      const next = enqueueEntry(now, { ...newLanding(what, by, this.clock(), job, explicit), ...(undoJob ? { undoJob } : {}) });
       return next ? { ...cur, landing: next } : cur;
     });
   }
@@ -1453,7 +1511,7 @@ export class Swarm {
     try {
       await this.#patchLanding(h.id, { stage: 'landing', lockId });
       try {
-        out = L.what === 'merge' ? await this.#landMerge(h, ids) : await this.#applyUndo(h, L.what, ids);
+        out = L.what === 'merge' ? await this.#landMerge(h, ids) : await this.#applyUndo(h, L.what, ids, L.undoJob ?? 0);
       } catch (error) {
         log.exception(error, 'Landing helper %s failed', h.id);
         out = { state: 'refused', code: 'failed', message: error instanceof Error ? error.message : String(error) };
@@ -1616,17 +1674,27 @@ export class Swarm {
   }
 
   // ---- the page's Undo and Merge again (page token only; never the agent's key: review break 14) -------------------------------
-  async undo(id: unknown): Promise<Reply> {
+  async undo(id: unknown, job?: unknown): Promise<Reply> {
     const h = typeof id === 'string' ? this.registry.get(id) : null;
-    if (!h || !h.merge) return [404, { error: 'That helper has no merge to undo' }];
-    if (h.merge.undo && !h.merge.again) return [409, { error: 'Already undone' }];
-    return await this.#pageAction(h, 'undo');
+    const n = this.#pastJob(h, job);
+    const m = !h ? null : n ? h.jobs?.[n - 1]?.merge : h.merge;
+    if (!h || !m) return [404, { error: 'That helper has no merge to undo' }];
+    if (m.undo && !m.again) return [409, { error: 'Already undone' }];
+    return await this.#pageAction(h, 'undo', n);
   }
 
-  async mergeAgain(id: unknown): Promise<Reply> {
+  async mergeAgain(id: unknown, job?: unknown): Promise<Reply> {
     const h = typeof id === 'string' ? this.registry.get(id) : null;
-    if (!h || !h.merge?.undo) return [404, { error: 'That helper has no undone merge' }];
-    return await this.#pageAction(h, 'again');
+    const n = this.#pastJob(h, job);
+    const m = !h ? null : n ? h.jobs?.[n - 1]?.merge : h.merge;
+    if (!h || !m?.undo) return [404, { error: 'That helper has no undone merge' }];
+    return await this.#pageAction(h, 'again', n);
+  }
+
+  /** The earlier job (1-based, in `jobs`) a request names; 0 for the latest job (no `job`, or the latest one's number). */
+  #pastJob(h: Helper | null, job: unknown): number {
+    const n = typeof job === 'number' && Number.isInteger(job) ? job : 0;
+    return h && n >= 1 && n <= (h.jobs?.length ?? 0) ? n : 0;
   }
 
   /**
@@ -1634,10 +1702,10 @@ export class Swarm {
    * until it is (the button says so); never a stash. A copy parent's: at once, as before, but it waits for any chat that works in
    * the project folder (2.3).
    */
-  async #pageAction(h: Helper, what: 'undo' | 'again'): Promise<Reply> {
-    await this.#queue(h, what, 'page', true);
+  async #pageAction(h: Helper, what: 'undo' | 'again', undoJob = 0): Promise<Reply> {
+    await this.#queue(h, what, 'page', true, undoJob);
     const fresh = this.registry.get(h.id)!;
-    if (fresh.landing?.stage !== 'queued' || fresh.landing.what !== what) return [409, { error: 'Another landing of this helper runs now' }];
+    if (fresh.landing?.stage !== 'queued' || fresh.landing.what !== what || (fresh.landing.undoJob ?? 0) !== undoJob) return [409, { error: 'Another landing of this helper runs now' }];
     const out = await this.#runLanding(fresh, fresh.parent.live);
     if (!out) return [200, { state: 'queued', message: 'Waits for this chat to pause' }];
     const state = s(out.state);
@@ -1646,22 +1714,29 @@ export class Swarm {
   }
 
   /** Undo or Merge again itself: {state: undone | merged | cannot_undo | cannot_merge | dirty | refused, ...}; posts its line. */
-  async #applyUndo(h: Helper, what: 'undo' | 'again', held: string[]): Promise<Json> {
-    if (!h.merge) return { state: 'refused', code: 'gone', message: 'That helper has no merge' };
+  async #applyUndo(h: Helper, what: 'undo' | 'again', held: string[], job = 0): Promise<Json> {
+    const jm = job ? h.jobs?.[job - 1]?.merge : undefined; // an earlier job's own result: Undo of job N reverts only job N
+    const cm = jm ?? h.merge;
+    const own = !jm; // the latest job: the helper's state follows it
+    const save = async (next: NonNullable<Helper['merge']>, state?: Helper['state']): Promise<void> => {
+      if (own) await this.registry.patch(h.id, { ...(state ? { state } : {}), merge: next });
+      else await this.registry.update(h.id, (cur) => (cur ? { ...cur, jobs: (cur.jobs ?? []).map((x) => (x.n === job ? { ...x, merge: next } : x)) } : null));
+    };
+    if (!cm) return { state: 'refused', code: 'gone', message: 'That helper has no merge' };
     const target = await this.#target(h);
     const options = { noStash: folderParent(h), host: this.#mergeAib(), held, title: h.title };
     if (what === 'undo') {
-      if (h.merge.undo && !h.merge.again) return { state: 'refused', code: 'done', message: 'Already undone' };
+      if (cm.undo && !cm.again) return { state: 'refused', code: 'done', message: 'Already undone' };
       const done = await this.#apply(
         h,
         target,
-        h.merge.again ? h.merge.again.commit : h.merge.landed,
-        h.merge.again ? `${h.merge.again.commit}^` : h.merge.tipBefore,
+        cm.again ? cm.again.commit : cm.landed,
+        cm.again ? `${cm.again.commit}^` : cm.tipBefore,
         `AIB: undo the merge of ${h.kind === 'subagent' ? '' : 'helper '}${label(h)}`,
         options,
       );
       if (done.state === 'conflicts') {
-        const files = done.files.length ? done.files : await this.#changedFiles(h, h.merge.tipBefore, h.merge.landed);
+        const files = done.files.length ? done.files : await this.#changedFiles(h, cm.tipBefore, cm.landed);
         await this.note(
           h.id,
           'swarm-undo',
@@ -1674,10 +1749,7 @@ export class Swarm {
       // a helper whose worktree and branch were cleaned up after the merge has nothing left to merge again by merge_helper: Merge again
       // (the button) still re-applies the commit, so it is not counted as a running or waiting helper
       const cleaned = h.kind !== 'subagent' && !!h.cleanedAt;
-      await this.registry.patch(h.id, {
-        state: cleaned ? 'discarded' : 'done',
-        merge: { ...h.merge, undo: { revert: done.commit, at: this.clock() / 1000 }, again: null },
-      });
+      await save({ ...cm, undo: { revert: done.commit, at: this.clock() / 1000 }, again: null }, own ? (cleaned ? 'discarded' : 'done') : undefined);
       await this.note(
         h.id,
         'swarm-undo',
@@ -1688,8 +1760,8 @@ export class Swarm {
       );
       return { state: 'undone', commit: done.commit, files: done.files };
     }
-    if (!h.merge.undo) return { state: 'refused', code: 'done', message: 'That helper has no undone merge' };
-    const revert = h.merge.undo.revert;
+    if (!cm.undo) return { state: 'refused', code: 'done', message: 'That helper has no undone merge' };
+    const revert = cm.undo.revert;
     const done = await this.#apply(h, target, revert, `${revert}^`, `AIB: merge ${h.kind === 'subagent' ? label(h) : `helper “${h.title}”`} again`, options);
     if (done.state === 'conflicts') {
       // Bug fix (owner 2026-11-23): this used to say nothing and the button stayed disabled. A line in the chat, the main agent woken the
@@ -1702,7 +1774,7 @@ export class Swarm {
         `Couldn't merge ${label(h)} again: conflict in ${n} file${n === 1 ? '' : 's'} (${shown(files, 3)}). Nothing changed. ` +
           `Later changes to ${target} touch the same lines.`,
       );
-      const own = h.worktree.branch ? `its branch ${h.worktree.branch} (${h.merge.landed ? `merged as ${h.merge.landed.slice(0, 8)}` : 'merged earlier'})` : 'its merged commit';
+      const own = h.worktree.branch ? `its branch ${h.worktree.branch} (${cm.landed ? `merged as ${cm.landed.slice(0, 8)}` : 'merged earlier'})` : 'its merged commit';
       await this.#wakeParent(
         h,
         held[0] || h.parent.live,
@@ -1715,10 +1787,7 @@ export class Swarm {
     }
     if (done.state === 'refused') return { state: 'refused', code: done.code ?? 'refused', message: done.message };
     if (done.state === 'dirty') return { state: 'dirty', files: done.files };
-    await this.registry.patch(h.id, {
-      state: 'merged',
-      merge: { ...h.merge, undo: null, again: { commit: done.commit, at: this.clock() / 1000 } },
-    });
+    await save({ ...cm, undo: null, again: { commit: done.commit, at: this.clock() / 1000 } }, own ? 'merged' : undefined);
     await this.note(h.id, 'swarm-merge', `Merged ${label(h)} into ${target} again`, ['swarm-undo']);
     return { state: 'merged', commit: done.commit, files: done.files };
   }

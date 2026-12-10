@@ -20,6 +20,16 @@ import { hiddenFromLists, type Helper } from '../../app/server/swarm/registry.ts
 import { Swarm } from '../../app/server/swarm/service.ts';
 import { setSwarmEnabled } from '../../app/server/swarm/settings.ts';
 import { pathOf } from '../../app/server/state/paths.ts';
+import { removeWorktreeSafe } from '../../app/server/worktrees/safe_remove.ts';
+
+const pathExists = (p: string): boolean => {
+  try {
+    Deno.lstatSync(p);
+    return true;
+  } catch {
+    return false;
+  }
+};
 import { HELPER_RULE } from '../../app/server/acp/prompts.ts';
 import { assertInvariants } from './_invariants.ts';
 
@@ -259,12 +269,12 @@ Deno.test({
     work(box.swarm.registry.get(id)!, 'design/a.txt');
     await landed(box, [id], new Map(), 'first job');
     const h = box.swarm.registry.get(id)!;
-    // closed chat: nothing to message
-    await box.swarm.registry.patch(id, { chat: { ...h.chat, live: '', lasting: 'claude:nope' } });
+    // closed chat of a helper that is not a listed lead: nothing to message (a listed lead reopens, see its own test)
+    await box.swarm.registry.patch(id, { listed: false, chat: { ...h.chat, live: '', lasting: 'claude:nope' } });
     const closed = await box.swarm.tool(main.id, 'message_helper', { helper: id, text: 'next' });
     assert(closed[0] >= 400);
     assert(String((closed[1] as Json).error).includes('Start a new helper'), JSON.stringify(closed[1]));
-    await box.swarm.registry.patch(id, { chat: h.chat });
+    await box.swarm.registry.patch(id, { listed: true, chat: h.chat });
     // discarded
     await box.swarm.registry.patch(id, { state: 'discarded' });
     const gone = await box.swarm.tool(main.id, 'message_helper', { helper: id, text: 'next' });
@@ -348,6 +358,106 @@ Deno.test({
     assert(locked.includes(main.id), "the folder's chat was locked");
     assert(locked.includes(leadChat.id), "the lead's own chat was locked");
     assertEquals(leadChat.landing, null, 'and let go');
+    assertInvariants(box.state, (await box.aib.liveList()) as never);
+  },
+});
+
+Deno.test({
+  ...T,
+  name: 'each job of a lead keeps its own result and Undo: undoing job 1 after job 2 landed reverts only job 1',
+  async fn() {
+    await using box = new Box();
+    const main = await box.aib.connect('claude', box.project, null, {});
+    const release = await box.userTurn(main);
+    const started = await box.swarm.tool(main.id, 'start_helper', brief(LEADS[0], { chat: true }));
+    await release();
+    const id = String((started[1] as Json).helper);
+    await until(() => box.swarm.registry.get(id)?.state === 'working', 'working', 30);
+    await settle(box.chatOf(box.swarm.registry.get(id)!));
+    const reports = new Map<string, number>();
+    work(box.swarm.registry.get(id)!, 'level/job1.txt');
+    await landed(box, [id], reports, 'job 1');
+    const job1 = box.swarm.registry.get(id)!.merge!;
+    reports.set(id, box.swarm.registry.get(id)!.reports.length);
+    const sent = await box.swarm.tool(main.id, 'message_helper', { helper: id, text: 'second job' });
+    assertEquals(sent[0], 200, JSON.stringify(sent[1]));
+    const mid = box.swarm.registry.get(id)!;
+    assertEquals(mid.merge, null, 'job 2 has no result yet');
+    assertEquals(mid.jobs?.length, 1, 'job 1 keeps its result');
+    assertEquals(mid.jobs![0].merge.landed, job1.landed);
+    assertEquals(mid.worktree.start, runGit(box.project, 'rev-parse', 'main').trim(), 'the lead starts from the current main');
+    await settle(box.chatOf(mid));
+    work(box.swarm.registry.get(id)!, 'level/job2.txt');
+    await landed(box, [id], reports, 'job 2');
+    const job2 = box.swarm.registry.get(id)!.merge!;
+    assert(job2.landed !== job1.landed, 'two different landings');
+    assert(inMain(box, 'level/job1.txt') && inMain(box, 'level/job2.txt'));
+
+    // Undo of job 1 (the page sends the job number): only job 1's files go
+    const undone = await box.swarm.undo(id, 1);
+    assertEquals(undone[0], 200, JSON.stringify(undone[1]));
+    assert(!inMain(box, 'level/job1.txt'), 'job 1 is reverted');
+    assert(inMain(box, 'level/job2.txt'), 'job 2 stays');
+    const now = box.swarm.registry.get(id)!;
+    assert(now.jobs![0].merge.undo, 'job 1 is marked undone');
+    assertEquals(now.merge?.landed, job2.landed, "job 2's result is untouched");
+    assertEquals(now.merge?.undo, null, 'job 2 is not undone');
+    assertEquals(now.state, 'merged', 'the lead still shows its latest job landed');
+    // Merge again of job 1 puts it back, still without touching job 2
+    const again = await box.swarm.mergeAgain(id, 1);
+    assertEquals(again[0], 200, JSON.stringify(again[1]));
+    assert(inMain(box, 'level/job1.txt') && inMain(box, 'level/job2.txt'));
+    // no job number: the latest job (job 2)
+    const last = await box.swarm.undo(id);
+    assertEquals(last[0], 200, JSON.stringify(last[1]));
+    assert(!inMain(box, 'level/job2.txt') && inMain(box, 'level/job1.txt'), 'the latest job goes, job 1 stays');
+    assertInvariants(box.state, (await box.aib.liveList()) as never);
+  },
+});
+
+Deno.test({
+  ...T,
+  name: 'a closed lead reopens when the main agent messages it, even after its copy was removed, and lands its next job; it never blocks its role',
+  async fn() {
+    await using box = new Box();
+    const main = await box.aib.connect('claude', box.project, null, {});
+    const release = await box.userTurn(main);
+    const started = await box.swarm.tool(main.id, 'start_helper', brief(LEADS[1], { chat: true }));
+    await release();
+    const id = String((started[1] as Json).helper);
+    await until(() => box.swarm.registry.get(id)?.state === 'working', 'working', 30);
+    await settle(box.chatOf(box.swarm.registry.get(id)!));
+    const reports = new Map<string, number>();
+    work(box.swarm.registry.get(id)!, 'design/a.txt');
+    await landed(box, [id], reports, 'job 1');
+    const lead = box.swarm.registry.get(id)!;
+    // the chat is closed (the owner closed it); AIB's cleanup may take the landed copy
+    await box.chatOf(lead).close();
+    for (let i = 0; i < 5; i++) {
+      await box.swarm.poll();
+      await pause(100);
+    }
+    // its copy is gone (AIB's cleanup, or the owner): removed the link-safe way
+    await removeWorktreeSafe(lead.worktree.path, box.project);
+    assert(!pathExists(lead.worktree.path), 'its copy is gone');
+    // a new commit lands on main meanwhile: the reopened lead starts from it
+    write(box.project, 'other.txt', 'x\n');
+    runGit(box.project, 'add', '--', 'other.txt');
+    runGit(box.project, 'commit', '-q', '-m', 'main moves on');
+    reports.set(id, box.swarm.registry.get(id)!.reports.length);
+    const sent = await box.swarm.tool(main.id, 'message_helper', { helper: id, text: 'next job after you were closed' });
+    assertEquals(sent[0], 200, JSON.stringify(sent[1]));
+    const now = box.swarm.registry.get(id)!;
+    assertEquals(now.state, 'working', 'it works again');
+    assertEquals(now.chat.lasting, lead.chat.lasting, 'the same session');
+    assert(now.listed, 'still listed');
+    assertEquals(runGit(now.worktree.path, 'rev-parse', 'HEAD').trim(), runGit(box.project, 'rev-parse', 'main').trim(), 'a copy cut from the current main');
+    await settle(box.chatOf(now));
+    work(now, 'design/b.txt');
+    await landed(box, [id], reports, 'job 2');
+    assert(inMain(box, 'design/a.txt') && inMain(box, 'design/b.txt'));
+    assertEquals(box.swarm.registry.get(id)!.jobs?.length, 1);
+    assertEquals(box.helpers().length, 1, 'one lead, no duplicate');
     assertInvariants(box.state, (await box.aib.liveList()) as never);
   },
 });
