@@ -1160,3 +1160,59 @@ Deno.test({
     assertEquals(read(box.project, 'second.txt'), 'two\n');
   },
 });
+
+// 2026-12-08: the lead queued a landing with work_land ("lands as soon as none of your edits or commands is running"), ended its turn
+// several times with nothing running, and the landing never ran (a stale background marker kept the gate shut; the log had no line).
+Deno.test({
+  ...T,
+  name: '2026-12-08: a queued work_land drains as soon as the parent is idle, and work_list shows what it waits for',
+  async fn() {
+    await using box = new Box();
+    const main = await box.aib.connect('claude', box.project, null, {});
+    await settle(main);
+    const release = await holdEdit(box, main);
+    const a = box.subagent(main.id, 'q.txt', 'q\n');
+    await box.swarm.poll();
+    await box.swarm.poll();
+    assertEquals(box.swarm.registry.get(a.id)?.landing?.lastRefusal, 'the agent is editing a file');
+    assert((box.swarm.registry.get(a.id)?.landing?.tries ?? 0) >= 2, 'each poll counts as a try');
+    const caller = { id: main.id, lasting: '', cwd: box.project };
+    const listed = (await box.swarm.unlandedWork(caller, { action: 'list' })) as { items: Json[] };
+    const item = listed.items.find((i) => i.work === a.id);
+    assert(item, 'a queued landing is listed');
+    assertEquals(item.waiting, 'the agent is editing a file');
+    const out = await box.swarm.unlandedWork(caller, { action: 'land', work: a.id });
+    assertEquals(out.state, 'queued');
+    await release();
+    await box.swarm.poll();
+    await until(() => log(box.project).includes('AIB: subagent sub 1'), 'landed once the parent was idle', 15);
+  },
+});
+
+Deno.test({
+  ...T,
+  name: '2026-12-08: a stale background marker (unknown processes, or a subagent) cannot hold a landing forever',
+  async fn() {
+    await using box = new Box();
+    const main = await box.aib.connect('claude', box.project, null, {});
+    await settle(main);
+    const now = main.$now();
+    const tool = (task: string, extra: Json = {}) => ({ task, state: 'running', procs: null, stoppable: false, since: now, at: now, endedAt: null, ...extra });
+    // a background subagent never counts
+    main.$bgTools.set('toolu_agent', tool('helper:x', { helper: 'x' }) as never);
+    assertEquals(main.builderLandingReason(), '');
+    // a shell whose processes cannot be listed holds it for a while, then no more
+    main.$bgShells.set('task1', null);
+    main.$shellSince.set('task1', now);
+    main.$bgTools.set('toolu_shell', tool('task1') as never);
+    assertEquals(main.builderLandingReason(), 'a background process is running');
+    main.$shellSince.set('task1', now - 601);
+    assertEquals(main.builderLandingReason(), '');
+    assertEquals(main.$bgTools.get('toolu_shell')?.state, 'done');
+    assertEquals(main.$bgShells.size, 0);
+    // the landing goes through
+    box.subagent(main.id, 'stale.txt', 's\n');
+    await box.swarm.poll();
+    await until(() => log(box.project).includes('AIB: subagent sub 1'), 'landed behind a stale marker', 15);
+  },
+});

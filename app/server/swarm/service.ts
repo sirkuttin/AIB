@@ -136,6 +136,8 @@ export const LANDING_REMIND_S = 1800;
 export const LANDING_STUCK_S = 900;
 /** How often worktrees with no record are looked for. */
 export const STRAY_EVERY_S = 600;
+/** A queued landing that keeps waiting is logged this often (seconds). */
+export const LANDING_TRY_LOG_S = 60;
 /** How often each open project's aib-shared size is looked at (review/service.ts keeps the walk itself cached for 10 minutes). */
 export const BUDGET_EVERY_S = 60;
 /** A landing that waits for the user's files to be committed is tried again this often (the files may be committed by now). */
@@ -1266,10 +1268,13 @@ export class Swarm {
     const L = this.registry.get(h.id)?.landing;
     if (!L || L.stage !== 'queued') return;
     const reason = why || 'the chat is busy';
-    if (L.lastRefusal !== reason) {
-      log.info('swarm: landing of subagent %s waits: %s', h.id, reason);
-      await this.#patchLanding(h.id, { lastRefusal: reason });
-    }
+    // every try counts (a retry on every poll, 2 s); the log has the first of each reason and then one line a minute
+    const nowS = this.clock() / 1000;
+    const tries = (L.tries ?? 0) + 1;
+    if (L.lastRefusal !== reason || nowS - (L.triedAt ?? L.queuedAt) >= LANDING_TRY_LOG_S) {
+      log.info('swarm: landing of subagent %s waits: %s (try %d, queued %d s ago)', h.id, reason, tries, Math.round(nowS - L.queuedAt));
+      await this.#patchLanding(h.id, { lastRefusal: reason, tries, triedAt: nowS });
+    } else await this.registry.update(h.id, (cur) => (cur?.landing ? { ...cur, landing: { ...cur.landing, tries } } : cur));
     // never posted to the chat (owner 2026-11-24): the main agent has nothing to do; Activity shows "Waiting to land: <reason>"
   }
 
@@ -2268,8 +2273,14 @@ export class Swarm {
     const here = (w: Work) => this.#sameProject(caller, w.project) || this.#sameProject(caller, w.folder);
     if (action === 'list') {
       const told = readHandoffs(this.ctx.stateDir);
-      const items = Object.values(told).map((t) => ({ t, w: this.#workOf(t.id) })).filter((x) => x.w && !x.t.discarded && here(x.w!))
+      const items: Json[] = Object.values(told).map((t) => ({ t, w: this.#workOf(t.id) })).filter((x) => x.w && !x.t.discarded && here(x.w!))
         .map(({ t }) => ({ work: t.id, title: t.title, why: t.why, files: t.files }));
+      for (const h of this.registry.all()) { // a landing still queued is listed too, with what it waits for
+        if (h.kind !== 'subagent' || !h.landing || h.landing.stage !== 'queued' || told[h.id]) continue;
+        const w = this.#workOf(h.id);
+        if (!w || !here(w)) continue;
+        items.push({ work: h.id, title: h.title, why: 'queued', files: h.sub?.files ?? 0, waiting: h.landing.lastRefusal || h.landing.waitsFor || 'its turn', tries: h.landing.tries } as never);
+      }
       return { items, message: items.length ? 'Land, diff or discard each with unlanded_work with action land, unlanded_work with action diff, or unlanded_work with action discard (with a reason).' : 'No unlanded work is waiting.' };
     }
     const id = s(a.work);

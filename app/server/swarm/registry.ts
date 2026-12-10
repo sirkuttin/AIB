@@ -173,6 +173,8 @@ export interface Landing {
   told?: string;
   /** When a landing that waited for the user's files was last let go to try again. */
   retriedAt?: number;
+  /** The last time a try was logged while the parent was busy (seconds): one line a minute, with the try count. */
+  triedAt?: number;
 }
 
 interface Doc {
