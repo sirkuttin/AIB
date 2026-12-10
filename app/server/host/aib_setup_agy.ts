@@ -115,8 +115,8 @@ export const agySetupMethods = {
         hooks: { ...offHooks(''), adopted: true, readOnly: [], prompt: agySub.ANTIGRAVITY_ISOLATED_PROMPT, agyDir: dir },
       };
     } catch (error) {
-      log.exception(error, 'Could not set up Antigravity subagent hooks; its subagents are not isolated');
-      return off('AIB could not set up its hooks', `AIB could not set up its hooks (${errorText(error)})`);
+      log.exception(error, 'Could not set up Antigravity subagent hooks; the chat is not started');
+      throw new Error(`AIB could not set up its subagent hooks (${errorText(error)}); the chat was not started and is tried again the next time it opens`);
     }
   },
 

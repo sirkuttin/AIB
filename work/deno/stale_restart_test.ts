@@ -20,6 +20,7 @@ import { pidAlive } from '../../app/server/host/host_client.ts';
 import * as artifactKeys from '../../app/server/artifacts/keys.ts';
 import { staleReasons, toolsHash } from '../../app/server/artifacts/served.ts';
 import { toolNames } from '../../app/server/artifacts/mcp.ts';
+import { offHooks } from '../../app/server/host/aib_helpers.ts';
 import { Registry, readHelpers } from '../../app/server/swarm/registry.ts';
 
 type Json = Record<string, unknown>;
@@ -357,5 +358,34 @@ Deno.test({
     assert(notes(next).includes('Restarted to pick up new AIB tools'));
     await list(b, next.id); // the restarted agent asks for its tools: recorded, fresh
     assertEquals(b.staleWhy(next), []);
+  },
+});
+
+Deno.test({
+  name: 'take-over: a chat that runs without its hooks restarts once with them when idle, and waits while it works',
+  ...T,
+  async fn() {
+    await keeperBinary();
+    await using lab = new Lab();
+    const a = lab.aib();
+    const c = await openChat(lab, a);
+    assertEquals(a.staleWhy(c), []);
+    // what an older AIB left: a taken-over chat whose hook setup had failed ("This AIB is closed")
+    c.adopted = true;
+    c.subagentHooks = offHooks('AIB could not set up its hooks (This AIB is closed)');
+    assertEquals(a.staleWhy(c), ['hooks'], 'a hookless chat counts as needing a restart');
+    const gate = lab.dir + SEP + 'gate';
+    void c.prompt(`gate:${gate}`, 'm-gate').catch(() => {});
+    await until(() => c.busy, 'the turn runs');
+    assertEquals(await a.staleScan(), [], 'mid-turn: it waits');
+    assert(a.connections.get(c.id) === c && !c.closed);
+    Deno.writeTextFileSync(gate, 'go');
+    await until(() => !c.busy, 'the turn ends');
+    assertEquals(await a.staleScan(), [c.id], 'idle: restarted once');
+    const next = a.connections.get(c.id)!;
+    assert(next !== c && next.ready && !next.adopted, 'a fresh chat under the same id');
+    assert(notes(next).some((n) => n.includes('subagent hooks')), 'the chat says why it restarted');
+    assertEquals(a.staleWhy(next), []);
+    assertEquals(await a.staleScan(), [], 'not restarted again');
   },
 });

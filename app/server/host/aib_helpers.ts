@@ -80,6 +80,9 @@ export function recheckSubagentHooks(c: Connection): void {
   }
 }
 
+/** The start of the `off` text of a chat whose hook setup failed (older AIBs kept such a chat running; a take-over restarts it once). */
+export const HOOKS_SETUP_FAILED = 'AIB could not set up its hooks';
+
 /** A chat's subagent hooks record when it gets none, and why. */
 export function offHooks(why: string, detail = ''): NonNullable<Connection['subagentHooks']> {
   return { settings: null, readOnly: [], userWorktreeHook: '', off: why, ...(detail ? { detail } : {}) };

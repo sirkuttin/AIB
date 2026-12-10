@@ -87,8 +87,9 @@ export const claudeSetupMethods = {
         hooks: { settings, readOnly: setup.readOnly, userWorktreeHook: setup.userWorktreeHook, off: '', configDir, ...(shellTag ? { shellTag } : {}), ...(sharedRule ? { sharedRule } : {}) },
       };
     } catch (error) {
-      log.exception(error, 'Could not set up subagent hooks; the chat runs without them');
-      return { hooks: offHooks(`AIB could not set up its hooks (${errorText(error)})`) };
+      // never run a chat hookless (it would fall back to Claude Code's own worktrees): the connect fails, the next start tries again
+      log.exception(error, 'Could not set up subagent hooks; the chat is not started');
+      throw new Error(`AIB could not set up its subagent hooks (${errorText(error)}); the chat was not started and is tried again the next time it opens`);
     }
   },
 

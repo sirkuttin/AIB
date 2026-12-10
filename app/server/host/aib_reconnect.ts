@@ -117,7 +117,7 @@ export const reconnectMethods = {
     let last = '';
     try {
       for (let attempt = 1; attempt <= tries; attempt++) {
-        if (this.reconnectStop.isSet()) return;
+        if (this.reconnectStop.isSet() || this.$closed) return;
         try {
           await this.connect(provider, cwd, sessionId, { background: false, continueAnyway: false, auto: true });
           console.error(`Auto-reconnect: reconnected ${label}`);
@@ -127,6 +127,7 @@ export const reconnectMethods = {
             console.error(`Auto-reconnect: skipped ${label}: ${error.message}`);
             return;
           }
+          if (this.$closed) return; // closing: the chat stays in the recovery list for the next start
           last = errorText(error);
           log.warning('Auto-reconnect of %s failed (try %s of %s): %s', label, attempt, tries, last);
           console.error(`Auto-reconnect: ${label} failed (try ${attempt} of ${tries}): ${last}`);

@@ -96,7 +96,7 @@ import {
   defaultFactory,
   pairKey,
 } from './aib_options.ts';
-import { holdKeeper, keeperInstanceId, saveKeeperInstance, orphanCommand, newToken } from './aib_helpers.ts';
+import { HOOKS_SETUP_FAILED, holdKeeper, keeperInstanceId, saveKeeperInstance, orphanCommand, newToken } from './aib_helpers.ts';
 import { claudeSetupMethods, type ClaudeSetupMethods } from './aib_setup_claude.ts';
 import { installMethods } from '../acp/install_methods.ts';
 import { geminiSetupMethods, type GeminiSetupMethods } from './aib_setup_gemini.ts';
@@ -195,6 +195,10 @@ export class Aib {
   #stopWslWatch: (() => void) | null = null;
   #limitsTimer: ReturnType<typeof setInterval> | null = null;
   $closed = false;
+  /** Closing or released (an update): no chat is started or reopened any more; it stays as it is, in the keeper. */
+  $assertOpen(): void {
+    if (this.$closed) throw new Error('AIB is closing; the chat was not started');
+  }
   /** Agents run in the keeper and chats are rebuilt from its record after a restart; null: agents are children. */
   readonly keeper: KeeperLink | null;
   /**
@@ -1068,7 +1072,10 @@ export class Aib {
     const own = (c.mcpServers ?? []).some(isOwnArtifactEntry);
     const tools = own ? toolSignatures({ restricted: !!c.wsl, worktree: !!c.worktree, main: this.$isMain(c) }) : null;
     const toolServers = this.toolServers?.hashFor(c.projectRoot || c.cwd) ?? null;
-    return staleReasons(this.served.get(c.id), { tools, promptBase: own ? c.promptBase() || null : null, toolServers }, c.adopted);
+    const why = staleReasons(this.served.get(c.id), { tools, promptBase: own ? c.promptBase() || null : null, toolServers }, c.adopted);
+    // a chat that runs without its hooks (their setup failed when it started: an older AIB kept it that way): restarted once with them
+    if (c.adopted && c.subagentHooks?.off.startsWith(HOOKS_SETUP_FAILED)) why.push('hooks');
+    return why;
   }
 
   /**
@@ -1109,7 +1116,9 @@ export class Aib {
       const change = describeChange(before ? { off: before.off, tools: before.tools } : null, now);
       serversNote = `Restarted to load this project's tool servers${change ? ': ' + change : ''}`;
     }
-    const note = serversOnly ? serversNote : serversNote ? `${Aib.RESTARTED_NOTE}; ${serversNote.charAt(0).toLowerCase()}${serversNote.slice(1)}` : Aib.RESTARTED_NOTE;
+    const note = why.length === 1 && why[0] === 'hooks'
+      ? 'Restarted to give this chat its subagent hooks (they could not be set up when it started)'
+      : serversOnly ? serversNote : serversNote ? `${Aib.RESTARTED_NOTE}; ${serversNote.charAt(0).toLowerCase()}${serversNote.slice(1)}` : Aib.RESTARTED_NOTE;
     if (serversOnly) this.served!.serversRestartNoted(c.id, serversHash, false); // the one try of this list, written first
     else this.served!.restartNoted(c.id, false); // the one try of this app version, written first
     c.keepRecordOnClose = true; // an ended agent, not an ended chat: its recovery entry and queue stay

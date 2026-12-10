@@ -45,6 +45,7 @@ export const connectMethods = {
     resume = resume || null;
     if (agentRegistry.isRetired(provider)) throw new ValueError(agentRegistry.RETIRED_NOTE); // OMP chats are read-only history
     await this.ready;
+    this.$assertOpen();
     this.evictClosed();
     if (!isStr(cwd)) throw new TypeError(`expected str, bytes or os.PathLike object, not ${cwd === null ? 'NoneType' : typeof cwd}`);
     // A WSL project (design section 2): its ref is the chat's folder; nothing about it is looked up on Windows, its worktree (if any)
@@ -172,9 +173,11 @@ export const connectMethods = {
         launchCommand: command,
       };
       const prepared = x.prepared = (await hook.prepare?.call(this, x)) ?? null;
+      this.$assertOpen(); // closing meanwhile: a setup that failed for it must not become a chat without its hooks
       // a project that is new gets the New projects list as its own before its first chat reads it (toolservers/store.ts seedProject)
       if (!resume && this.toolServers && this.addedProjects && !this.addedProjects.shows(workspace)) this.toolServers.seedIfNew(workspace, false);
       const toolLaunch = await this.$toolServersStep(x, prepared); // the project's tool server list for this agent (host/aib_toolservers.ts)
+      this.$assertOpen();
       const connectionOptions: ConnectionOptions = {};
       // the project's Review store: told to the agent (prompt) and named in its environment; a test AIB without a state folder has none
       let reviewDir = '';
