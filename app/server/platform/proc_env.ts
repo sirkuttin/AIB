@@ -9,7 +9,7 @@
  * Never throws: null when the processes can't be listed.
  */
 import { readTable, refreshDescendants } from './descendants.ts';
-import { processEnvironment, processStartTime, processStrings } from './process_info.ts';
+import { processAlive, processEnvironment, processStartTime, processStrings } from './process_info.ts';
 
 export interface Seen {
   pid: number;
@@ -31,6 +31,8 @@ export interface ProcSource {
   cookies(pids: number[]): Map<number, string>;
   /** The current folder of each pid that can be read (absent: this source cannot tell). */
   cwds?(pids: number[]): Map<number, string>;
+  /** Whether the process really runs now (exit code and start time checked, not just listed); true/null when this source cannot tell. */
+  alive?(pid: number, started: number): boolean | null;
 }
 
 const NAME = 'AIB_PROC';
@@ -129,7 +131,7 @@ function readCwds(pids: number[]): Map<number, string> {
   return out;
 }
 
-export const realProcesses: ProcSource = { list: listProcesses, cookies: readCookies, cwds: readCwds };
+export const realProcesses: ProcSource = { list: listProcesses, cookies: readCookies, cwds: readCwds, alive: (pid, started) => (Deno.build.os === 'windows' ? processAlive(pid, started) : null) };
 
 /** How long one process-list snapshot is shared (every chat's liveness check of one tick, whatever their number). */
 export const SNAPSHOT_MS = 2000;

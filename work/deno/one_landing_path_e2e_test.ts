@@ -528,3 +528,79 @@ Deno.test({
     await invariants(box);
   },
 });
+
+// ---- own processes: verified, not trusted (2026-12-10: a builder stopped its background shells, no process was left, it still waited) --
+import { OWN_WORK } from '../../app/server/subagents/own_work.ts';
+import type { ProcSource } from '../../app/server/platform/proc_env.ts';
+
+/** Fake processes: `listed` are the ones a process list shows; `running` are those that really run (a listed one that is not running is a stale entry). */
+function fakeProcs(): { source: ProcSource; add(pid: number, cookie: string, running: boolean): void; remove(pid: number): void } {
+  const listed = new Map<number, string>();
+  const running = new Set<number>();
+  return {
+    source: {
+      list: () => [...listed.keys()].map((pid) => ({ pid, parentPid: 1, started: Date.now() / 1000 })),
+      cookies: () => new Map(listed),
+      alive: (pid) => running.has(pid),
+    },
+    add: (pid, cookie, run) => {
+      listed.set(pid, cookie);
+      if (run) running.add(pid);
+    },
+    remove: (pid) => {
+      listed.delete(pid);
+      running.delete(pid);
+    },
+  };
+}
+
+async function withProcs<R>(fake: ReturnType<typeof fakeProcs>, fn: () => Promise<R>): Promise<R> {
+  const saved = { ...OWN_WORK };
+  Object.assign(OWN_WORK, { source: fake.source, recheckS: 0 });
+  try {
+    return await fn();
+  } finally {
+    Object.assign(OWN_WORK, saved);
+  }
+}
+
+Deno.test({
+  ...T,
+  name: '(own) a builder finishes after its background shell was stopped (marker left, no process): it lands in under a minute',
+  async fn() {
+    await using box = new Box();
+    const main = await box.aib.connect('claude', box.project, null, {});
+    await settle(main);
+    const fake = fakeProcs();
+    await withProcs(fake, async () => {
+      const t0 = Date.now();
+      fake.add(4343, `${main.id}.agent1.toolu_bg`, false); // listed, but it no longer runs
+      box.subagent(main.id, 'own.txt', 'own\n');
+      await polls(box, 2);
+      await until(() => log(box.project).includes('AIB: subagent sub 1'), 'landed behind a stale marker', 30);
+      assert(Date.now() - t0 < 60_000, 'landed in under a minute');
+      await invariants(box);
+    });
+  },
+});
+
+Deno.test({
+  ...T,
+  name: '(own) a builder whose test process really runs waits, then lands when it exits',
+  async fn() {
+    await using box = new Box();
+    const main = await box.aib.connect('claude', box.project, null, {});
+    await settle(main);
+    const fake = fakeProcs();
+    await withProcs(fake, async () => {
+      fake.add(4344, `${main.id}.agent1.toolu_bg`, true);
+      box.subagent(main.id, 'own2.txt', 'own2\n');
+      await polls(box, 3);
+      assert(!log(box.project).includes('AIB: subagent sub 1'), 'landed under its running tests');
+      fake.remove(4344);
+      await polls(box, 2);
+      await until(() => log(box.project).includes('AIB: subagent sub 1'), 'landed once it exited', 30);
+      await invariants(box);
+    });
+  },
+});

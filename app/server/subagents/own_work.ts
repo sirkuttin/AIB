@@ -11,7 +11,10 @@
 import { COOKIE_SHAPE } from '../allow/aib_prefix.ts';
 import { type ProcSource, realProcesses } from '../platform/proc_env.ts';
 import { START_SLACK } from '../platform/kill_verified.ts';
+import { getLogger } from '../core/log.ts';
 import { parseCookie } from './shell_tag.ts';
+
+const log = getLogger('own-work');
 
 /** Settings (tests replace them). */
 export const OWN_WORK = {
@@ -50,22 +53,33 @@ export function ownProcesses(rec: OwnWorkRecord, source: ProcSource = OWN_WORK.s
   const all = source.list(Math.max(0, since));
   if (!all) return [];
   const cookies = source.cookies(all.map((p) => p.pid));
-  const hits = new Set<number>();
+  const hits = new Map<number, string>();
+  const startOf = new Map(all.map((p) => [p.pid, p.started]));
   const rest: number[] = [];
   for (const p of all) {
     const cookie = cookies.get(p.pid);
     const c = cookie && COOKIE_SHAPE.test(cookie) ? parseCookie(cookie) : null;
-    if (c && c.chat === rec.chat && c.owner === rec.agentId) hits.add(p.pid);
+    if (c && c.chat === rec.chat && c.owner === rec.agentId) hits.set(p.pid, 'shell cookie');
     else if (p.parentPid !== Deno.pid) rest.push(p.pid);
   }
   if (source.cwds && rest.length) {
     const root = norm(rec.path);
     for (const [pid, cwd] of source.cwds(rest)) {
       const at = norm(cwd);
-      if (at === root || at.startsWith(root + '/')) hits.add(pid);
+      if (at === root || at.startsWith(root + '/')) hits.set(pid, `folder ${cwd}`);
     }
   }
-  return [...hits];
+  // a listed process is not a running one: a marker whose process is gone (a stopped shell, an exited process a handle still holds) never holds
+  const live: number[] = [];
+  const why: string[] = [];
+  for (const [pid, how] of hits) {
+    const started = startOf.get(pid) ?? 0;
+    if (source.alive?.(pid, started) === false) continue;
+    live.push(pid);
+    why.push(`${pid} (${how})`);
+  }
+  if (live.length) log.info('own work: %s %s held by %s', rec.chat, rec.agentId, why.join(', '));
+  return live;
 }
 
 /**
