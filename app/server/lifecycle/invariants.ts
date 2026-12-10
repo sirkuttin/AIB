@@ -34,8 +34,8 @@ export interface LedgerRow {
   what: string;
 }
 
-/** The slices whose invariants fail a test today. S1 (lead chats take more jobs) is in flight: its rows are `pending` until it lands. */
-export const ENFORCED_SLICES: ReadonlySet<string> = new Set(['S0', 'S2', 'S4']);
+/** The slices whose invariants fail a test today (S7: every slice is enforced). */
+export const ENFORCED_SLICES: ReadonlySet<string> = new Set(['S0', 'S1', 'S2', 'S3', 'S4', 'S5']);
 
 export const LEDGER: readonly LedgerRow[] = [
   { id: 'STATE', since: 'S0', check: true, what: 'every record maps to exactly one of the nine states' },

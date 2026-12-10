@@ -82,8 +82,6 @@ export type SubagentState = 'preparing' | 'spare' | 'prepared' | 'running' | 'do
 export const SLOT_STATES = new Set<SubagentState>(['preparing', 'prepared', 'running', 'user-hook']);
 /** How long a subagent of a chat that is gone may stay quiet before AIB stops waiting for it (adoptPrevious). */
 export const LOST_QUIET_S = 30 * 60;
-/** A running record whose parent's turn is over and whose own transcript has been quiet this long has lost its stop: it is closed (turnEnded). */
-export const STALE_RUNNING_S = 3 * 3600;
 /** The records a later chat of the same conversation takes over (adoptPrevious): bound ones; spares and unused ones just go. */
 const ADOPT_STATES = new Set<SubagentState>(['running', 'done', 'stopped', 'user-hook']);
 /** A path hint from a hook body is stored at most this long (security review MF 4). */
@@ -1715,8 +1713,6 @@ export class SubagentWorktrees {
     if (!t.applied) return;
     const why = quietS === LOST_QUIET_S
       ? 'AIB lost track of it when its chat restarted'
-      : quietS === STALE_RUNNING_S
-      ? 'AIB never heard it end and it has been quiet for hours'
       : `lost: nothing was heard from it for ${Math.round(quietS / 60)} minutes`;
     await this.#patch(r.id, { ...extra, state: 'stopped', stoppedAt: now(), stoppedWhy: why, lostAt: t.next.stoppedAt });
     log.info('Subagent %s (%s) is lost: %s', r.id, r.agentId, why);
@@ -1862,11 +1858,6 @@ export class SubagentWorktrees {
       // a SubagentStop was seen but the stream never said it ended (its hook no longer marks it done): Claude Code's own record settles it
       for (const r of this.ofChat(chatId).filter((x) => x.state === 'running' && !x.userHook && !x.wsl && (x.hints?.stops ?? 0) > 0)) {
         await this.#settleFromTranscript(r, this.chat(chatId)?.hooks?.configDir, false).catch((error) => log.exception(error, 'Reading the end of subagent %s failed', r.id));
-      }
-      // a SubagentStop that never came (lost, or the parent's call never ended it): quiet for STALE_RUNNING_S with the parent's turn over
-      for (const r of this.ofChat(chatId).filter((x) => x.state === 'running' && !x.userHook && !x.wsl && !((x.hints?.stops ?? 0) > 0))) {
-        if (now() - (r.boundAt ?? r.createdAt) < STALE_RUNNING_S) continue;
-        await this.#settleFromTranscript(r, this.chat(chatId)?.hooks?.configDir, true, STALE_RUNNING_S).catch((error) => log.exception(error, 'Reading the end of subagent %s failed', r.id));
       }
       let haveSpare = this.ofChat(chatId).some((r) => r.state === 'spare');
       for (const r of this.ofChat(chatId).filter((x) => x.state === 'prepared')) {

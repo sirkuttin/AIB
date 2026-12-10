@@ -41,7 +41,6 @@ import { wslFolderBranch, wslLandSubagent, wslSubagentWork } from '../wsl/subage
 import { keepWork, workDiff, workStatus } from '../worktrees/subagent_work.ts';
 import { type Handoff, readHandoffs, updateHandoffs } from './handoff.ts';
 import * as osp from '../platform/ospath.ts';
-import { canonicalName } from '../allow/paths.ts';
 import { WSL_TOOL_GROUPS } from '../artifacts/mcp.ts';
 import { isWslRef } from '../platform/location.ts';
 import { wslLoc } from '../wsl/access.ts';
@@ -120,9 +119,6 @@ export const providerName = (id: string) =>
 /** How a helper's agent reads in every line: the kept label of a model-server entry ("Claude Code · strata"), else its name. */
 export const chatName = (h: Helper) => h.chat.label || providerName(h.chat.provider);
 
-/** Build plan 2.2: after this many refusals (busy, locked, moving) the chat gets one line; after this long queued, another. */
-export const LANDING_TRIES_NOTE = 3;
-export const LANDING_WAIT_NOTE_S = 600;
 /**
  * A subagent's landing needs its parent idle (the landing lock). Still refused after this long, the parent is woken with the reason
  * (2026-11-23: four builders waited hours behind a busy lead, with no line and no wake), and again every LANDING_REMIND_S.
@@ -2057,7 +2053,6 @@ export class Swarm {
   async #afterSubagent(h: Helper, out: Json, parentId: string): Promise<void> {
     const files = Array.isArray(out.files) ? out.files.map(String) : [];
     const state = s(out.state);
-    const context = (line: string) => this.ctx.host.liveCall('prompt-context', { id: parentId, line }).catch(() => [500, null]);
     const clear = () => this.registry.update(h.id, (cur) => (cur ? { ...cur, landing: null } : null));
     const target = h.worktree.landOn || 'the folder branch';
     const retry = swarmEnabled(this.ctx.stateDir)

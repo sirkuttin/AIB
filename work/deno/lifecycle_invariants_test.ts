@@ -150,10 +150,10 @@ Deno.test('checkInvariants: clean data passes; seeded violations are found (stri
     const strict = checkInvariants(bad, null, { now, strict: true });
     const found = strict.violations.map((v) => `${v.id}:${v.item}`).sort();
     assertEquals(found, ['I13:orphan', 'I13:x', 'I13:y', 'I3:gone', 'I7:lead', 'I8:slow', 'STATE:weird'].sort());
-    // default: the enforced slices' rows fail (S0, S2, S4: I8 now); the S1 row (I7) is still pending
+    // default (S7: every slice is enforced): the same rows fail as in strict, nothing is pending
     const normal = checkInvariants(bad, null, { now, strict: false });
-    assertEquals(normal.violations.map((v) => v.id).sort(), ['I13', 'I13', 'I13', 'I3', 'I8', 'STATE']);
-    assertEquals(normal.pending.map((v) => v.id).sort(), ['I7']);
+    assertEquals(normal.violations.map((v) => v.id).sort(), ['I13', 'I13', 'I13', 'I3', 'I7', 'I8', 'STATE']);
+    assertEquals(normal.pending, []);
     let thrown = '';
     try {
       assertInvariants(bad);

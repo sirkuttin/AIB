@@ -1,14 +1,12 @@
 /**
  * The hand-off ledger (<state>/swarm-handoffs.json): which piece of unlanded work (a subagent's or a helper's copy that ended with work
  * that is not in main) was handed to which chat. Owner rule 2026-11-24: "the main agent should take care of 100% of this". The swarm
- * (service.ts #handOff) wakes the chat that started the work, or the project's main chat when that one is gone, with ONE plain line and
+ * (service.ts #judge) wakes the chat that started the work, or the project's main chat when that one is gone, with ONE plain line and
  * writes the entry here; an id with an entry is never told again, across restarts. The Changes tab reads it to say "Being handled by
  * <chat>" (project_changes.ts); the unlanded_work tool's land / diff / discard resolve the piece.
  */
 import { readSection, updateSection } from '../lifecycle/store.ts';
 import { isDict } from '../core/py.ts';
-
-export const HANDOFF_FILE = 'swarm-handoffs.json'; // until the migration script has run; after it the ledger is the `handoffs` section of work-items.json (lifecycle/store.ts)
 
 export interface Handoff {
   /** The subagent record's id (sa_...) or the helper's id (h_...). */

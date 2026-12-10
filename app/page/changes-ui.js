@@ -953,7 +953,7 @@
       return root_;
     }
     /* Work no main agent has finished with: one quiet, always-visible line per piece, "Being handled by <chat>". The line opens that
-       chat. Never a button to land, merge or discard: that is the main agent's job (swarm/service.ts #handOff). */
+       chat. Never a button to land, merge or discard: that is the main agent's job (swarm/service.ts #judge). */
     function leftNode(list) {
       const g = el('section', 'cg-left');
       g.dataset.sec = 'left';

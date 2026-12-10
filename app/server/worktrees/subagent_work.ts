@@ -1,5 +1,5 @@
 /**
- * The git side of handing unlanded work to the main agent (swarm/service.ts #handOff and the unlanded_work tool), run natively where
+ * The git side of handing unlanded work to the main agent (swarm/service.ts #judge and the unlanded_work tool), run natively where
  * the repository is: in the web process for a Windows or Linux project, in the distro's helper for a WSL project (`subagent.work`).
  * Read-only except `keepWork`, which only adds a branch. Nothing here touches the worktree's files or the folder.
  *

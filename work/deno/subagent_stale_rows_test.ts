@@ -2,14 +2,15 @@
  * Subagent rows stuck "running" after the subagent ended (owner, 2026-11-30, WSL chat: "4 working", two finished 19 h ago):
  *   ended   AIB's own record (done, merged, stopped) tells Activity the subagent ended (activity().ended), whatever the parent's
  *           stream last said and whatever files its worktree keeps; a resumed (running) record does not
- *   stale   a record still "running" whose SubagentStop was lost, with its transcript quiet for STALE_RUNNING_S, is closed at the
- *           parent's turn end; a recent one is left alone
+ *   stale   a record still "running" whose SubagentStop was lost, with its transcript quiet for SUBAGENT_QUIET_S, is closed by the liveness sweep (I8)
+ *           (lifecycle/run_writer.ts); a recent one is left alone
  * The page half: work/test_subagents_ui.js.
  */
 import { gitCommand } from '../../tools/git_env.ts';
 import { assert, assertEquals } from './_assert.ts';
-import { readSubagents, type SubagentChat, STALE_RUNNING_S, SubagentWorktrees } from '../../app/server/subagents/service.ts';
+import { readSubagents, type SubagentChat, SubagentWorktrees } from '../../app/server/subagents/service.ts';
 import { join } from '../../app/server/platform/path.ts';
+import { SUBAGENT_QUIET_S } from '../../app/server/lifecycle/run_writer.ts';
 
 function git(cwd: string, ...args: string[]): string {
   const out = gitCommand({ args: ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', ...args], cwd, stdout: 'piped', stderr: 'piped' })
@@ -72,7 +73,7 @@ Deno.test('activity: ended records say so; a running one does not', async () => 
   }
 });
 
-Deno.test('stale: a running record whose stop was lost and whose transcript is long quiet is closed at the turn end; a recent one is not', async () => {
+Deno.test('stale: a running record whose stop was lost and whose transcript is long quiet is closed by the liveness sweep (I8); a recent one is not', async () => {
   const dir = Deno.makeTempDirSync({ prefix: 'aib-substale-' });
   const project = repo(join(dir, 'proj'));
   const state = join(dir, 'state');
@@ -90,17 +91,17 @@ Deno.test('stale: a running record whose stop was lost and whose transcript is l
       await service.hook('worktree-create', chat.id, { name: `agent-${a}` });
       await service.hook('post-agent', chat.id, { tool_name: 'Agent', tool_use_id: `toolu_${a}`, tool_response: { agentId: a, status: 'async_launched' } });
     }
-    claudeFiles(config, session, 'agOld', STALE_RUNNING_S + 600);
+    claudeFiles(config, session, 'agOld', SUBAGENT_QUIET_S + 600);
     claudeFiles(config, session, 'agNew', 60);
     await new Promise((r) => setTimeout(r, 300));
     // agOld was bound long ago
     const old = Object.values(readSubagents(state)).find((r) => r.agentId === 'agOld')!;
     const file = join(state, 'subagent-worktrees.json');
     const json = JSON.parse(Deno.readTextFileSync(file));
-    json.subagents[old.id].boundAt = Date.now() / 1000 - STALE_RUNNING_S - 3600;
+    json.subagents[old.id].boundAt = Date.now() / 1000 - SUBAGENT_QUIET_S - 3600;
     Deno.writeTextFileSync(file, JSON.stringify(json));
     const fresh = make();
-    await fresh.turnEnded(chat.id);
+    await fresh.livenessSweep();
     const by = (a: string) => Object.values(readSubagents(state)).find((r) => r.agentId === a)!;
     assertEquals(by('agOld').state, 'stopped', 'the stale one is closed');
     assertEquals(by('agNew').state, 'running', 'a recent one stays');
