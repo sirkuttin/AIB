@@ -32,6 +32,7 @@ export function hideRuntime(jsonText: string): string {
 }
 
 let tmpRe: RegExp | null = null;
+let tmpBareRe: RegExp | null = null;
 /** Matches the OS temp folder and the random name under it, in JSON text. */
 function tempPattern(): RegExp {
   if (tmpRe) return tmpRe;
@@ -41,7 +42,9 @@ function tempPattern(): RegExp {
   const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   // In JSON text a backslash is two, so a separator is two backslashes or a slash.
   const sep = String.raw`(?:\\\\|/)+`;
-  tmpRe = new RegExp(root.split(/[\\/]+/).filter(Boolean).map(escape).join(sep) + sep + String.raw`([^\\/"]+)`, 'gi');
+  const head = root.split(/[\\/]+/).filter(Boolean).map(escape).join(sep);
+  tmpBareRe = new RegExp(head, 'gi');
+  tmpRe = new RegExp(head + sep + String.raw`([^\\/"]+)`, 'gi');
   return tmpRe;
 }
 
@@ -75,6 +78,12 @@ function localPatterns(): [RegExp, string][] {
  */
 export const hideLocal = (jsonText: string, _recorded = false): string => {
   let text = hideTemp(hideRuntime(jsonText));
+  // The temp folder itself (a `parent` field) is, where the recordings were made, <HOME>/AppData/Local/Temp. The runner's test root puts
+  // TEMP elsewhere (<root>\tmp, on D:), so on Windows the folder reads the same as the default one.
+  if (Deno.build.os === 'windows') {
+    tempPattern();
+    text = text.replace(tmpBareRe!, '<HOME>/AppData/Local/Temp');
+  }
   for (const [re, token] of localPatterns()) text = text.replace(re, (_whole, rest: string) => token + rest.replace(/(?:\\\\|\/)+/g, '/'));
   return text;
 };

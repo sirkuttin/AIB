@@ -636,6 +636,12 @@ Deno.test({
     }
     const readable = pathOf(tmp.root, "readable");
     Deno.mkdirSync(readable);
+    // The runner's test root can sit on a drive (D:) whose root hands Authenticated Users write access to everything below; cut
+    // that inheritance so the folder holds only what this test grants (the OS temp folder never had it).
+    new Deno.Command("icacls", {
+      args: [readable, "/inheritance:r", "/grant:r", `*${windowsCurrentUserSid()}:(OI)(CI)F`],
+      stdout: "null",
+    }).outputSync();
     new Deno.Command("icacls", {
       args: [readable, "/grant", "*S-1-5-32-545:(OI)(CI)R"],
       stdout: "null",

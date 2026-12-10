@@ -858,7 +858,11 @@ Deno.test('tools/build.ts: a Windows build ships the Linux pair of its own arch;
 
 Deno.test('agents.detect looks for every catalog agent in the distro, driven by the agent table (fake programs on PATH)', async () => {
   const root = Deno.makeTempDirSync({ prefix: 'aib-wsl-detect-' });
+  const cwd = Deno.cwd();
   try {
+    // A path without its drive resolves on the current drive; the runner's test root can sit on another drive (D:) than the folder
+    // the test starts in (C:), so the test stands on the root's own drive while it looks.
+    if (WIN) Deno.chdir(root);
     // the helper splits PATH on ':' (Linux rules); a Windows drive letter would break that, so the folder is given without its drive
     const bin = osp.join(root, 'cursor', 'bin');
     Deno.mkdirSync(bin, { recursive: true });
@@ -884,6 +888,7 @@ Deno.test('agents.detect looks for every catalog agent in the distro, driven by 
     for (const r of miss.agents) assert(!r.found && !/does not look/i.test(r.note ?? ''), 'missing, but looked for');
     for (const a of BETA_AGENTS) assertEquals(WSL_INSTALL[a.id], a.install, `${a.id}: the picker shows the catalog install line`);
   } finally {
+    Deno.chdir(cwd);
     try { Deno.removeSync(root, { recursive: true }); } catch { /* held */ }
   }
 });

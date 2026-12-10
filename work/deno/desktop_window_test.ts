@@ -409,6 +409,7 @@ Deno.test('closing with no chat working quits through the normal path, no questi
   try {
     s.windows[0].emit('close');
     await tick();
+    await until(() => quits.length, 'the quit', 5);
     assertEquals(quits, [false]);
     assertEquals(s.questions, []);
     await app.showWindow(); // after quitting nothing reopens
@@ -539,6 +540,7 @@ Deno.test('tray Quit AIB with chats working hides the window and stays in the tr
   try {
     b.s.tray!.onMenu('quit');
     await tick();
+    await until(() => b.quits.length, 'the quit', 5);
     assertEquals(b.quits, [false]);
     assertEquals(b.s.trayRemoved, 1, 'quitting removes the icon');
   } finally {
