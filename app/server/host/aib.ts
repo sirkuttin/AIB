@@ -38,7 +38,7 @@ import * as artifactKeys from '../artifacts/keys.ts';
 import { ArtifactMcpHttp } from '../artifacts/mcp_http.ts';
 import { toolSignatures } from '../artifacts/mcp.ts';
 import { ServedRecord, staleReasons } from '../artifacts/served.ts';
-import { useLandedMemo } from '../worktrees/landed.ts';
+import { useLandedMemoIn } from '../worktrees/landed.ts';
 import { useLeftCache } from '../worktrees/project_changes.ts';
 import { setServedNames } from '../artifacts/tool_ref.ts';
 import { mcpTunnelGate } from '../wsl/mcp_tunnel.ts';
@@ -225,7 +225,7 @@ export class Aib {
     this.stateDir = this.hasStateDir ? String(options.stateDir) : join(TESTS_DIR, 'agent-studio-state');
     this.served = this.hasStateDir ? new ServedRecord(this.stateDir, APP_VERSION) : null;
     if (this.hasStateDir) { // verdicts of builder branches are kept across restarts: a start does not decide ~90 of them again
-      useLandedMemo(join(this.stateDir, 'landed-memo.json'));
+      useLandedMemoIn(this.stateDir);
       useLeftCache(join(this.stateDir, 'left-cache.json'));
     }
     const served = this.served;

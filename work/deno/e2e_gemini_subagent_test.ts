@@ -23,6 +23,7 @@
  * CLI 0.68 package folder (AIB_GEMINI_CLI = the folder holding node_modules/@google/gemini-cli; default: .gem-scratch/gemini-cli in
  * this worktree). Run with TEMP/TMP pointed at a scratch folder.
  */
+import { readHelpers } from '../../app/server/swarm/registry.ts';
 import { assert, assertEquals, Chat, git, isDir, isFile, Json, sleep, waitFor } from './_e2e.ts';
 import {
   agentTempRoot,
@@ -289,7 +290,7 @@ Deno.test({
       await waitFor(() => !readRecords().filter((r) => r.state !== 'spare').length, 'the landed record to be released', 60);
       const spares = readRecords();
       assert(spares.length <= 1, 'at most the chat spare stays while the chat is open');
-      const helpers = Object.values(JSON.parse(fileText(join(fx.state, 'swarm-helpers.json'))).helpers as Record<string, Json>);
+      const helpers = Object.values(readHelpers(fx.state) as unknown as Record<string, Json>);
       const landedPaths = helpers.filter((h) => h.kind === 'subagent' && h.state === 'merged').map((h) => String((h.worktree as Json).path));
       assertEquals(landedPaths.length, 1, JSON.stringify(helpers));
       assert(/[\\/]\.gem-[0-9a-f]{32}[\\/]sub-/.test(landedPaths[0]), landedPaths[0]);

@@ -5,11 +5,10 @@
  * writes the entry here; an id with an entry is never told again, across restarts. The Changes tab reads it to say "Being handled by
  * <chat>" (project_changes.ts); the unlanded_work tool's land / diff / discard resolve the piece.
  */
-import { readJsonFile, saveJson } from '../state/json.ts';
-import { pathOf } from '../state/paths.ts';
+import { readSection, updateSection } from '../lifecycle/store.ts';
 import { isDict } from '../core/py.ts';
 
-export const HANDOFF_FILE = 'swarm-handoffs.json';
+export const HANDOFF_FILE = 'swarm-handoffs.json'; // until the migration script has run; after it the ledger is the `handoffs` section of work-items.json (lifecycle/store.ts)
 
 export interface Handoff {
   /** The subagent record's id (sa_...) or the helper's id (h_...). */
@@ -26,22 +25,22 @@ export interface Handoff {
   discarded?: { branch: string; reason: string; at: number };
 }
 
-type Doc = { version: 1; items: Record<string, Handoff> };
-
 export function readHandoffs(stateDir: string): Record<string, Handoff> {
   if (!stateDir) return {};
-  const [status, data] = readJsonFile(pathOf(stateDir, HANDOFF_FILE));
-  if (status !== 'ok' || !isDict(data) || !isDict(data.items)) return {};
   const out: Record<string, Handoff> = {};
-  for (const [id, v] of Object.entries(data.items)) if (isDict(v) && isDict(v.to)) out[id] = v as unknown as Handoff;
+  for (const [id, v] of Object.entries(readSection(stateDir, 'handoffs'))) if (isDict(v) && isDict(v.to)) out[id] = v as unknown as Handoff;
   return out;
 }
 
 /** Change the ledger in one step (synchronous: nothing else in this process can write in between). */
 export function updateHandoffs(stateDir: string, change: (items: Record<string, Handoff>) => void): Record<string, Handoff> {
-  const items = readHandoffs(stateDir);
-  change(items);
-  const doc: Doc = { version: 1, items };
-  saveJson(pathOf(stateDir, HANDOFF_FILE), doc, '.swarm-handoffs-');
+  let items: Record<string, Handoff> = {};
+  updateSection<Record<string, any>>(stateDir, 'handoffs', (records) => {
+    items = {};
+    for (const [id, v] of Object.entries(records)) if (isDict(v) && isDict(v.to)) items[id] = v as unknown as Handoff;
+    change(items);
+    for (const id of Object.keys(records)) delete records[id];
+    Object.assign(records, items);
+  });
   return items;
 }

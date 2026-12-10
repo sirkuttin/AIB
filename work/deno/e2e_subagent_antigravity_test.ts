@@ -19,6 +19,7 @@
  * Linux: ~/.local/share/AIB/agents/antigravity/1.5.11). Run with TEMP/TMP (and AIB_TEST_AGENT_TMP) pointed at a scratch folder.
  * WSL: agy is not installed in the Ubuntu distro here, so the WSL route is tested with fakes (work/deno/wsl_subagent_hooks_test.ts).
  */
+import { readHelpers } from '../../app/server/swarm/registry.ts';
 import { assert, assertEquals, Chat, E2EFixture, git, isDir, isFile, Json, sleep, waitFor, WORK_DIR } from './_e2e.ts';
 import { agentTempRoot, approveAll, HAVE_KEEPER_BIN, join, keeperProgram, makeProject, NODE_EXE, SERVER_SPLIT, T, Temp, uuid } from './_e2e_real.ts';
 
@@ -305,7 +306,7 @@ Deno.test({
       const recordsFile = join(fx.state, 'subagent-worktrees.json');
       const readRecords = () => Object.values(JSON.parse(fileText(recordsFile)).subagents as Record<string, Json>);
       await waitFor(() => !readRecords().length, 'the landed record to be released', 120);
-      const helpers = Object.values(JSON.parse(fileText(join(fx.state, 'swarm-helpers.json'))).helpers as Record<string, Json>);
+      const helpers = Object.values(readHelpers(fx.state) as unknown as Record<string, Json>);
       const landed = helpers.filter((h) => h.kind === 'subagent' && h.state === 'merged');
       assertEquals(landed.length, 1, JSON.stringify(helpers));
       const wtPath = String((landed[0].worktree as Json).path);

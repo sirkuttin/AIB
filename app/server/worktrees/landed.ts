@@ -21,6 +21,7 @@
  * -> aib.ts). Every path the branch touched that main no longer has is mapped to its new name (git's rename detection between the fork
  * and main, then the known moves), and the content, lines and rewritten checks read the mapped path.
  */
+import { readSection, updateSection } from '../lifecycle/store.ts';
 import * as wt from './worktrees.ts';
 
 export const SNAPSHOT_SUBJECT = 'AIB snapshot';
@@ -288,22 +289,50 @@ interface Memo {
 const MEMO = new Map<string, Memo>();
 const MEMO_MAX = 2000;
 let memoFile: string | null = null;
+/** The state folder whose store keeps the verdicts (lifecycle/store.ts: the memo section of work-items.json, or landed-memo.json before the migration script). */
+let memoDir: string | null = null;
 let memoTimer: ReturnType<typeof setTimeout> | null = null;
 export const landedReads = { computed: 0, memo: 0 };
 
 /** Keep verdicts in `file` (loaded now, written a moment after a change); null: memory only. */
+export function useLandedMemoIn(stateDir: string): void {
+  memoFile = null;
+  memoDir = stateDir;
+  MEMO.clear();
+  loadMemo(readSection(stateDir, 'memo'));
+}
+
 export function useLandedMemo(file: string | null): void {
   memoFile = file;
+  memoDir = null;
   MEMO.clear();
   if (!file) return;
   try {
     const raw = JSON.parse(Deno.readTextFileSync(file));
-    if (raw && typeof raw === 'object' && raw.v === 1 && raw.items && typeof raw.items === 'object') {
-      for (const [k, m] of Object.entries(raw.items as Record<string, Memo>)) {
-        if (m && typeof m.tip === 'string' && typeof m.main === 'string' && m.verdict && typeof m.verdict.landed === 'boolean') MEMO.set(k, m);
-      }
-    }
+    if (raw && typeof raw === 'object' && raw.v === 1 && raw.items && typeof raw.items === 'object') loadMemo(raw.items as Record<string, Memo>);
   } catch { /* none yet, or unreadable: start empty */ }
+}
+
+function loadMemo(items: Record<string, Memo>): void {
+  for (const [k, m] of Object.entries(items)) {
+    if (m && typeof m.tip === 'string' && typeof m.main === 'string' && m.verdict && typeof m.verdict.landed === 'boolean') MEMO.set(k, m);
+  }
+}
+
+/** The kept verdicts to disk: the store's memo section, or the file this memo was told to use. */
+function persistMemo(): void {
+  if (memoDir) {
+    updateSection<Record<string, Memo>>(memoDir, 'memo', (records) => {
+      for (const k of Object.keys(records)) delete records[k];
+      Object.assign(records, Object.fromEntries(MEMO));
+    });
+    return;
+  }
+  const file = memoFile;
+  if (!file) return;
+  const tmp = `${file}.${Deno.pid}.tmp`;
+  Deno.writeTextFileSync(tmp, JSON.stringify({ v: 1, items: Object.fromEntries(MEMO) }));
+  Deno.renameSync(tmp, file);
 }
 
 /** Forget every kept verdict (tests). */
@@ -312,15 +341,11 @@ export function clearLandedMemo(): void {
 }
 
 function saveMemo(): void {
-  if (!memoFile || memoTimer) return;
+  if ((!memoFile && !memoDir) || memoTimer) return;
   memoTimer = setTimeout(() => {
     memoTimer = null;
     try {
-      const file = memoFile;
-      if (!file) return;
-      const tmp = `${file}.${Deno.pid}.tmp`;
-      Deno.writeTextFileSync(tmp, JSON.stringify({ v: 1, items: Object.fromEntries(MEMO) }));
-      Deno.renameSync(tmp, file);
+      persistMemo();
     } catch { /* a hint: the next verdict is computed again */ }
   }, 1500);
   Deno.unrefTimer(memoTimer as unknown as number);
@@ -386,11 +411,7 @@ export function flushLandedMemo(): void {
     clearTimeout(memoTimer);
     memoTimer = null;
   }
-  const file = memoFile;
-  if (!file) return;
   try {
-    const tmp = `${file}.${Deno.pid}.tmp`;
-    Deno.writeTextFileSync(tmp, JSON.stringify({ v: 1, items: Object.fromEntries(MEMO) }));
-    Deno.renameSync(tmp, file);
+    persistMemo();
   } catch { /* a hint */ }
 }

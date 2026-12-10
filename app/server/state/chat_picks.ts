@@ -6,9 +6,11 @@
  * before the chat is ready (Connection.applyStartPicks). Written when a chat opens and when the person (or the agent) changes a pick.
  *
  *   chat-picks.json: {"version": 1, "chats": {"claude:<session id>": {"model"?, "mode"?, "effort"?, "at": seconds}}}
+ * Once the migration script has run (design agent-work-lifecycle S5) the same map is the `picks` section of work-items.json
+ * (lifecycle/store.ts); until then this file is read and written as before.
  */
-import { writeJsonAtomic } from '../core/fs.ts';
 import { getLogger } from '../core/log.ts';
+import { LEGACY, readSection, storeInfo, updateSection, workPath } from '../lifecycle/store.ts';
 import { extract } from './agent_options.ts';
 
 const log = getLogger('chat-picks');
@@ -41,15 +43,13 @@ export class ChatPicks {
   chats: Record<string, Entry> = {};
   clock: () => number = () => Date.now() / 1000;
 
-  constructor(stateDir: string | null) {
-    this.path = stateDir ? `${stateDir}${stateDir.includes('\\') ? '\\' : '/'}${FILE}` : null;
-    if (!this.path) return;
-    try {
-      const raw = JSON.parse(Deno.readTextFileSync(this.path));
-      if (isDict(raw) && isDict(raw.chats)) this.chats = raw.chats as unknown as Record<string, Entry>;
-    } catch (error) {
-      if (!(error instanceof Deno.errors.NotFound)) log.warning(`Saved chat picks could not be read: ${error}`);
-    }
+  constructor(readonly stateDir: string | null) {
+    this.path = stateDir
+      ? (storeInfo(stateDir).mode === 'old' ? `${stateDir}${stateDir.includes('\\') ? '\\' : '/'}${FILE}` : workPath(stateDir))
+      : null;
+    if (!stateDir) return;
+    const chats = readSection(stateDir, 'picks');
+    if (isDict(chats)) this.chats = { ...chats } as unknown as Record<string, Entry>;
   }
 
   static key(provider: string, sessionId: string): string {
@@ -85,9 +85,17 @@ export class ChatPicks {
     this.chats[key] = next;
     const keys = Object.keys(this.chats);
     for (const k of keys.slice(0, Math.max(0, keys.length - MAX_CHATS))) delete this.chats[k];
-    if (this.path) {
+    if (this.stateDir) {
       try {
-        writeJsonAtomic(this.path, { version: 1, chats: this.chats });
+        const mine = this.chats;
+        // another process may have saved picks since this one read them: its chats stay, this chat's entry is the newest
+        this.chats = updateSection<Record<string, Entry>>(this.stateDir, 'picks', (records) => {
+          for (const [k, v] of Object.entries(records)) if (!mine[k]) mine[k] = v;
+          for (const k of Object.keys(records)) delete records[k];
+          for (const [k, v] of Object.entries(mine)) records[k] = v;
+          const all = Object.keys(records);
+          for (const k of all.slice(0, Math.max(0, all.length - MAX_CHATS))) delete records[k];
+        });
       } catch (error) {
         log.warning(`Chat picks could not be saved: ${error}`);
       }

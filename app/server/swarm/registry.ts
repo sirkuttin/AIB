@@ -7,7 +7,8 @@
  * Records are keyed on lasting names, not live ids: `provider:sessionId` for the parent and the helper, and the helper's worktree path.
  * Live connection ids change across restarts; the service refreshes them from the chat list.
  */
-import { readJsonFile, saveJson } from '../state/json.ts';
+import { dumpJson } from '../state/json.ts';
+import { historyGet, readSection, storeInfo, storeNotice, updateSection, WORK_FILE } from '../lifecycle/store.ts';
 import { pathOf } from '../state/paths.ts';
 import { isDict } from '../core/py.ts';
 import { normcase, realpath } from '../platform/ospath.ts';
@@ -203,37 +204,16 @@ export interface Landing {
   tryAt?: number;
 }
 
-interface Doc {
-  version: 1;
-  helpers: Record<string, Helper>;
-}
-
 const same = (a: string, b: string) => !!a && !!b && normcase(realpath(a)) === normcase(realpath(b));
 
-/** The file read fresh (AIB side reads it this way; small, and read only when a chat opens). Never throws. */
+/**
+ * The records read fresh (AIB side reads it this way; small, and read only when a chat opens). Never throws. The file is lifecycle/store.ts's:
+ * work-items.json once the migration script has run, the old swarm-helpers.json until then. It is parsed again only when its size or
+ * time changed. Callers only read what comes back.
+ */
 export function readHelpers(stateDir: string): Record<string, Helper> {
-  try {
-    const file = pathOf(stateDir, FILE);
-    // the file is 350 KB with the owner's ~90 helpers and every chat's stale check, hand-over and list asked for it: parsed again only
-    // when its size or time changed. Callers only read what comes back.
-    let sig = '';
-    try {
-      const info = Deno.statSync(file);
-      sig = `${info.size}:${info.mtime?.getTime() ?? 0}`;
-    } catch { /* missing: read as empty below */ }
-    const kept = HELPERS_READ.get(file);
-    if (sig && kept && kept.sig === sig && Date.now() - kept.at < 5000) return kept.helpers;
-    const [status, raw] = readJsonFile(file);
-    if (status !== 'ok' || !isDict(raw) || !isDict(raw.helpers)) return {};
-    const helpers = raw.helpers as Record<string, Helper>;
-    if (sig) HELPERS_READ.set(file, { sig, at: Date.now(), helpers });
-    return helpers;
-  } catch {
-    return {};
-  }
+  return readSection(stateDir, 'items') as Record<string, Helper>;
 }
-
-const HELPERS_READ = new Map<string, { sig: string; at: number; helpers: Record<string, Helper> }>();
 
 /** The helper a chat is, by its live id, lasting name (provider:sessionId) or worktree folder; null for a non-helper chat. */
 export function helperOf(
@@ -293,22 +273,25 @@ const LOCKS = new Map<string, Mutex>();
 export class Registry {
   readonly #lock: Mutex;
   constructor(readonly stateDir: string) {
+    storeNotice(stateDir);
     const key = normcase(pathOf(stateDir, FILE));
     let lock = LOCKS.get(key);
     if (!lock) LOCKS.set(key, lock = new Mutex());
     this.#lock = lock;
   }
 
+  /** The file the records are in now: work-items.json after the migration script, swarm-helpers.json before. */
   get path(): string {
-    return pathOf(this.stateDir, FILE);
+    return storeInfo(this.stateDir).mode === 'old' ? pathOf(this.stateDir, FILE) : pathOf(this.stateDir, WORK_FILE);
   }
 
   all(): Helper[] {
     return Object.values(readHelpers(this.stateDir));
   }
 
+  /** The live record, else the one in the history (a finished subagent that left the live file: Undo and a resume find it there). */
   get(id: string): Helper | null {
-    return readHelpers(this.stateDir)[id] ?? null;
+    return readHelpers(this.stateDir)[id] ?? (historyGet(this.stateDir, id) as Helper | null) ?? null;
   }
 
   find(chat: { live?: string | null; lasting?: string | null; path?: string | null }): Helper | null {
@@ -318,12 +301,15 @@ export class Registry {
   /** Change one record (or add it); the whole file is written atomically. Returns the record as saved. */
   update(id: string, change: (h: Helper | null) => Helper | null): Promise<Helper | null> {
     return this.#lock.run(() => {
-      const helpers = readHelpers(this.stateDir);
-      const next = change(helpers[id] ? structuredClone(helpers[id]) : null);
-      if (next === null) delete helpers[id];
-      else helpers[id] = next;
-      const doc: Doc = { version: 1, helpers };
-      saveJson(this.path, doc, '.swarm-helpers-');
+      let next: Helper | null = null;
+      updateSection<Record<string, Helper>>(this.stateDir, 'items', (helpers) => {
+        const old = helpers[id] ? null : historyGet(this.stateDir, id);
+        const before = helpers[id] ?? old;
+        next = change(before ? structuredClone(before as Helper) : null);
+        if (next === null) delete helpers[id];
+        // a history entry that comes out as it went in stays in the history (it is only brought back when something changed)
+        else if (!(old && dumpJson(old) === dumpJson(next))) helpers[id] = next;
+      });
       return next;
     });
   }
@@ -355,11 +341,11 @@ export class Registry {
       }
     };
     return this.#lock.run(() => {
-      const helpers = readHelpers(this.stateDir);
-      const dropped = Object.values(helpers).filter((h) => isDict(h) && ofProject(h) && !runs(h) && !copyThere(h)).map((h) => h.id);
+      const dropped = Object.values(readHelpers(this.stateDir)).filter((h) => isDict(h) && ofProject(h) && !runs(h) && !copyThere(h)).map((h) => h.id);
       if (!dropped.length) return [];
-      for (const id of dropped) delete helpers[id];
-      saveJson(this.path, { version: 1, helpers } as Doc, '.swarm-helpers-');
+      updateSection<Record<string, Helper>>(this.stateDir, 'items', (helpers) => {
+        for (const id of dropped) delete helpers[id];
+      });
       return dropped;
     });
   }
