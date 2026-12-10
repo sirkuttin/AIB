@@ -22,6 +22,7 @@ import { helperOf, readHelpers } from '../swarm/registry.ts';
 import { heldDistro, isAibInternalLabel } from '../keeper/link.ts';
 import { distroName, hostWhenReady, linkOf, wslHost, wslLoc } from '../wsl/access.ts';
 import { log, type Json } from './aib_util.ts';
+import { proofFromNote } from '../lifecycle/control.ts';
 import { hooksFromNote, isForwardEntry, chatIdOfChannel, providerOfCommand, testTakeOverDelay } from './aib_helpers.ts';
 import type { Aib } from './aib.ts';
 
@@ -504,6 +505,8 @@ export const keeperMethods = {
     c.mcpServers = Array.isArray(note.mcpServers) ? note.mcpServers as McpServer[] : [];
     if (wsl) for (const entry of c.mcpServers) ownTunnelEntry(entry); // its tunnel entry is still AIB's own tool after a restart
     c.sessionId = isStr(note.resume) && note.resume ? note.resume : null;
+    // I2: the proof of its control, read back from the record the keeper stored with the spawn (flags checked against the keeper's own command)
+    c.controlProof = proofFromNote(provider, note.control, [info.command, ...(info.args ?? [])]);
     c.recovery = this.recovery as never;
     this.connections.set(c.id, c);
     const label = `${provider} ${c.sessionId ?? ''} in ${cwd}`.replace('  ', ' ');
@@ -519,6 +522,14 @@ export const keeperMethods = {
     rebuildPhases(timer, c.rebuildTimes);
     try {
       if (c.closed) return false;
+      // I2: nothing keeps running with its subagent control off. Proven (hooks restored, fence in place, or the stored spawn record says
+      // so): fine. Else it is "unproven": the stale-chat scan restarts it with its control when idle (at its turn end when working),
+      // and until then its target is held for its whole turn (Connection.landingFacts).
+      const proof = c.controlState();
+      if (!proof.ok) {
+        c.controlUnproven = proof.why || 'its subagent control is unproven';
+        announce('studio', 'keeper: %s: its subagent control (%s) is unproven: %s; it restarts with it when idle', label, proof.control, c.controlUnproven);
+      }
       if (c.rebuildError) {
         announce('studio', 'keeper: %s stays read-only: %s', label, c.rebuildError);
         return false;

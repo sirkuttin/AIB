@@ -35,7 +35,7 @@ export interface LedgerRow {
 }
 
 /** The slices whose invariants fail a test today. S1 (lead chats take more jobs) is in flight: its rows are `pending` until it lands. */
-export const ENFORCED_SLICES: ReadonlySet<string> = new Set(['S0', 'S2']);
+export const ENFORCED_SLICES: ReadonlySet<string> = new Set(['S0', 'S2', 'S4']);
 
 export const LEDGER: readonly LedgerRow[] = [
   { id: 'STATE', since: 'S0', check: true, what: 'every record maps to exactly one of the nine states' },
@@ -76,9 +76,19 @@ export const LEDGER: readonly LedgerRow[] = [
     what: 'a job that ended naturally with changes is landed, discarded or not-landed within 5 minutes (queued entries only)',
   },
   { id: 'I12', since: 'S2', check: false, what: 'a job already in the target by content becomes landed (by hand) within 2 minutes' },
-  { id: 'I2', since: 'S4', check: false, what: 'nothing runs with its subagent control off (per control type)' },
+  {
+    id: 'I2',
+    since: 'S4',
+    check: true,
+    what: 'nothing runs with its subagent control off, per control: hooks, fence, deny, off-flag, env-off (lifecycle/control.ts; none is waived)',
+  },
   { id: 'I8', since: 'S4', check: true, what: 'no stale state: starting older than 120 s, a working chat whose session is gone' },
-  { id: 'I10', since: 'S4', check: false, what: 'restart, update or take-over keeps stateOf for every item' },
+  {
+    id: 'I10',
+    since: 'S4',
+    check: false,
+    what: 'restart, update or take-over keeps stateOf for every item (lead_three_jobs_update_e2e compares every state before and after)',
+  },
   { id: 'I9', since: 'S5', check: false, what: 'store bounds hold, no write is refused, work-items.json holds no archived item' },
   {
     id: 'I11',
@@ -101,7 +111,8 @@ export interface Report {
 }
 
 export interface LiveList {
-  connections: { id?: unknown; closed?: unknown }[];
+  /** `control`: the chat's I2 proof (host/aib_views.ts liveListSync). */
+  connections: { id?: unknown; closed?: unknown; provider?: unknown; control?: { kind?: unknown; ok?: unknown; why?: unknown } | null }[];
 }
 
 export interface CheckOptions {
@@ -134,6 +145,12 @@ export function checkInvariants(stateDir: string, live: LiveList | null = null, 
   const byChat = new Map<string, string>();
   for (const [id, h] of Object.entries(helpers)) {
     for (const key of [h.chat?.live, h.chat?.lasting]) if (key) byChat.set(key, id);
+  }
+
+  // I2: every open session has its subagent control in force (hooks, fence, deny, off-flag, env-off; none is waived)
+  for (const c of live?.connections ?? []) {
+    if (c.closed || !c.control || c.control.ok !== false) continue;
+    add({ id: 'I2', item: String(c.id), message: `${String(c.provider ?? 'agent')} runs with its subagent control (${String(c.control.kind)}) off: ${String(c.control.why)}` });
   }
 
   for (const [id, h] of Object.entries(helpers)) {

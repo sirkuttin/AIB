@@ -214,7 +214,8 @@ Deno.test('restart: a new chat of the same conversation adopts the old one\'s su
     // the new chat's own hooks and stream now reach the adopted one
     await service.acpEnded(fresh.id, 'agLive', 'end_turn');
     assertEquals(byAgent('agLive').state, 'done');
-    assertEquals({ ...service.activity(fresh.id).agDone, ended: undefined }, { where: 'Own worktree', landing: 'Lands when the turn ends', ended: undefined });
+    const done = service.activity(fresh.id).agDone;
+    assertEquals({ where: done.where, landing: done.landing, state: done.state }, { where: 'Own worktree', landing: 'Lands when the turn ends', state: 'finished-unlanded' });
     // a later call is a no-op
     assertEquals(await service.adoptPrevious(fresh.id), []);
   } finally {

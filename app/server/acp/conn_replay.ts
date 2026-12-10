@@ -20,6 +20,7 @@ import { KEEPER_LOST } from './conn_limits.ts';
 import { type BackgroundTool } from './tool_tracking.ts';
 import { ReplayWindow } from './replay_window.ts';
 import type { Connection } from './connection.ts';
+import { proofNote } from '../lifecycle/control.ts';
 
 export const replayMethods = {
   /** Rebuild from a live keeper channel an earlier AIB started: replay its record, then claim it and go on live. */
@@ -84,6 +85,8 @@ export const replayMethods = {
       app: APP_VERSION,
       // subagent worktrees: whether its agent runs AIB's hooks, or why not, so a take-over shows the same (should-fix 6). No key.
       ...(this.subagentHooks ? { subagentHooks: this.$hooksNote() } : {}),
+      // I2: how the subagent control was put in force (lifecycle/control.ts), so a take-over can prove it from this record
+      control: proofNote(this.controlState()),
       // Every event of this chat is rebuilt from this record (AIB's own events go in as `event` notes), so a rebuild numbers
       // them exactly as now and an open page keeps its cursor.
       ev: 1,

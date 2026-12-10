@@ -1067,7 +1067,8 @@ export class Aib {
    * Empty: fresh, or not known (a helper, a chat without a keeper, a chat that has not asked for its tools yet).
    */
   staleWhy(c: Connection): string[] {
-    if (!this.served || c.closed || c.swarm?.role === 'helper' || !c.keeper) return [];
+    if (this.served && !c.closed && c.keeper && c.swarm?.role === 'helper') return c.controlUnproven && c.adopted ? ['control'] : []; // a helper chat: only this reason
+    if (!this.served || c.closed || !c.keeper) return [];
     if (!this.options.noArtifactTool && !this.$closed) this.artifactMcpHttp(); // its entries count as AIB's own only once this AIB serves them
     const own = (c.mcpServers ?? []).some(isOwnArtifactEntry);
     const tools = own ? toolSignatures({ restricted: !!c.wsl, worktree: !!c.worktree, main: this.$isMain(c) }) : null;
@@ -1075,6 +1076,8 @@ export class Aib {
     const why = staleReasons(this.served.get(c.id), { tools, promptBase: own ? c.promptBase() || null : null, toolServers }, c.adopted);
     // a chat that runs without its hooks (their setup failed when it started: an older AIB kept it that way): restarted once with them
     if (c.adopted && c.subagentHooks?.off.startsWith(HOOKS_SETUP_FAILED)) why.push('hooks');
+    // I2: a chat whose subagent control could not be proven (lifecycle/control.ts: a take-over that found no proof): restarted with it (the same path)
+    if (c.controlUnproven && !why.includes('hooks')) why.push('control');
     return why;
   }
 
@@ -1089,6 +1092,8 @@ export class Aib {
     const serversOnly = why.length > 0 && why.every((w) => w === 'servers');
     const serversHash = this.toolServers?.hashFor(c.projectRoot || c.cwd) ?? '';
     if (!why.length || (serversOnly ? this.served.serversRestartTried(c.id, serversHash) : this.served.restartTried(c.id)) || c.restartBlocker()) return false;
+    // I10: journals finish before restarts: a landing in this project that is past its queue (stashed, built, moved) is never cut by a restart
+    if (this.$landingJournalOpen(c)) return false;
     if (!c.canReloadSession()) {
       log.info('stale chat %s (%s) cannot be restarted: its agent does not advertise session load or resume', c.id, why.join(', '));
       return false;
@@ -1099,6 +1104,13 @@ export class Aib {
     } finally {
       this.#restarting.delete(c.id);
     }
+  }
+
+  /** True while a landing into this chat's project is past its queue (stage stashed, built or moved): its journal must finish first. */
+  $landingJournalOpen(c: Connection): boolean {
+    if (!this.hasStateDir) return false;
+    const here = normcase(c.projectRoot || c.cwd);
+    return Object.values(readHelpers(this.stateDir)).some((h) => !!h.landing && h.landing.stage !== 'queued' && normcase(h.project) === here);
   }
 
   /** The existing Continue path: end the agent, then reopen the same conversation as the same chat (id, keys, helper links, history). */
@@ -1116,7 +1128,9 @@ export class Aib {
       const change = describeChange(before ? { off: before.off, tools: before.tools } : null, now);
       serversNote = `Restarted to load this project's tool servers${change ? ': ' + change : ''}`;
     }
-    const note = why.length === 1 && why[0] === 'hooks'
+    const note = why.length === 1 && why[0] === 'control'
+      ? `Restarted to put this chat's subagent control back in force (${c.controlUnproven})`
+      : why.length === 1 && why[0] === 'hooks'
       ? 'Restarted to give this chat its subagent hooks (they could not be set up when it started)'
       : serversOnly ? serversNote : serversNote ? `${Aib.RESTARTED_NOTE}; ${serversNote.charAt(0).toLowerCase()}${serversNote.slice(1)}` : Aib.RESTARTED_NOTE;
     if (serversOnly) this.served!.serversRestartNoted(c.id, serversHash, false); // the one try of this list, written first

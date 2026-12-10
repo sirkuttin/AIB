@@ -61,6 +61,7 @@ import {
 import { pathOf } from '../state/paths.ts';
 import { toolRef } from '../artifacts/tool_ref.ts';
 import { crossingNote, reviewState } from '../review/service.ts';
+import { nextRun, SESSION_CONFIRM_S, stampSeq, START_TIMEOUT_S } from '../lifecycle/run_writer.ts';
 
 const log = getLogger('swarm');
 
@@ -2980,6 +2981,46 @@ export class Swarm {
     return run;
   }
 
+  /** I8: when each working or waiting helper's session was first missing from the live list (a take-over's grace is SESSION_CONFIRM_S). */
+  readonly #missingSince = new Map<string, number>();
+  /** I8: how long a working helper's session may be missing before it is stopped (seconds; a test shortens it). */
+  sessionConfirmS = SESSION_CONFIRM_S;
+
+  /**
+   * I8, no stale state (design 5): a helper that is `starting` for START_TIMEOUT_S with nothing opening it did not start; a helper that
+   * is `working` or `waiting` whose session is not live for SESSION_CONFIRM_S (AIB restarted and its agent is gone, or its chat was
+   * closed) is `stopped`, work kept, never landed by itself (the run writer's 'gone' transition). Not while the take-over at start runs.
+   */
+  async #liveness(chats: Json[], byLasting: Map<string, Json>): Promise<void> {
+    const t = this.clock() / 1000;
+    for (const h of this.registry.all()) {
+      if (h.kind === 'subagent' || this.#working.has(h.id) || h.landing) continue;
+      if (h.state === 'starting') {
+        if (t - h.createdAt > START_TIMEOUT_S) {
+          await this.#fail(h.id, `It did not start: no session opened within ${START_TIMEOUT_S} seconds`);
+        }
+        continue;
+      }
+      if (h.state !== 'working' && h.state !== 'waiting') {
+        this.#missingSince.delete(h.id);
+        continue;
+      }
+      const open = (h.chat.lasting ? byLasting.get(h.chat.lasting) : undefined) ?? chats.find((c) => c.id === h.chat.live);
+      if (open) {
+        this.#missingSince.delete(h.id);
+        continue;
+      }
+      const first = this.#missingSince.get(h.id) ?? t;
+      this.#missingSince.set(h.id, first);
+      if (t - first < this.sessionConfirmS) continue;
+      const move = nextRun({ run: h.state, endedHow: 'natural', seq: 0 }, { kind: 'gone' }, stampSeq());
+      if (!move.applied) continue;
+      this.#missingSince.delete(h.id);
+      await this.registry.patch(h.id, { state: 'stopped', reason: 'AIB restarted while it worked', endedAt: t });
+      log.info('swarm: helper %s was %s but its session is gone: stopped (work kept)', h.id, h.state);
+    }
+  }
+
   /** Stopped helpers whose chat was seen idle since the stop (a turn after that is a restart). */
   readonly #idleSeen = new Set<string>();
   /** The messages a helper's landing held (kept in its record, so a restart loses none): each goes the normal way once the landing is done. */
@@ -3020,6 +3061,7 @@ export class Swarm {
     const chats = (Array.isArray(listing.connections) ? listing.connections : []).map(obj).filter((c) => !c.closed);
     const byLasting = new Map(chats.filter((c) => lasting(c)).map((c) => [lasting(c), c]));
     if (subs.length) await this.#reconcileSubagents(subs, chats, byLasting, !!listing.takingOver);
+    if (!listing.takingOver) await this.#liveness(chats, byLasting);
     if (!listing.takingOver) await this.#judge(chats, byLasting);
     await this.#sweep(chats);
     if (!listing.takingOver) await this.#endFinished(chats, byLasting);

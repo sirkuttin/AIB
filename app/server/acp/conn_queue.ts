@@ -74,7 +74,8 @@ export const queueMethods = {
       busy: this.busy,
       openCall,
       listedShellAges: closed ? [] : this.$listedShellAges(),
-      subagentsNone: subagentControlOf(this.provider) === 'none',
+      // an agent whose subagents AIB cannot see, or whose control is unproven (I2: a take-over that could not prove it): its whole turn holds
+      subagentsNone: subagentControlOf(this.provider) === 'none' || !!this.controlUnproven,
       holdPath: hasSubagentHooks(this.provider),
       autoApprove: autoApproves(get(this.$modes(), 'currentModeId')),
     };

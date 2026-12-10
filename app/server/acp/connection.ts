@@ -90,6 +90,7 @@ import { OpenCodeChildren } from './opencode_children.ts';
 import { configEnvOf, opencodeDenyTaskEnabled, opencodeUsable, withOpenCodeGuard } from './opencode_config.ts';
 import { nativeOffByConfig, toolsOffInherited, withToolsOff } from './native_off_env.ts';
 import { withVibeDeny } from './vibe_deny.ts';
+import { type ControlProof, hooksFacts, proveControl } from '../lifecycle/control.ts';
 import { replayMethods, type ReplayMethods } from './conn_replay.ts';
 import { installMethods } from './install_methods.ts';
 import { historyMethods, type HistoryMethods } from './conn_history.ts';
@@ -237,6 +238,13 @@ export class Connection {
   keepRecordOnClose = false;
   /** Set by AIB: this chat was taken over from the keeper (an update or restart of AIB) rather than started by this AIB process. */
   adopted = false;
+  /**
+   * I2 (lifecycle/control.ts): how this chat's subagent control was put in force, read from what AIB handed the agent at its spawn
+   * (deny, off-flag, env-off) or restored from the chat note at a take-over. Hooks and the fence are read live (`controlState`).
+   */
+  controlProof: ControlProof | null = null;
+  /** Set by a take-over (or a spawn whose control could not be proven): why this chat's control is unproven; '' when it is in force. */
+  controlUnproven = '';
   /** Swarm: this helper's brief test command (allow rules: the built-in "helper copy" rule answers its runs); set by AIB. */
   helperTestCmd: () => string = () => '';
   /** Wall-clock time the current prompt turn started (attention.busySince, so a reloaded page keeps "Working · 12m"). */
@@ -724,12 +732,42 @@ export class Connection {
     this.command = command;
   }
 
+  /**
+   * I2: what this spawn gave the agent, proven from the command and the environment AIB built (never from a promise): the proof is kept
+   * on the chat and written in the chat note, which the keeper stores with the channel, so a take-over can read it back.
+   */
+  $proveSpawn(env: Record<string, string>): void {
+    const control = subagentControlOf(this.provider);
+    if (control !== 'deny' && control !== 'off-flag' && control !== 'env-off') return; // the others are read live (controlState)
+    this.controlProof = proveControl(this.provider, {
+      command: this.command,
+      env,
+      helperTool: this.hasHelperTool(),
+      denyTaskEnabled: opencodeDenyTaskEnabled(),
+    });
+    if (!this.controlProof.ok) this.controlUnproven = this.controlProof.why || 'its subagent control could not be put in force';
+  }
+
+  /**
+   * I2 now: hooks and the fence are read live from their records; the config controls (deny, off-flag, env-off) from the proof of the
+   * spawn (or the one a take-over read back from the note). None: waived.
+   */
+  controlState(): ControlProof {
+    const control = subagentControlOf(this.provider);
+    if (control === 'hooks' || control === 'hooks-key' || control === 'fence') {
+      return proveControl(this.provider, { command: this.command, hooks: hooksFacts(this.subagentHooks), fence: !!this.geminiSubagents });
+    }
+    if (control === 'none') return proveControl(this.provider, { command: this.command });
+    return this.controlProof ?? { control, ok: false, why: 'no record of how this agent was started (an older AIB)' };
+  }
+
   startProcess(): void {
     this.processStartedAt = Date.now();
     if (this.wsl) return this.#startInWsl();
     if (this.keeper) return this.#startInKeeper();
     const [program, ...args] = this.command;
     const extra = this.#withMcpConfig({ ...testHomeEnv(this.command), ...(this.env ?? {}) }, Deno.env.get('CODEX_CONFIG'));
+    this.$proveSpawn(extra);
     guardRealAgentAuth(this.provider, this.command, extra);
     const child = new Deno.Command(program, {
       args,
@@ -759,6 +797,7 @@ export class Connection {
     const env: Record<string, string> = this.#withMcpConfig({ ...Deno.env.toObject(), ...testHomeEnv(this.command), ...(this.env ?? {}) }, undefined);
     delete env.DENO_SERVE_ADDRESS;
     guardRealAgentAuth(this.provider, this.command, env, {});
+    this.$proveSpawn(env);
     const channel = this.keeper!.spawn(
       { channel: `chat-${this.id}`, command: resolveProgram(program, env), args, cwd: this.cwd, env },
       this.$keeperListener(),
@@ -779,6 +818,7 @@ export class Connection {
     const root = (Deno.env.get('AIB_WSL_ROOT') ?? '').replace(/\/+$/, '');
     const wslFixture = isFixture(this.command) || (root.startsWith('/') && this.command.some((part) => String(part).startsWith(root + '/')));
     if (!wslFixture) guardRealAgentAuth(this.provider, this.command, env, {});
+    this.$proveSpawn(env);
     const channel = this.keeper!.spawn(
       { channel: `chat-${this.id}`, command: wsl.program || program, args, cwd: this.agentCwd, env },
       this.$keeperListener(),

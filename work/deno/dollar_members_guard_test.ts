@@ -12,6 +12,7 @@ import { assertEquals } from './_assert.ts';
 const ROOT = new URL('../../app/', import.meta.url);
 const ALLOWED: Record<string, string> = {
   // 'server/x/y.ts': 'why it may read a `$` member',
+  'server/host/landing_hold.ts': 'S2 (lifecycle landing hold): parks a hook call on the chat landing waiters, which the chat releases',
 };
 
 const CONNECTION_FILE = /^server\/acp\/(connection|conn_[a-z_]+)\.ts$/;

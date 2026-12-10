@@ -59,6 +59,8 @@ export const viewMethods = {
       delete item.events;
       delete item.permissions;
       item.reconnecting = this.reconnectPending.has(pairKey(c.provider, c.sessionId)) && !c.closed;
+      const proof = c.controlState(); // I2 (lifecycle/control.ts): how this chat's subagent control stands
+      item.control = { kind: proof.control, ok: proof.ok && !c.controlUnproven, why: proof.why || c.controlUnproven, unproven: !!c.controlUnproven };
       listed.push(item);
     }
     return {

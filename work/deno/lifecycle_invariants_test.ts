@@ -150,10 +150,10 @@ Deno.test('checkInvariants: clean data passes; seeded violations are found (stri
     const strict = checkInvariants(bad, null, { now, strict: true });
     const found = strict.violations.map((v) => `${v.id}:${v.item}`).sort();
     assertEquals(found, ['I13:orphan', 'I13:x', 'I13:y', 'I3:gone', 'I7:lead', 'I8:slow', 'STATE:weird'].sort());
-    // default: only the S0 rows fail; the S1/S4 rows (I7, I8) are pending
+    // default: the enforced slices' rows fail (S0, S2, S4: I8 now); the S1 row (I7) is still pending
     const normal = checkInvariants(bad, null, { now, strict: false });
-    assertEquals(normal.violations.map((v) => v.id).sort(), ['I13', 'I13', 'I13', 'I3', 'STATE']);
-    assertEquals(normal.pending.map((v) => v.id).sort(), ['I7', 'I8']);
+    assertEquals(normal.violations.map((v) => v.id).sort(), ['I13', 'I13', 'I13', 'I3', 'I8', 'STATE']);
+    assertEquals(normal.pending.map((v) => v.id).sort(), ['I7']);
     let thrown = '';
     try {
       assertInvariants(bad);
@@ -207,4 +207,16 @@ Deno.test('LEDGER: names every invariant of the design (I1-I15, STATE) with the 
     assert(ids.includes(id), `${id} is in the ledger`);
   }
   assertEquals(new Set(ids).size, ids.length);
+});
+
+Deno.test('I2: an open session whose subagent control is not in force is a violation (enforced since S4); a closed one and a proven one are not', () => {
+  const dir = stateWith({});
+  try {
+    const off = { id: 'c1', provider: 'opencode', closed: false, control: { kind: 'deny', ok: false, why: 'OPENCODE_CONFIG_CONTENT does not deny the task tool' } };
+    const report = checkInvariants(dir, { connections: [off, { ...off, id: 'c2', closed: true }, { ...off, id: 'c3', control: { kind: 'deny', ok: true, why: '' } }] }, { now: 1 });
+    assertEquals(report.violations.map((v) => `${v.id}:${v.item}`), ['I2:c1'], 'enforced without strict mode');
+    assert(report.violations[0].message.includes('opencode') && report.violations[0].message.includes('deny'));
+  } finally {
+    Deno.removeSync(dir, { recursive: true });
+  }
 });

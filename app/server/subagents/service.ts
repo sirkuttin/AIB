@@ -89,6 +89,8 @@ const ADOPT_STATES = new Set<SubagentState>(['running', 'done', 'stopped', 'user
 /** A path hint from a hook body is stored at most this long (security review MF 4). */
 const MAX_HINT = 1024;
 
+import { nextRun, stampSeq, SUBAGENT_QUIET_S } from '../lifecycle/run_writer.ts';
+
 export interface SubagentRecord {
   id: string;
   kind: 'subagent';
@@ -128,6 +130,11 @@ export interface SubagentRecord {
   continuedAt?: number;
   stoppedAt?: number;
   stoppedWhy?: string;
+  /**
+   * I8: set (a sequence number, run_writer.ts stampSeq) when AIB stopped it because nothing was heard from it (liveness lost), not
+   * because anyone stopped it. A lost run never lands; a LATE natural end of the same run (newer than this) moves it on to done.
+   */
+  lostAt?: number;
   /**
    * Claude Code: the Agent call asked for `run_in_background`. Such a subagent is not part of the parent's turn: stopping the turn
    * (or Send now) leaves it running, and it lands when it ends (turnCancelled).
@@ -220,6 +227,12 @@ export interface HookAnswer {
 }
 
 const now = () => Date.now() / 1000;
+
+/**
+ * I8: the fields of a lost run's late natural end. The run counts as continued after its lost stop (`continuedAt` is the stop's time), so
+ * the swarm's entry for it (made as stopped) takes the new finish like a resumed subagent's second finish and queues its landing.
+ */
+const lateEndFields = (rec: SubagentRecord): Partial<SubagentRecord> => ({ lostAt: undefined, continuedAt: (rec.lostAt ?? 0) / 1000 });
 /** A Claude Code subagent that is not part of its parent's turn: launched with run_in_background, or its Agent call already returned. */
 const inBackground = (r: SubagentRecord): boolean => r.background === true || !!r.hints?.postAgent;
 const json = (payload: unknown, status = 200): HookAnswer => ({ status, body: JSON.stringify(payload), type: 'application/json' });
@@ -330,6 +343,8 @@ class Mutex {
 export class SubagentWorktrees {
   readonly #file = new Mutex();
   readonly #chats = new Map<string, Mutex>();
+  /** I8: when a hook of each subagent last arrived (chat id | agent id; this process only: a restart falls back to the transcript). */
+  readonly #heardAt = new Map<string, number>();
 
   constructor(
     readonly stateDir: string,
@@ -599,6 +614,7 @@ export class SubagentWorktrees {
       if (running) return;
       running = true;
       try {
+        await this.livenessSweep().catch((error) => log.warning('subagent liveness sweep failed: %s', error instanceof Error ? error.message : error));
         await this.reconcileWsl();
       } catch (error) {
         log.warning('wsl: looking at the distros subagents failed: %s', error instanceof Error ? error.message : error);
@@ -856,6 +872,8 @@ export class SubagentWorktrees {
       }
     }
     try {
+      const heard = isDict(body) && typeof (body as Record<string, unknown>).agent_id === 'string' ? String((body as Record<string, unknown>).agent_id) : '';
+      if (heard) this.#heardAt.set(`${chat.id}|${heard}`, now()); // I8: a hook of its own is a sign of life
       await this.adoptPrevious(chat.id);
       switch (event) {
         case 'pre-shell': // hook 2: a subagent's shell call, tagged for the process reap; never blocks, never denies (shellhook.ts)
@@ -1007,7 +1025,8 @@ export class SubagentWorktrees {
       const rec = this.ofChat(chatId).find((r) => r.agentId === agentId);
       if (!rec) return;
       const hints = { ...rec.hints, stops: (rec.hints?.stops ?? 0) + 1, lastStopAt: now() };
-      await this.#patch(rec.id, { hints, ...(rec.state === 'running' ? { state: 'done' as const, doneAt: now() } : {}) });
+      const late = this.#lateEndOf(rec); // I8: a late natural end of a run that was lost
+      await this.#patch(rec.id, { hints, ...(rec.state === 'running' || late ? { state: 'done' as const, doneAt: now(), ...(late ? lateEndFields(rec) : {}) } : {}) });
     });
   }
 
@@ -1417,6 +1436,7 @@ export class SubagentWorktrees {
       // stop and keep the subagent working, so this hook is not its end. The real end is the parent's stream (acpEnded 'end_turn'), a
       // foreground Agent call's PostToolUse (#postAgent), or what Claude Code wrote of it (#settleFromTranscript at the turn's end).
       await this.#patch(rec.id, { hints });
+      if (rec.state === 'stopped' && rec.lostAt) await this.#settleLate({ ...rec, hints }, chat.hooks?.configDir); // I8: its end after it was lost
     });
   }
 
@@ -1524,6 +1544,7 @@ export class SubagentWorktrees {
     const live = rec.state === 'running' || (rec.state === 'user-hook' && !!rec.adopted?.verified);
     if (how === 'end_turn') {
       if (live) await this.#patch(rec.id, { state: 'done', doneAt: now() });
+      else if (this.#lateEndOf(rec)) await this.#patch(rec.id, { state: 'done', doneAt: now(), ...lateEndFields(rec) }); // I8: its stream's late natural end
       return;
     }
     if (!live && rec.state !== 'done') return;
@@ -1668,7 +1689,7 @@ export class SubagentWorktrees {
    * how). Ended at a natural stop (end_turn): done, it lands. Ended otherwise: stopped (kept; the main agent can merge_helper it).
    * `lost` (its chat is gone): quiet for LOST_QUIET_S with no end, its process is gone too: stopped, so it never holds a slot.
    */
-  async #settleFromTranscript(r: SubagentRecord, configDir: string | undefined, lost: boolean, quietS = LOST_QUIET_S): Promise<void> {
+  async #settleFromTranscript(r: SubagentRecord, configDir: string | undefined, lost: boolean, quietS = LOST_QUIET_S, heardS = Infinity): Promise<void> {
     const session = r.lasting.startsWith('claude:') ? r.lasting.slice('claude:'.length) : '';
     if (!session || !r.agentId || r.userHook || r.state !== 'running') return;
     const end = claudeSubagentEnd(configDir ?? claudeConfigDir(Deno.env.toObject()), session, r.agentId);
@@ -1679,9 +1700,75 @@ export class SubagentWorktrees {
       log.info('Subagent %s (%s) had finished while AIB was not watching: it lands', r.id, r.agentId);
     } else if (end?.how === 'ended') {
       await this.#patch(r.id, { ...named, state: 'stopped', stoppedAt: now(), stoppedWhy: 'it ended while AIB was not watching it' });
-    } else if (lost && (end ? end.quietS : now() - (r.boundAt ?? r.createdAt)) > quietS) {
-      await this.#patch(r.id, { ...named, state: 'stopped', stoppedAt: now(), stoppedWhy: quietS === LOST_QUIET_S ? 'AIB lost track of it when its chat restarted' : 'AIB never heard it end and it has been quiet for hours' });
+    } else if (lost && Math.min(end ? end.quietS : now() - (r.boundAt ?? r.createdAt), heardS) > quietS) {
+      await this.#markLost(r, quietS, named);
     }
+  }
+
+  /**
+   * I8: nothing was heard from this running subagent for `quietS`: it becomes stopped (lost). The run writer decides (a quiet run
+   * stops, with endedHow lost), and a lost run NEVER lands by itself: stopped records are kept for the main agent (P3). `lostAt` lets a
+   * late natural end of the same run move it on (#settleLate).
+   */
+  async #markLost(r: SubagentRecord, quietS: number, extra: Partial<SubagentRecord> = {}): Promise<void> {
+    const t = nextRun({ run: 'working', endedHow: 'natural', seq: 0, closesAtEnd: true }, { kind: 'quiet' }, stampSeq());
+    if (!t.applied) return;
+    const why = quietS === LOST_QUIET_S
+      ? 'AIB lost track of it when its chat restarted'
+      : quietS === STALE_RUNNING_S
+      ? 'AIB never heard it end and it has been quiet for hours'
+      : `lost: nothing was heard from it for ${Math.round(quietS / 60)} minutes`;
+    await this.#patch(r.id, { ...extra, state: 'stopped', stoppedAt: now(), stoppedWhy: why, lostAt: t.next.stoppedAt });
+    log.info('Subagent %s (%s) is lost: %s', r.id, r.agentId, why);
+  }
+
+  /** I8: the late natural end of a run that was lost: the run writer takes it when its sequence is newer than the stop's. */
+  #lateEndOf(rec: SubagentRecord): boolean {
+    if (rec.state !== 'stopped' || !rec.lostAt) return false;
+    const t = nextRun({ run: 'stopped', endedHow: 'lost', seq: rec.lostAt, stoppedAt: rec.lostAt, closesAtEnd: true }, { kind: 'natural-end' }, stampSeq());
+    return t.applied && t.enqueue;
+  }
+
+  /** I8: a lost record whose transcript now shows a natural end (end_turn): done, so it lands like any finished subagent. */
+  async #settleLate(r: SubagentRecord, configDir: string | undefined): Promise<void> {
+    const session = r.lasting.startsWith('claude:') ? r.lasting.slice('claude:'.length) : '';
+    if (!session || !r.agentId || !this.#lateEndOf(r)) return;
+    const end = claudeSubagentEnd(configDir ?? claudeConfigDir(Deno.env.toObject()), session, r.agentId);
+    if (end?.how !== 'end_turn') return;
+    await this.#patch(r.id, { state: 'done', doneAt: now(), ...lateEndFields(r) });
+    log.info('Subagent %s (%s) ended after it was marked lost: it lands', r.id, r.agentId);
+  }
+
+  /**
+   * I8, the liveness sweep (every watch tick): a running in-process subagent is live while its parent process is alive AND its transcript
+   * or a hook of its own moved in the last SUBAGENT_QUIET_S; quiet beyond that it becomes stopped (lost) and never enqueues a landing.
+   * A running one whose transcript shows it ended settles at once (done or stopped); a lost one whose transcript shows a natural end
+   * moves on to done. Records of a WSL distro are its helper's; a user-hook worktree is never judged. Returns how many records changed.
+   */
+  async livenessSweep(): Promise<number> {
+    let changed = 0;
+    for (const r of this.all()) {
+      if (r.wsl || r.userHook || !r.agentId) continue;
+      try {
+        const chat = this.chat(r.chat);
+        if (r.state === 'stopped' && r.lostAt) {
+          await this.#lockOf(r.chat).run(() => this.#settleLate(r, chat?.hooks?.configDir));
+        } else if (r.state === 'running') {
+          const heard = this.#heardAt.get(`${r.chat}|${r.agentId}`);
+          const heardS = heard === undefined ? Infinity : now() - heard;
+          await this.#lockOf(r.chat).run(async () => {
+            const cur = this.all().find((x) => x.id === r.id);
+            if (!cur || cur.state !== 'running') return;
+            if (cur.lasting.startsWith('claude:')) await this.#settleFromTranscript(cur, chat?.hooks?.configDir, true, SUBAGENT_QUIET_S, heardS);
+            else if (Math.min(heardS, now() - (cur.boundAt ?? cur.createdAt)) > SUBAGENT_QUIET_S) await this.#markLost(cur, SUBAGENT_QUIET_S); // Codex, Qwen: no transcript of its own
+          });
+        } else continue;
+        if ((this.all().find((x) => x.id === r.id)?.state ?? r.state) !== r.state) changed++;
+      } catch (error) {
+        log.exception(error, 'Looking at subagent %s failed', r.id);
+      }
+    }
+    return changed;
   }
 
   // ---- what the rest of AIB asks ---------------------------------------------------------------------------------------------
