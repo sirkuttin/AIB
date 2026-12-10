@@ -6,6 +6,7 @@
  * Take-over of a hookless chat: stale_restart_test.ts. Headless; temp folders.
  */
 import { assert, assertEquals, assertRejects } from './_assert.ts';
+import { gitCommand } from '../../tools/git_env.ts';
 import { fake } from './_connection.ts';
 import { Connection } from '../../app/server/acp/connection.ts';
 import { Aib } from '../../app/server/host/aib.ts';
@@ -19,7 +20,7 @@ function lab(): { dir: string; state: string; project: string; aib: Aib; made: n
   const state = dir + '/state';
   const project = dir + '/project';
   Deno.mkdirSync(project, { recursive: true });
-  const git = (...args: string[]) => new Deno.Command('git', { args, cwd: project, stdout: 'null', stderr: 'null' }).outputSync();
+  const git = (...args: string[]) => gitCommand({ args, cwd: project, stdout: 'null', stderr: 'null' }).outputSync();
   git('init', '-q');
   Deno.writeTextFileSync(project + '/a.txt', 'a');
   git('add', '.');
