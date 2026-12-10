@@ -224,6 +224,21 @@ Deno.test({
           assertEquals(row.acts, step.acts, `${step.state}: icons`);
           for (const said of step.text ?? []) assert(row.text.includes(said), `${step.state}: ${JSON.stringify(row.text)} says ${said}`);
           seen[step.state] = row;
+          // the helper is listed in the chat list: its dot is grey for Starting and for Stopped, the existing idle and off dots, and says so
+          const grey: Record<string, string[]> = { starting: ['Starting', 'd-idle'], stopped: ['Stopped', 'd-off'] };
+          const dotOf = `(() => { const b = document.querySelector('#connections .connection[data-key=' + JSON.stringify(${JSON.stringify(helper.key)}) + ']'); if (!b) return null; const d = b.querySelector('.status-dot'); const p = b.querySelector('.row-phrase'); return { phrase: p ? p.textContent : '', dot: d ? d.className : '' }; })()`;
+          let listed: { phrase: string; dot: string } | null = null;
+          const until2 = Date.now() + 20_000;
+          while (Date.now() < until2) {
+            handoff();
+            listed = await page.eval<{ phrase: string; dot: string } | null>(dotOf);
+            if (grey[step.state] ? listed?.phrase === grey[step.state][0] : !listed || (listed.phrase !== 'Starting' && listed.phrase !== 'Stopped')) break;
+            await sleep(250);
+          }
+          if (grey[step.state]) {
+            assert(listed && listed.phrase === grey[step.state][0] && listed.dot.includes(grey[step.state][1]), `${step.state}: the chat list says ${grey[step.state][0]} with a ${grey[step.state][1]} dot, got ${JSON.stringify(listed)}`);
+            if (SHOTS) await shoot(page, main.key, `${SHOT_TAG}-list-${step.state}`, '#connections');
+          } else if (listed) assert(listed.phrase !== 'Starting' && listed.phrase !== 'Stopped', `${step.state}: the chat list does not say Starting or Stopped: ${JSON.stringify(listed)}`);
         } else await sleep(2500);
         if (SHOTS && ["finished-unlanded", "landing", "not-landed", "stopped"].includes(step.state)) {
           // the swarm of the lab may settle a made-up record under the shot: shoot again until the row still says what the step says
@@ -236,19 +251,46 @@ Deno.test({
           }
         }
         if (step.state === 'stopped' && !SHOTS_ONLY) {
-          // the three icons of the stopped row post their action for this work (the server's answer is its own tests': there is no real copy here)
-          await page.eval(`window.__work = []; const f = window.fetch; window.fetch = function (u, i) { if (String(u).includes('swarm/work')) window.__work.push(JSON.parse(i.body)); return f.apply(this, arguments); }`);
-          for (const [n, act] of ['land', 'diff', 'discard'].entries()) {
-            const click = `(() => { const b = document.querySelector(${JSON.stringify(SEC(main.key) + ' .sa-act-' + act)}); if (b) b.click(); return !!b; })()`;
-            let clicked = false;
-            for (let i = 0; i < 40 && !clicked; i++) {
+          // the three icons of the stopped row act for this work. The server's answers are its own tests' (there is no real copy here): the
+          // page is judged on what it does with them, so Diff is answered with a patch and the others with ok.
+          const patch = ['diff --git a/a.txt b/a.txt', '--- a/a.txt', '+++ b/a.txt', '@@ -1,2 +1,2 @@', ' same', '-old line', '+new line', ''].join(String.fromCharCode(10));
+          await page.eval(`window.__work = []; window.__opened = 0; window.open = () => { window.__opened++; return null; }; const f = window.fetch; window.fetch = function (u, i) { if (String(u).includes('swarm/work')) { const b = JSON.parse(i.body); window.__work.push(b); const body = b.action === 'diff' ? { work: b.work, stat: ' a.txt | 2 +-', patch: ${JSON.stringify(patch)} } : { ok: true, work: b.work }; return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })); } return f.apply(this, arguments); }`);
+          const click = async (sel: string) => {
+            for (let i = 0; i < 40; i++) {
               handoff();
-              clicked = await page.eval<boolean>(click);
-              if (!clicked) await sleep(250);
+              if (await page.eval<boolean>(`(() => { const b = document.querySelector(${JSON.stringify(sel)}); if (b) b.click(); return !!b; })()`)) return;
+              await sleep(250);
             }
-            assert(clicked, `the ${act} icon is on the stopped row`);
-            await page.waitFor(`window.__work.length >= ${n + 1}`, 10000, `the ${act} request`);
-          }
+            throw new Error(`nothing to click: ${sel}`);
+          };
+          const icon = (act: string) => SEC(main.key) + ' .sa-act-' + act;
+          const ask = SEC(main.key) + ' .sa-ask';
+          await click(icon('land'));
+          await page.waitFor('window.__work.length >= 1', 10000, 'the land request');
+          // Diff opens the patch inside AIB (the Changes tab's rows, in a dialog), never in a browser tab
+          await click(icon('diff'));
+          await page.waitFor(`!!document.querySelector('.cg-patch .cg-row.cg-add')`, 10000, 'the diff opens in the page');
+          const shown = await page.eval<Json>(`(() => { const d = document.querySelector('.cg-patch'); return { text: d.innerText, del: !!d.querySelector('.cg-row.cg-del'), opened: window.__opened, focus: document.activeElement && document.activeElement.textContent }; })()`);
+          assertEquals(shown.opened, 0, 'no browser tab was opened');
+          assert(String(shown.text).includes('new line') && String(shown.text).includes('a.txt') && shown.del, `the diff shows the patch: ${JSON.stringify(shown)}`);
+          assertEquals(shown.focus, 'Close', 'Close has the focus');
+          if (SHOTS) await shoot(page, main.key, `${SHOT_TAG}-diff`, '.cg-patch');
+          await page.eval(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+          await page.waitFor(`!document.querySelector('.cg-patch')`, 5000, 'Escape closes the diff');
+          // Discard asks first: nothing is sent until the question is answered, and Keep cancels it
+          await click(icon('discard'));
+          await page.waitFor(`!!document.querySelector(${JSON.stringify(ask)})`, 10000, 'Discard asks');
+          const asked = await page.eval<string>(`document.querySelector(${JSON.stringify(ask)}).innerText`);
+          assert(asked.includes('Discard this work? It stays on a branch.'), `the question: ${asked}`);
+          assertEquals(await page.eval<number>('window.__work.length'), 2, 'asking sends nothing');
+          if (SHOTS) await shoot(page, main.key, `${SHOT_TAG}-discard-ask`);
+          await click(SEC(main.key) + ' .sa-ask-btn[data-act=discard-no]');
+          await page.waitFor(`!document.querySelector(${JSON.stringify(ask)})`, 10000, 'Keep closes the question');
+          assertEquals(await page.eval<number>('window.__work.length'), 2, 'Keep sends nothing');
+          await click(icon('discard'));
+          await page.waitFor(`!!document.querySelector(${JSON.stringify(ask)})`, 10000, 'Discard asks again');
+          await click(SEC(main.key) + ' .sa-ask-btn[data-act=discard-yes]');
+          await page.waitFor('window.__work.length >= 3', 10000, 'the discard request after the answer');
           posted = await page.eval<Json[]>('window.__work');
         }
       }
@@ -267,11 +309,11 @@ Deno.test({
 });
 
 /** The Activity panel (the right column) as a PNG in the light and the dark theme. */
-async function shoot(page: Awaited<ReturnType<typeof Lab.open>>['page'], key: string, name: string): Promise<void> {
+async function shoot(page: Awaited<ReturnType<typeof Lab.open>>['page'], key: string, name: string, selector = ''): Promise<void> {
   await Deno.mkdir(SHOTS, { recursive: true });
   const before = await page.eval<string>(`document.documentElement.getAttribute('data-theme') || ''`);
   const clip = await page.eval<{ x: number; y: number; width: number; height: number }>(`(() => {
-    const r = document.querySelector(${JSON.stringify(SEC(key))}).getBoundingClientRect();
+    const r = document.querySelector(${JSON.stringify(selector || SEC(key))}).getBoundingClientRect();
     return { x: Math.max(0, r.left - 8), y: Math.max(0, r.top - 30), width: Math.min(innerWidth - Math.max(0, r.left - 8), r.width + 16), height: Math.min(innerHeight, r.height + 60) };
   })()`);
   for (const theme of ['teal-light', 'teal-dark']) {

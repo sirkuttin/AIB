@@ -27,6 +27,7 @@
   //   reconnecting     AIB is reloading this chat by itself after a restart (server-side fact)   -> Reconnecting…
   //   recovered, recent, agentList   why a chat is not attached (only changes the tooltip)
   //   reconnectError   the automatic reopen after a restart gave up (string, the reason) -> Couldn't reopen
+  //   workState        a listed helper's lifecycle state (lifecycle/state.ts): 'starting' -> Starting, 'stopped' -> Stopped (grey dots)
   //   now              current time in ms
   const T = {
     working: { tone: 'work', dot: 'd-work' },
@@ -62,6 +63,8 @@
     if (f.reconnecting && !(f.connected && !f.opening))
       return make('reconnecting', 'Reconnecting…', 'AIB is reloading this chat after the restart. Nothing is sent.');
     if (f.issue) return make('reconnecting', 'Reconnecting…', 'Connection lost; AIB is trying to reconnect.');
+    if (f.workState === 'starting') return make('opening', 'Starting', 'AIB is setting up this helper.');
+    if (f.workState === 'stopped') return make('not-running', 'Stopped', 'This helper was stopped. Send a message to continue it.');
     if (f.connected) {
       const needs = Math.max(0, Number(f.needs) || 0);
       if (f.failed && !needs)

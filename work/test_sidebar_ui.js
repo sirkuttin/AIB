@@ -822,3 +822,19 @@ test('one working rule: an idle chat whose subagent waits on background runs (or
   const waiting = W.buildProjects([item('a', { state: 'idle', shells: true }), item('b', { state: 'idle' })])[0];
   assert.equal(waiting.working, 1, 'main chat idle, one subagent waiting on background runs: the project row shows the working dot');
 });
+
+test('phrase: a listed helper starting or stopped says so with the grey dots; other states keep today\'s words', () => {
+  const ctx = setup({ stored: { 'studio-sidebar-epoch': '1' } });
+  let state = '';
+  ctx.ui.init({ aliasKey, getSelected: () => null, rerender() {}, workState: () => state });
+  const c = conv('a', 'C:\\x', { live: att('idle') });
+  ctx.ui.sync([c], null);
+  state = 'starting';
+  assert.deepEqual([ctx.ui.phrase(c).text, ctx.ui.phrase(c).dotClass], ['Starting', 'd-idle']);
+  const startingSig = ctx.ui.rowSig(c);
+  state = 'stopped';
+  assert.deepEqual([ctx.ui.phrase(c).text, ctx.ui.phrase(c).dotClass], ['Stopped', 'd-off']);
+  assert.notEqual(ctx.ui.rowSig(c), startingSig, 'the row redraws when the state changes');
+  state = '';
+  assert.equal(ctx.ui.phrase(c).text, 'Ready');
+});

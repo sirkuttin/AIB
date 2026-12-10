@@ -559,6 +559,7 @@
       elsewhereWorking: W.elsewhereWorking(hint),
       elsewhere: c && c.elsewhere,
       recent: !!(c && Number(c.modified) && now / 1000 - Number(c.modified) < 90),
+      workState: host && host.workState ? host.workState(c) : '', // a listed helper's lifecycle state: grey Starting / Stopped
     };
     if (live) {
       const s = statusOf(c),

@@ -5715,6 +5715,7 @@
     holdSeen: (c) => mainReading() || UNREAD.opening || (!!c && aliasKey(c) !== UNREAD.chat),
     getSelected: () => selected,
     ownershipOf: (c) => ownershipHints[c.provider + ':' + c.id],
+    workState: (c) => (listedHelperId(c) ? helperRecord(c)?.work?.state || '' : ''), // a listed helper's lifecycle state: grey Starting / Stopped dots
     issueFor: (c) => !!(connectionIssue && selected && aliasKey(selected) === aliasKey(c)),
     rerender: () => {
       sidebarSignature = '';
@@ -6409,18 +6410,27 @@
   }
   /* Land / Diff / Discard on a not-landed or stopped-with-changes row: the same unlanded_work the main agent calls, asked as this
      section's chat (the server checks the work is of its project). Land queues it (the row says "Landing…"); Diff opens the patch;
-     Discard keeps the work on a branch (no dialog: nothing is lost). */
+     Discard asks once in the row (it keeps the work on a branch), then discards. */
+  let workArmed = ''; // the work whose Discard was asked once: its row shows "Discard this work? It stays on a branch."
   async function workAct(agent, act, key) {
     const w = agent && agent.worktree && typeof agent.worktree === 'object' ? agent.worktree : null;
     if (!w || !w.work) return;
+    if (act === 'discard' || act === 'discard-no') {
+      workArmed = act === 'discard' ? w.work : '';
+      renderProjectActivity();
+      return;
+    }
+    if (act === 'discard-yes') {
+      workArmed = '';
+      act = 'discard';
+    }
     const conv = conversations.find((x) => aliasKey(x) === key);
     const live = conv?.live && !conv.live.closed ? conv.live.id : conversations.find((x) => x.live && !x.live.closed && !x.live.swarm?.role)?.live.id;
     if (!live) return fail(new Error('Open the project’s chat first: its work is landed through it.'));
     try {
       const r = await post('swarm/work', { conversationId: live, work: w.work, action: act, reason: act === 'discard' ? 'discarded from Activity' : '' });
       if (act === 'diff') {
-        const text = (r.stat ? r.stat + '\n\n' : '') + (r.patch || r.message || '');
-        window.open(URL.createObjectURL(new Blob([text], { type: 'text/plain' })), '_blank');
+        window.AgentChangesUI?.showPatch({ title: agent.title || w.work, stat: r.stat, patch: r.patch || r.message || '', returnTo: document.activeElement });
       }
     } catch (e) {
       fail(e);
@@ -6570,6 +6580,7 @@
         onAsk: (agent, act) => (act === 'open' ? toggleSubagent(agent, key) : answerHelperAsk(agent, act)),
         onList: (agent) => setHelperListed(agent.helperId, true),
         onWork: (agent, act) => workAct(agent, act, key),
+        armed: () => workArmed,
         rerender: renderProjectActivity,
       });
       const running = a.commands.filter(isRunningCommand);
@@ -6733,6 +6744,7 @@
           onAsk: (agent, act) => (act === 'open' ? toggleSubagent(agent, key) : answerHelperAsk(agent, act)),
           onList: (agent) => setHelperListed(agent.helperId, true),
           onWork: (agent, act) => workAct(agent, act, key),
+          armed: () => workArmed,
           rerender: renderProjectActivity,
         });
         sec.subLabel.hidden = sec.subBox.hidden = !rows.length;

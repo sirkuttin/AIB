@@ -217,6 +217,37 @@ body {
   outline: 2px solid var(--link);
   outline-offset: 1px;
 }
+/* Discard asked once: the question in the row's second line, two small text buttons (the Stop / Cancel pattern of the subagent pane). */
+.sa-ask {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.sa-ask-t {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sa-ask-btn {
+  flex: 0 0 auto;
+  padding: 0 6px;
+  border-radius: 4px;
+  color: var(--text);
+  font-weight: 600;
+  cursor: pointer;
+}
+.sa-ask-btn:hover {
+  background: var(--bg-card-hover);
+}
+.sa-ask-danger {
+  color: var(--danger-text);
+}
+.sa-ask-btn:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 1px;
+}
 /* A helper that waits on you: its card, then a row of small always-visible buttons (Allow / Deny, or Open). */
 .sa-askwrap {
   flex: 0 0 auto;

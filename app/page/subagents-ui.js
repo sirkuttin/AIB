@@ -720,7 +720,8 @@
       if (i.background) b.append(el('span', 'sa-line sa-l3 sa-bg', BACKGROUND_TEXT()));
       return i.ask && ctx.onAsk ? withAsk(b, i, ctx) : b;
     }
-    const row = i.exc ? el('span', 'sa-line sa-l1') : b;
+    const armed = !!(i.acts && ctx.armed && ctx.armed() === i.acts); // Discard asked once: its question takes the second line
+    const row = i.exc || armed ? el('span', 'sa-line sa-l1') : b;
     row.append(el('span', 'sa-dot'), el('strong', 'sa-title', i.title));
     if (cmd) row.append(cmd);
     if (i.canList && ctx.onList) row.append(listButton(i, ctx));
@@ -730,7 +731,7 @@
     if (i.ran) row.append(el('span', 'sa-when', i.ran));
     if (row !== b) {
       b.classList.add('sa-big', 'sa-two');
-      b.append(row, wtLine(i.exc));
+      b.append(row, armed ? discardAsk(i, ctx) : wtLine(i.exc));
     }
     return b;
   }
@@ -770,6 +771,35 @@
       wrap.append(x);
     }
     return wrap;
+  }
+  /* Discard asked once: the plain question and its two small buttons (spans like the icons; the card is a button). Discard goes on,
+     Keep it cancels. ctx.onWork(agent, 'discard-yes' | 'discard-no'). */
+  function discardAsk(i, ctx) {
+    const line = el('span', 'sa-line sa-l2 sa-wt sa-ask');
+    line.dataset.ask = 'discard';
+    line.append(el('span', 'sa-ask-t', 'Discard this work? It stays on a branch.'));
+    for (const [act, word, cls] of [['discard-yes', 'Discard', ' sa-ask-danger'], ['discard-no', 'Keep', '']]) {
+      const x = el('span', 'sa-ask-btn' + cls, word);
+      x.setAttribute('role', 'button');
+      x.tabIndex = 0;
+      x.dataset.act = act;
+      x.setAttribute('aria-label', word + ': ' + i.title);
+      const go = (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        ctx.onWork(i.a, act);
+      };
+      x.onclick = go;
+      x.onkeydown = (e) => {
+        if (e.key === 'Enter' || e.key === ' ') go(e);
+        else if (e.key === 'Escape') {
+          e.stopPropagation();
+          ctx.onWork(i.a, 'discard-no');
+        }
+      };
+      line.append(x);
+    }
+    return line;
   }
   /* "Add to chat list": a small always-visible text button on the helper card's title row (a span, the card itself is a button). */
   function listButton(i, ctx) {
@@ -851,6 +881,7 @@
         i.canList,
         i.outcome,
         i.acts,
+        !!(i.acts && ctx.armed && ctx.armed() === i.acts),
         i.label,
         i.wt,
         i.exc,

@@ -2146,6 +2146,29 @@ html.ph-viewing body {
   gap: 4px;
   padding: 0 0 4px 22px;
 }
+.ph-sub-ask {
+  flex: 1 1 100%;
+  font-size: 13px;
+}
+.ph-sub-acts[data-ask] {
+  flex-wrap: wrap;
+}
+.ph-sub-diff {
+  padding: 0 0 8px 22px;
+}
+.ph-sub-patch {
+  margin: 0 0 4px;
+  max-height: 50vh;
+  overflow: auto;
+  font: 12px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace;
+  white-space: pre;
+}
+.ph-d-add {
+  color: var(--ok-text, #1a7f37);
+}
+.ph-d-del {
+  color: var(--danger-text);
+}
 .ph-sub-act {
   min-width: 44px;
   min-height: 44px;

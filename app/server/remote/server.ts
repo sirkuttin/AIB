@@ -1104,7 +1104,7 @@ export class RemoteServer {
       log(id, code === 200 ? 'done' : `failed (${code})`);
       const answer = reply && typeof reply === 'object' ? reply as Record<string, unknown> : {};
       if (code !== 200) return this.json(code, { error: typeof answer.error === 'string' ? answer.error : 'That did not work.', code: 'failed' });
-      return this.json(200, { ok: true, ...(typeof answer.state === 'string' ? { state: answer.state } : {}), ...(typeof answer.message === 'string' ? { message: answer.message.slice(0, 300) } : {}) });
+      return this.json(200, { ok: true, ...(typeof answer.state === 'string' ? { state: answer.state } : {}), ...(typeof answer.message === 'string' ? { message: answer.message.slice(0, 300) } : {}), ...(action === 'diff' ? { stat: typeof answer.stat === 'string' ? answer.stat.slice(0, 4000) : '', patch: typeof answer.patch === 'string' ? answer.patch.slice(0, 60000) : '' } : {}) });
     }
     let checked: Record<string, unknown>;
     try {

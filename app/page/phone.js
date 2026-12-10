@@ -1496,6 +1496,8 @@
     acted: {}, // waiting card key -> {kind, detail?, answer?}: what you did from this phone (its one-line record)
     subsOpen: false, // the Subagents card is open
     subOpen: new Set(), // subagents whose line is open
+    workAsk: '', // the work whose Discard was asked once (its row asks "Discard this work?")
+    workDiff: null, // {work, stat, patch}: the Diff of a not-landed row, shown under it
     qopen: false, // the waiting-to-send list is open
     answers: {}, // question key -> {field: value}
     draft: '', // the composer's text
@@ -4261,13 +4263,49 @@
     if (h.acts) {
       // Land / Diff / Discard: small always-visible buttons under a not-landed or stopped-with-changes row (the same three as the PC's Activity)
       const row = el('div', 'ph-sub-acts');
-      for (const [id, word] of [['land', 'Land'], ['diff', 'Diff'], ['discard', 'Discard']]) {
-        const x = button('ph-sub-act', word, () => act('work-act', { id: c && c.id, work: h.acts, action: id }, 'work:' + h.acts));
+      const asking = S.workAsk === h.acts;
+      if (asking) {
+        row.dataset.ask = 'discard';
+        row.append(el('span', 'ph-sub-ask', 'Discard this work? It stays on a branch.'));
+      }
+      const set = asking
+        ? [['discard-yes', 'Discard'], ['discard-no', 'Keep']]
+        : [['land', 'Land'], ['diff', 'Diff'], ['discard', 'Discard']];
+      for (const [id, word] of set) {
+        const x = button('ph-sub-act', word, async () => {
+          if (id === 'discard' || id === 'discard-no') {
+            S.workAsk = id === 'discard' ? h.acts : '';
+            draw();
+            return;
+          }
+          S.workAsk = '';
+          const r = await act('work-act', { id: c && c.id, work: h.acts, action: id === 'discard-yes' ? 'discard' : id }, 'work:' + h.acts);
+          if (id === 'diff' && r) {
+            S.workDiff = { work: h.acts, stat: str(r.stat), patch: str(r.patch) || str(r.message) };
+            draw();
+          }
+        });
         x.dataset.act = id;
         x.setAttribute('aria-label', word + ': ' + h.title);
         row.append(x);
       }
       li.append(row);
+      if (S.workDiff && S.workDiff.work === h.acts) {
+        // the patch opens right here (never a new browser tab): +/- lines coloured, Close below it
+        const d = el('div', 'ph-sub-diff');
+        d.dataset.diff = h.acts;
+        if (S.workDiff.stat) d.append(el('p', 'ph-more', S.workDiff.stat.trim()));
+        const pre = el('pre', 'ph-sub-patch');
+        for (const line of S.workDiff.patch.split('\n')) {
+          const t = el('span', /^\+(?!\+\+ )/.test(line) ? 'ph-d-add' : /^-(?!-- )/.test(line) ? 'ph-d-del' : '', line + '\n');
+          pre.append(t);
+        }
+        d.append(pre, button('ph-sub-act', 'Close', () => {
+          S.workDiff = null;
+          draw();
+        }));
+        li.append(d);
+      }
     }
     if (open && h.wt) li.append(el('p', 'ph-more ph-sub-wt', h.wt));
     if (open)

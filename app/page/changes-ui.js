@@ -263,7 +263,115 @@
     const have = new Set((files || []).map((f) => f.path));
     return (open || []).filter((p) => have.has(p));
   };
+  /* A whole `git diff` patch (what a not-landed row's Diff gives) -> [{path, binary, hunks:[{header, lines}]}], the same hunk shape
+     /changes/file returns, so hunkRows draws it. Only "diff --git" starts a file: inside a hunk every line is content. */
+  function parsePatch(text) {
+    const files = [];
+    let f = null,
+      h = null;
+    for (const raw of String(text || '').split('\n')) {
+      const line = raw.replace(/\r$/, '');
+      const g = /^diff --git a\/(.*) b\/(.*)$/.exec(line);
+      if (g) {
+        f = { path: g[2], binary: false, hunks: [] };
+        files.push(f);
+        h = null;
+      } else if (f && /^@@ /.test(line)) {
+        h = { header: line, lines: [] };
+        f.hunks.push(h);
+      } else if (f && h && /^[ +\\-]/.test(line)) h.lines.push(line);
+      else if (f && /^Binary files /.test(line)) f.binary = true;
+    }
+    return files;
+  }
+  /* The patch as rows, drawn with the Changes tab's own diff classes (cg-*): one block per file, then its hunks. */
+  function patchNode(doc, files, stat) {
+    const make = (tag, cls, txt) => {
+      const n = doc.createElement(tag);
+      n.className = cls;
+      if (txt != null) n.textContent = txt;
+      return n;
+    };
+    const box = make('div', 'cg-diff');
+    if (stat) box.append(make('p', 'cg-msg', stat.trim()));
+    if (!files.length) box.append(make('p', 'cg-msg', 'No line changes to show.'));
+    for (const f of files) {
+      box.append(make('p', 'cg-msg', f.path + (f.binary ? ' (binary file: no preview)' : '')));
+      const scroll = make('div', 'cg-lines');
+      for (const hunk of f.hunks) {
+        const head = make('div', 'cg-hunk');
+        head.append(make('span', 'cg-hunk-h', hunk.header));
+        scroll.append(head);
+        for (const r of hunkRows(hunk)) {
+          const row = make('div', 'cg-row cg-' + r.type);
+          row.append(
+            make('span', 'cg-no', r.old == null ? '' : String(r.old)),
+            make('span', 'cg-no', r.new == null ? '' : String(r.new)),
+            make('span', 'cg-sign', r.type === 'add' ? '+' : r.type === 'del' ? MINUS : r.type === 'note' ? '' : ' '),
+            make('span', 'cg-text', r.text),
+          );
+          scroll.append(row);
+        }
+      }
+      if (f.hunks.length) box.append(scroll);
+    }
+    return box;
+  }
+  /* "Diff" on a not-landed row: the patch opens in-page (never a browser tab), the dialog look of the delete-project question,
+     the rows of the Changes tab. Escape or Close ends it. o: {title, stat, patch, returnTo}. Returns {box, close}. */
+  let patchOpen = null;
+  function showPatch(o, d) {
+    d = d || root.document;
+    if (patchOpen) patchOpen.close(false);
+    const make = (tag, cls, txt) => {
+      const n = d.createElement(tag);
+      n.className = cls;
+      if (txt != null) n.textContent = txt;
+      return n;
+    };
+    const scrim = make('div', 'dp-scrim');
+    const box = make('div', 'dp-dialog cg-patch');
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-modal', 'true');
+    box.setAttribute('aria-label', 'Changes of ' + (o.title || 'this work'));
+    box.style.width = 'min(860px, calc(100vw - 32px))';
+    const title = make('h2', 'dp-title', 'Changes of ' + (o.title || 'this work'));
+    const files = parsePatch(o.patch);
+    const body = patchNode(d, files, o.stat);
+    if (!files.length && o.patch) body.append(make('pre', 'cg-msg', String(o.patch)));
+    const row = make('div', 'cg-confirm-row dp-row');
+    const close = make('button', 'cg-confirm-no dp-cancel', 'Close');
+    close.type = 'button';
+    row.append(close);
+    box.append(title, body, row);
+    const api = {
+      box,
+      close(refocus) {
+        if (!box.isConnected && !scrim.isConnected) return;
+        box.remove();
+        scrim.remove();
+        d.removeEventListener('keydown', onKey, true);
+        if (patchOpen === api) patchOpen = null;
+        if (refocus !== false && o.returnTo && o.returnTo.focus && o.returnTo.isConnected !== false) o.returnTo.focus({ preventScroll: true });
+      },
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        api.close();
+      }
+    };
+    d.addEventListener('keydown', onKey, true);
+    close.onclick = () => api.close();
+    scrim.onclick = () => api.close();
+    (d.body || d.documentElement).append(scrim, box);
+    close.focus({ preventScroll: true });
+    patchOpen = api;
+    return api;
+  }
   const pure = {
+    parsePatch,
     moreLeft,
     moreText,
     docPagesText,
@@ -1266,6 +1374,8 @@
     FOLDER_FOOT,
     footer,
     init,
+    showPatch,
+    patchNode,
     sync: (ctx) => live && live.sync(ctx),
     turns: (pk, stamp) => live && live.turns(pk, stamp),
     show: (tab) => live && live.show(tab),

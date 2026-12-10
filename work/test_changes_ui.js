@@ -858,3 +858,92 @@ test('another project resets the project\'s Changes: its folds and open diffs ar
   await flush();
   assert.equal(secRows(t.secs()[1]).length, 2, "p2's s1 is open again: the fold was p1's");
 });
+
+/* Diff on a not-landed Activity row: the patch opens in the page with the Changes tab's own rows, never in a browser tab. */
+const PATCH = [
+  'diff --git a/src/a.txt b/src/a.txt',
+  'index 111..222 100644',
+  '--- a/src/a.txt',
+  '+++ b/src/a.txt',
+  '@@ -1,3 +1,3 @@ top',
+  ' same',
+  '--- a dashed line that was removed',
+  '+new line',
+  '\\ No newline at end of file',
+  'diff --git a/pic.png b/pic.png',
+  'Binary files a/pic.png and b/pic.png differ',
+  '',
+].join('\n');
+
+test('a whole patch is split into files and hunks the Changes tab can draw', () => {
+  const files = C.parsePatch(PATCH);
+  assert.deepEqual(files.map((f) => [f.path, f.binary, f.hunks.length]), [['src/a.txt', false, 1], ['pic.png', true, 0]]);
+  assert.deepEqual(files[0].hunks[0].lines, [' same', '--- a dashed line that was removed', '+new line', '\\ No newline at end of file']);
+  const rows = C.hunkRows(files[0].hunks[0]);
+  assert.deepEqual(rows.map((r) => [r.type, r.old, r.new]), [['ctx', 1, 1], ['del', 2, null], ['add', null, 2], ['note', null, null]]);
+  assert.deepEqual(C.parsePatch(''), []);
+  assert.deepEqual(C.parsePatch('no diff here'), []);
+});
+
+test('showPatch draws the patch in a dialog inside the page, closes on Escape and gives the focus back', () => {
+  class N {
+    constructor(tag) {
+      this.tag = tag;
+      this.children = [];
+      this.className = '';
+      this.textContent = '';
+      this.attrs = {};
+      this.style = {};
+      this.isConnected = false;
+    }
+    append(...k) {
+      for (const c of k) {
+        this.children.push(c);
+        c.isConnected = this.isConnected;
+      }
+    }
+    remove() {
+      this.isConnected = false;
+    }
+    setAttribute(k, v) {
+      this.attrs[k] = v;
+    }
+    focus() {
+      this.doc.active = this;
+    }
+    all() {
+      return this.children.flatMap((c) => [c, ...c.all()]);
+    }
+  }
+  const listeners = {};
+  const doc = {
+    active: null,
+    body: new N('body'),
+    createElement: (t) => {
+      const n = new N(t);
+      n.doc = doc;
+      return n;
+    },
+    addEventListener: (t, f) => (listeners[t] = f),
+    removeEventListener: (t) => delete listeners[t],
+  };
+  doc.body.doc = doc;
+  doc.body.isConnected = true;
+  const back = doc.createElement('button');
+  back.isConnected = true;
+  const p = C.showPatch({ title: 'Lead job', stat: ' a.txt | 2 +-', patch: PATCH, returnTo: back }, doc);
+  const all = p.box.all();
+  const by = (cls) => all.filter((n) => (' ' + n.className + ' ').includes(' ' + cls + ' '));
+  assert.equal(p.box.attrs.role, 'dialog');
+  assert.equal(by('cg-row').length, 4, 'the rows are the Changes tab rows');
+  assert.equal(by('cg-add').length, 1);
+  assert.equal(by('cg-del').length, 1);
+  assert.ok(all.some((n) => n.textContent === 'src/a.txt'), 'the file name');
+  assert.ok(all.some((n) => /binary file/.test(n.textContent)), 'a binary file says so');
+  assert.equal(doc.active.textContent, 'Close', 'Close has the focus');
+  assert.equal(typeof listeners.keydown, 'function');
+  listeners.keydown({ key: 'Escape', preventDefault() {}, stopPropagation() {} });
+  assert.equal(p.box.isConnected, false, 'Escape closes it');
+  assert.equal(doc.active, back, 'the focus goes back');
+  assert.equal(listeners.keydown, undefined, 'the key listener is gone');
+});

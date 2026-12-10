@@ -188,3 +188,16 @@ test('subagents running: the same words while the agent is mid-turn and after th
   assert.equal(s({ connected: true, busy: true, helpers: 1 }).label, 'Working · 1 subagent');
   assert.equal(s({ connected: true, busy: true, busySince: 10 * 3600 * 1000 - 5 * 60000 }).label, 'Working · 5m', 'no subagents: the time');
 });
+
+test('a listed helper that is starting or stopped shows the grey Starting / Stopped dots (the existing idle and off dots)', () => {
+  assert.deepEqual(
+    ['starting', 'stopped'].map((workState) => {
+      const r = s({ workState });
+      return [r.kind, r.label, r.tone, r.dotClass];
+    }),
+    [['opening', 'Starting', 'idle', 'd-idle'], ['not-running', 'Stopped', 'off', 'd-off']],
+  );
+  assert.equal(s({ workState: 'starting', connected: true }).label, 'Starting', 'even while the chat is connected');
+  assert.equal(s({ workState: 'working', connected: true, busy: true }).kind, 'working', 'other states change nothing');
+  assert.equal(s({ workState: '', connected: true }).label, 'Ready');
+});
