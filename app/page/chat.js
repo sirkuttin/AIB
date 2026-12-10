@@ -4440,6 +4440,7 @@
       }
       if (provider !== 'all') provider = c.provider;
       viewStore?.adopt('new-chat', aliasKey(c)); // the view picked on the New chat page carries over to the real chat
+      startingNew = false; // the draft is now a real chat: a New chat opened while the first message is still going out is not locked by this start
       await openConversation(c);
       const key = aliasKey(c);
       const pending = attachmentStore.get('new-chat') || [];
