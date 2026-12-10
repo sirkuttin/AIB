@@ -189,3 +189,27 @@ test('a subagent row line 2: model · time, the type only when it is not the def
   }
   assert.equal(by(m, 'Run').wt, 'Own worktree · Lands when the turn ends', 'the opened row keeps the words');
 });
+
+test('the phone labels a subagent from the lifecycle state: unlanded and stopped-with-changes rows are above the fold with Land / Diff / Discard', () => {
+  const now = Date.now() / 1000;
+  const iso = { on: true, reason: '', readOnly: [] };
+  const sub = (id, description, lifecycle, extra = {}) => ({ id, title: 'general-purpose', description, state: 'idle', stopReason: 'end_turn', startedAt: now - 600, endedAt: now - 300, where: 'Own worktree', landing: '', lifecycle, work: 'sa_' + id, ...extra });
+  const m = P.subsModel(
+    [
+      sub('a', 'Waiting', 'finished-unlanded', { reason: 'its tests are still running' }),
+      sub('b', 'Refused', 'not-landed', { reason: 'it conflicts with the branch' }),
+      sub('c', 'Halted', 'stopped', { files: 3, reason: 'the turn was stopped' }),
+      sub('d', 'Halted empty', 'stopped'),
+      sub('e', 'Done', 'closed'),
+      sub('f', 'Landing', 'landing', { state: 'working', queued: 1 }),
+    ],
+    iso,
+  );
+  const by = (t) => m.top.concat(m.done).find((i) => i.title === t);
+  assert.deepEqual(m.top.map((i) => i.title).sort(), ['Halted', 'Landing', 'Refused', 'Waiting']);
+  assert.deepEqual(m.done.map((i) => i.title).sort(), ['Done', 'Halted empty']);
+  assert.deepEqual([by('Waiting').word, by('Refused').word, by('Halted').word, by('Landing').word], ['Waiting to land', 'Not landed', 'Stopped, not landed', 'Landing…']);
+  assert.equal(by('Halted').exc, '3 files · the turn was stopped');
+  assert.equal(by('Landing').exc, '1 message waiting');
+  assert.deepEqual(Object.fromEntries(m.top.concat(m.done).map((i) => [i.title, i.acts])), { Waiting: '', Refused: 'sa_b', Halted: 'sa_c', 'Halted empty': '', Done: '', Landing: '' });
+});

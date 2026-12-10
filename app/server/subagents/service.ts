@@ -36,6 +36,8 @@ import * as wt from '../worktrees/worktrees.ts';
 import { removeWorktreeSafe, unlinkLinks } from '../worktrees/safe_remove.ts';
 import { pathFormProblem } from '../allow/paths.ts';
 import { readHelpers } from '../swarm/registry.ts';
+import { readHandoffs } from '../swarm/handoff.ts';
+import { factsOfSubagent, stateOf, type WorkState, workViewOf } from '../lifecycle/state.ts';
 import { claudeConfigDir, isForkSkill, SHARED_RULE_SUFFIX } from './claude_config.ts';
 import { callTimeOf, preShell } from './shell_tag.ts';
 import { type ProcessReaper, recordReaped } from './reap.ts';
@@ -1695,16 +1697,35 @@ export class SubagentWorktrees {
     if (hit && t - hit.at < 1000) return hit.value;
     const out: Record<string, SubagentActivity> = {};
     const entries = Object.values(readHelpers(this.stateDir)).filter((h) => h.kind === 'subagent' && h.parent?.live === chatId);
+    const told = entries.length ? readHandoffs(this.stateDir) : {}; // the files of work that ended unlanded (the main agent was told once)
     for (const h of entries) {
       const id = h.sub?.agentId;
-      if (id) out[id] = { where: OWN_WORKTREE, landing: landingWords(h), ended: endedAtOf(h), ...unlandedOf(h) };
+      if (id) {
+        const view = workViewOf(h, { files: told[h.id]?.files });
+        out[id] = { where: OWN_WORKTREE, landing: landingWords(h), ended: endedAtOf(h), ...view };
+      }
     }
     for (const r of this.ofChat(chatId)) {
       if (!r.agentId || (out[r.agentId] && r.state !== 'running')) continue;
       const where = r.userHook && r.adopted && !r.adopted.verified ? `Not isolated: ${r.stoppedWhy || 'its worktree is not this project\'s'}` : OWN_WORKTREE;
       if (r.state === 'running' || r.state === 'done' || (r.state === 'user-hook' && r.adopted?.verified)) {
-        out[r.agentId] = { where, landing: LANDS_AT_TURN_END, ...(r.state === 'done' && (r.continuedAt ?? 0) <= (r.doneAt ?? 0) ? { ended: r.doneAt ?? 1, unlanded: 'waiting' as const } : {}) };
-      } else if (r.state === 'stopped') out[r.agentId] = { where, landing: STOPPED_WORDS, ...((r.continuedAt ?? 0) > (r.stoppedAt ?? r.doneAt ?? 0) ? {} : { ended: r.stoppedAt ?? r.doneAt ?? 1 }) };
+        const resumed = r.state === 'done' && (r.continuedAt ?? 0) > (r.doneAt ?? 0);
+        const facts = r.state === 'user-hook' || resumed ? { run: 'working' as const, work: 'none' as const } : factsOfSubagent(r);
+        out[r.agentId] = {
+          where,
+          landing: LANDS_AT_TURN_END,
+          ...(facts ? { state: stateOf(facts), reason: '', files: 0, queued: 0, work: r.id } : {}),
+          ...(r.state === 'done' && !resumed ? { ended: r.doneAt ?? 1 } : {}),
+        };
+      } else if (r.state === 'stopped') {
+        const told = readHandoffs(this.stateDir)[r.id];
+        const stopped = (r.continuedAt ?? 0) > (r.stoppedAt ?? r.doneAt ?? 0) ? null : factsOfSubagent(r);
+        out[r.agentId] = {
+          where,
+          landing: STOPPED_WORDS,
+          ...(stopped ? { state: stateOf(stopped), reason: r.stoppedWhy ?? '', files: told?.files ?? 0, queued: 0, work: r.id, ended: r.stoppedAt ?? r.doneAt ?? 1 } : {}),
+        };
+      }
     }
     this.#activity.set(chatId, { at: t, value: out });
     if (this.#activity.size > 100) this.#activity.delete(this.#activity.keys().next().value!);
@@ -1850,11 +1871,15 @@ export interface SubagentActivity {
    */
   ended?: number;
   /**
-   * Set while a finished subagent's work has not landed (and was not discarded): 'waiting' (done, landing queued or retried) or
-   * 'failed' (landing failed, it is in the unlanded-work list). Gone once it lands or is discarded. The page keeps such a row
-   * above the "N finished" fold with "Waiting to land" / "Not landed".
+   * The lifecycle state (lifecycle/state.ts stateOf, design 2.2) and what goes with it: why (a refusal, a stop), how many files, how
+   * many messages wait, and the id the Land / Diff / Discard icons act on. The page and the phone label the row from `state`, never
+   * from the words above.
    */
-  unlanded?: 'waiting' | 'failed';
+  state?: WorkState;
+  reason?: string;
+  files?: number;
+  queued?: number;
+  work?: string;
 }
 export const OWN_WORKTREE = 'Own worktree';
 export const LANDS_AT_TURN_END = 'Lands when the turn ends';
@@ -1863,14 +1888,6 @@ export const STOPPED_WORDS = 'Stopped — ask the agent to merge it';
 /** When a swarm subagent entry's subagent ended (entries are only made for ended records): its end second, 1 when not known. */
 export function endedAtOf(h: { sub?: { doneAt?: number }; endedAt?: number; updatedAt?: number }): number {
   return h.sub?.doneAt ?? h.endedAt ?? 1;
-}
-
-/** The unlanded flag of one swarm subagent entry: done or queued = waiting, failed to land = failed, merged/discarded/stopped = none. */
-export function unlandedOf(h: { state: string; landing?: { waitsFor?: string } | null }): { unlanded?: 'waiting' | 'failed' } {
-  if (h.state === 'merged' || h.state === 'discarded' || h.state === 'stopped') return {};
-  if (h.state === 'failed' || h.landing?.waitsFor === 'touched-dirty') return { unlanded: 'failed' };
-  if (h.state === 'done' || h.landing) return { unlanded: 'waiting' };
-  return {};
 }
 
 /** The landing words of one swarm subagent entry. */
@@ -1884,7 +1901,7 @@ export function landingWords(h: { state: string; reason?: string; merge?: { undo
     if (h.sub?.empty) return 'No changes';
     if (h.merge?.undo) return 'Merge undone';
     const n = h.sub?.files ?? 0, k = h.sub?.kept?.length ?? 0;
-    return `Merged · ${n} file${n === 1 ? '' : 's'}` + (k ? ` · ${k} new file${k === 1 ? '' : 's'} kept in its worktree` : '');
+    return `Landed · ${n} file${n === 1 ? '' : 's'}` + (k ? ` · ${k} new file${k === 1 ? '' : 's'} kept in its worktree` : '');
   }
   if (h.state === 'stopped') return STOPPED_WORDS;
   if (h.state === 'failed') {

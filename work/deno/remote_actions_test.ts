@@ -90,6 +90,7 @@ Deno.test({
       'POST /api/remote/schedule-cancel',
       'POST /api/remote/steer',
       'POST /api/remote/swarm-act',
+      'POST /api/remote/work-act',
     ]);
     const s = await phoneOn();
     try {

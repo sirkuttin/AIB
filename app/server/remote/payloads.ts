@@ -18,6 +18,7 @@ import { permissionDetail, type PhoneOption, phoneOptions } from './actions.ts';
 import { type PhoneProject, projectsFor } from './projects.ts';
 import { INBOX } from '../attention/inbox_rules.ts';
 import { hiddenChats, readHelpers } from '../swarm/registry.ts';
+import { STATES, type WorkState } from '../lifecycle/state.ts';
 import type { Inbox } from '../attention/inbox.ts';
 import { clipEvent, type Ev, rowStarts, sessionOf } from '../acp/event_pages.ts';
 
@@ -60,8 +61,12 @@ export interface Helper {
   stopReason?: string;
   where?: string;
   landing?: string;
-  /** Finished, work not landed yet ('waiting') or landing failed ('failed'): the row stays above the fold. */
-  unlanded?: 'waiting' | 'failed';
+  /** The lifecycle state (lifecycle/state.ts stateOf) with why, file count, waiting messages and the id the Land / Diff / Discard icons act on. */
+  lifecycle?: WorkState;
+  reason?: string;
+  files?: number;
+  queued?: number;
+  work?: string;
   /** The model it runs, as the agent names it ("sonnet", "Opus 5.5"), and when it started and ended (seconds). Row line 2. */
   model?: string;
   startedAt?: number;
@@ -398,7 +403,16 @@ export function helpersOf(subagents: unknown, worktrees?: unknown): { helpers: H
       h.where = str(w.where, 200);
       const landing = str(w.landing, 200);
       if (landing) h.landing = landing;
-      if (w.unlanded === 'waiting' || w.unlanded === 'failed') h.unlanded = w.unlanded;
+      if (typeof w.state === 'string' && (STATES as readonly string[]).includes(w.state)) {
+        h.lifecycle = w.state as WorkState;
+        const why = str(w.reason, 200);
+        if (why) h.reason = why;
+        const files = Number(w.files);
+        if (files > 0) h.files = Math.floor(files);
+        const queued = Number(w.queued);
+        if (queued > 0) h.queued = Math.floor(queued);
+        if (str(w.work, 80)) h.work = str(w.work, 80);
+      }
     }
     all.push(h);
   }

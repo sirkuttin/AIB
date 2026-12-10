@@ -2139,3 +2139,20 @@ html.ph-viewing body {
     display: none;
   }
 }
+
+/* Land / Diff / Discard under a not-landed or stopped-with-changes subagent row (the PC's Activity icons, as 44 px buttons here). */
+.ph-sub-acts {
+  display: flex;
+  gap: 4px;
+  padding: 0 0 4px 22px;
+}
+.ph-sub-act {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  color: var(--link);
+  font: inherit;
+  font-weight: 600;
+}

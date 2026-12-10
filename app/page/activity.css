@@ -188,6 +188,35 @@ body {
   outline: 2px solid var(--link);
   outline-offset: 1px;
 }
+/* Land / Diff / Discard: three small always-visible icons on a not-landed or stopped-with-changes row (lifecycle design 2.4). */
+.sa-acts {
+  flex: 0 0 auto;
+  display: inline-flex;
+  gap: 2px;
+}
+.sa-act {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 18px;
+  border-radius: 4px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.sa-act svg {
+  width: 13px;
+  height: 13px;
+}
+.sa-act:hover {
+  background: var(--bg-card-hover);
+  color: var(--text);
+}
+.sa-act:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 1px;
+}
 /* A helper that waits on you: its card, then a row of small always-visible buttons (Allow / Deny, or Open). */
 .sa-askwrap {
   flex: 0 0 auto;

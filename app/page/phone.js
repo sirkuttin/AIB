@@ -1064,6 +1064,9 @@
         firstPrompt: str(h.firstPrompt),
         state: h.stopReason ? { state: raw, stopReason: str(h.stopReason) } : raw,
       };
+      /* the server's lifecycle state (lifecycle/state.ts): the row is labelled from it, as on the PC */
+      if (h.lifecycle)
+        a.worktree = { where: str(h.where), landing: str(h.landing), state: str(h.lifecycle), reason: str(h.reason), files: Number(h.files) || 0, queued: Number(h.queued) || 0, work: str(h.work) };
       const c = U.classify(a),
         n = U.names(a);
       let group = c.group,
@@ -1083,9 +1086,16 @@
         word = 'Stopped';
         tone = 'idle';
       }
+      if (c.kind === 'landing') {
+        word = c.short;
+        tone = 'work';
+      } else if (c.kind === 'unlanded') {
+        word = c.short;
+        tone = 'need';
+      }
       let wt = '',
         exc = '';
-      const info = str(h.where) ? { where: str(h.where), landing: str(h.landing), unlanded: h.unlanded } : null;
+      const info = str(h.where) ? { where: str(h.where), landing: str(h.landing) } : null;
       if (iso && U.worktreeWords) {
         const w = U.worktreeWords(Object.assign({}, a, { agentType: n.type }), iso, info, 0);
         if (w) {
@@ -1098,13 +1108,15 @@
         t1 = Number(h.endedAt) || 0;
       const secs = t0 ? (group === 'working' || !t1 ? Math.max(0, nowSecs() - t0) : Math.max(0, t1 - t0)) : -1;
       const meta = U.rowMeta({ type: n.type, model: modelWords(h.model), time: secs >= 0 ? U.minutes(secs) : '' });
-      return { id: a.key, at: i, title: n.title, type: n.type, word, tone, group, failed: word === 'Failed', wt, exc, meta };
+      if (c.detail != null && (c.kind === 'unlanded' || c.kind === 'landing')) exc = c.detail;
+      return { id: a.key, at: i, title: n.title, type: n.type, word, tone, group, failed: word === 'Failed', unl: c.kind === 'unlanded', acts: c.acts || '', label: c.label, wt, exc, meta };
     });
     const newest = (x, y) => y.at - x.at;
     const working = items.filter((i) => i.group === 'working').sort(newest);
+    const unl = items.filter((i) => i.unl && i.group !== 'working').sort(newest); // not landed, waiting to land, stopped with changes: above the fold
     const failed = items.filter((i) => i.failed).sort(newest);
-    const done = items.filter((i) => i.group !== 'working' && !i.failed).sort(newest);
-    return { top: working.concat(failed), done, working: working.length, failed: failed.length, total: items.length };
+    const done = items.filter((i) => i.group !== 'working' && !i.failed && !i.unl).sort(newest);
+    return { top: working.concat(unl, failed), done, working: working.length, failed: failed.length, total: items.length };
   }
 
   /* "Subagents · 2 working · 1 failed" (or "Subagents · 30 finished") and the shortcut under the title ("2 subagents working",
@@ -4246,6 +4258,17 @@
     if (meta) text.append(el('span', 'ph-sub-meta', meta));
     b.append(el('span', 'ph-dot ' + h.tone), text, el('span', 'ph-sw ' + h.tone, h.word));
     li.append(b);
+    if (h.acts) {
+      // Land / Diff / Discard: small always-visible buttons under a not-landed or stopped-with-changes row (the same three as the PC's Activity)
+      const row = el('div', 'ph-sub-acts');
+      for (const [id, word] of [['land', 'Land'], ['diff', 'Diff'], ['discard', 'Discard']]) {
+        const x = button('ph-sub-act', word, () => act('work-act', { id: c && c.id, work: h.acts, action: id }, 'work:' + h.acts));
+        x.dataset.act = id;
+        x.setAttribute('aria-label', word + ': ' + h.title);
+        row.append(x);
+      }
+      li.append(row);
+    }
     if (open && h.wt) li.append(el('p', 'ph-more ph-sub-wt', h.wt));
     if (open)
       li.append(

@@ -203,6 +203,7 @@ export const REMOTE_ROUTES: readonly [string, string, RemoteAuth][] = [
   ['POST', '/api/remote/dismiss-unknown', 'action'],
   ['POST', '/api/remote/queue-resume', 'action'], // a queue that Stop paused goes on
   ['POST', '/api/remote/swarm-act', 'action'], // Undo / Merge again on a merge line
+  ['POST', '/api/remote/work-act', 'action'], // Land / Diff / Discard on a not-landed or stopped subagent row
   ['POST', '/api/remote/authenticate', 'action'], // always refused: signing an agent in is PC only
   // Phase C: this phone's Web Push subscription (the Push switch on the PC decides whether anything is sent to it).
   ['POST', '/api/remote/push/subscribe', 'push'],
@@ -275,6 +276,7 @@ export const ROUTE_SCOPE: Readonly<Record<string, PhoneScope>> = {
   'POST /api/remote/dismiss-unknown': 'phone.prompt',
   'POST /api/remote/queue-resume': 'phone.prompt',
   'POST /api/remote/swarm-act': 'phone.prompt',
+  'POST /api/remote/work-act': 'phone.prompt',
   'POST /api/remote/authenticate': 'phone.read',
   'POST /api/remote/push/subscribe': 'phone.push',
   'POST /api/remote/push/unsubscribe': 'phone.read',
@@ -1090,6 +1092,19 @@ export class RemoteServer {
       const answer = reply && typeof reply === 'object' ? reply as Record<string, unknown> : {};
       if (code !== 200) return this.json(code, { error: typeof answer.error === 'string' ? answer.error : 'That did not work.', code: 'failed' });
       return this.json(200, { ok: true, ...(typeof answer.state === 'string' ? { state: answer.state } : {}) });
+    }
+    if (op === 'work-act') {
+      // Land / Diff / Discard on a not-landed or stopped subagent row: the same unlanded_work the main agent calls, asked as the open chat
+      const { id, work, action } = body;
+      if (typeof id !== 'string' || !id || typeof work !== 'string' || !work || work.length > 80 || !['land', 'diff', 'discard'].includes(String(action))) {
+        log(body.id, 'refused: invalid request');
+        return this.json(400, { error: 'Invalid request', code: 'invalid' });
+      }
+      const [code, reply] = await swarmOf(this.host.ctx).tool(id, 'unlanded_work', { work, action, reason: action === 'discard' ? 'discarded from the phone' : '' });
+      log(id, code === 200 ? 'done' : `failed (${code})`);
+      const answer = reply && typeof reply === 'object' ? reply as Record<string, unknown> : {};
+      if (code !== 200) return this.json(code, { error: typeof answer.error === 'string' ? answer.error : 'That did not work.', code: 'failed' });
+      return this.json(200, { ok: true, ...(typeof answer.state === 'string' ? { state: answer.state } : {}), ...(typeof answer.message === 'string' ? { message: answer.message.slice(0, 300) } : {}) });
     }
     let checked: Record<string, unknown>;
     try {

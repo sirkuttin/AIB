@@ -49,6 +49,7 @@ export const ACTION_OPS: Readonly<Record<string, { op: string; audit: string }>>
   '/api/remote/queue-resume': { op: 'queue-resume', audit: 'queue: resume' },
   '/api/remote/authenticate': { op: 'authenticate', audit: 'sign in' },
   '/api/remote/swarm-act': { op: 'swarm-act', audit: 'merge: undo' }, // the Undo / Merge again word on a merge line (swarm/service.ts)
+  '/api/remote/work-act': { op: 'work-act', audit: 'work: land, diff or discard' }, // Land / Diff / Discard on a not-landed or stopped subagent row (swarm/service.ts unlandedWork)
 };
 
 export class Refusal extends Error {

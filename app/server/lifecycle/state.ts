@@ -49,6 +49,9 @@ export interface Facts {
   queuedMessages?: number;
 }
 
+/** Why a landing was refused for good (registry reasons that are not an agent's own failure): a failed item with one of these is not-landed. */
+const LANDING_FAILURES = new Set(['protected', 'conflicts', 'scratch', 'no branch', 'touched-dirty']);
+
 const idleOrClosed = (f: Facts) => f.run === 'idle' || f.run === 'closed';
 const terminal = (w: Work) => w === 'landed' || w === 'none' || w === 'discarded';
 
@@ -107,6 +110,12 @@ export function factsOfHelper(h: Helper, chatOpen = false): Facts {
       break;
     case 'stopped':
     case 'failed':
+      if (h.state === 'failed' && (subagent || LANDING_FAILURES.has(h.reason))) {
+        // the run ended fine and its landing was refused for good (a subagent never fails as an agent: that is a stopped record)
+        run = subagent || h.ended || (!chatOpen && !h.listed) ? 'closed' : 'idle';
+        work = 'not-landed';
+        break;
+      }
       run = 'stopped';
       work = merged && !undone ? 'landed' : h.sub?.empty ? 'none' : 'unlanded';
       endedHow = h.state === 'failed' ? 'failed' : 'stopped';
@@ -118,8 +127,58 @@ export function factsOfHelper(h: Helper, chatOpen = false): Facts {
     default:
       throw new Error(`factsOfHelper: unknown helper state ${String(h.state)}`);
   }
-  if (landing) work = 'landing';
-  return { run, work, endedHow };
+  if (landing) {
+    const l = h.landing!;
+    if (l.notLandedAt || l.waitsFor === 'touched-dirty') work = 'not-landed'; // refused for good, or past its deadline: needs the main agent
+    else if (l.stage === 'queued' && run !== 'stopped') work = work === 'none' || work === 'landed' ? work : 'unlanded'; // waiting its turn: finished-unlanded
+    else work = 'landing';
+  }
+  const queuedMessages = h.waitingMessages?.length ?? 0;
+  return { run, work, endedHow, ...(queuedMessages ? { queuedMessages } : {}) };
+}
+
+/** What the page and the phone get per item: the state, why (a refusal, a stop), how many files, how many messages wait, and the item's id. */
+export interface WorkView {
+  work: string;
+  state: WorkState;
+  reason: string;
+  files: number;
+  queued: number;
+}
+
+/** The words of a refusal reason (registry reasons), as the page shows them after "Not landed:". */
+export function reasonWords(reason: string): string {
+  switch (reason) {
+    case 'protected':
+      return 'it changed protected files';
+    case 'conflicts':
+      return 'it conflicts with the branch';
+    case 'scratch':
+      return 'only new files at the top of its worktree (kept there)';
+    case 'no branch':
+      return "the folder isn't on a branch";
+    default:
+      return reason;
+  }
+}
+
+/**
+ * The state of one helper or subagent entry, with its reason and file count (S3: Activity, the phone and the chat list read this, never
+ * the wording). `files`: what the caller knows (a handoff's count for work that ended unlanded); an entry's own landed count wins.
+ */
+export function workViewOf(h: Helper, o: { chatOpen?: boolean; files?: number } = {}): WorkView {
+  const facts = factsOfHelper(h, o.chatOpen ?? false);
+  const state = stateOf(facts);
+  let reason = '';
+  if (state === 'not-landed') {
+    reason = h.landing?.waitsFor === 'touched-dirty'
+      ? 'files it changed have uncommitted edits'
+      : h.landing?.notLandedAt
+      ? h.landing.lastRefusal || 'it waited too long'
+      : reasonWords(h.reason || '');
+  } else if (state === 'finished-unlanded' || state === 'landing') reason = h.landing?.lastRefusal ?? '';
+  else if (state === 'stopped') reason = h.landing?.lastRefusal || h.reason || '';
+  return { work: h.id, state, reason, files: h.sub?.files ?? o.files ?? 0, queued: facts.queuedMessages ?? 0 };
 }
 
 /** A subagent runtime record (subagent-worktrees.json) as facts, or null when it is not a piece of work yet (spare, prepared). */

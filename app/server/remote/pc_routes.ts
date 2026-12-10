@@ -456,6 +456,7 @@ export const PC_ROUTES: Readonly<Record<string, RemoteEntry>> = {
   'POST /api/live/swarm/tool': AGENT_KEY,
   'POST /api/live/swarm/undo': scope(S),
   'POST /api/live/swarm/merge-again': scope(S),
+  'POST /api/live/swarm/work': scope(S), // Land / Diff / Discard on a not-landed or stopped row
   'POST /api/live/swarm/list': scope(S),
   'POST /api/live/swarm/fork': scope(S),
   // ---- Changes (read only now), branch ----

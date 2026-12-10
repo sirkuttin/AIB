@@ -42,14 +42,51 @@
   function classify(a) {
     const c = classifyBase(a),
       runs = Math.max(0, Number(a.runningCommands) || 0);
-    if (runs && c.group === 'finished' && (c.kind === 'completed' || c.kind === 'idle'))
+    if (runs && c.group === 'finished' && (c.kind === 'completed' || c.kind === 'idle') && !workClass(a))
       return { group: 'working', kind: 'waiting-runs', label: 'Waiting on ' + runs + ' background run' + (runs === 1 ? '' : 's') };
-    /* finished but its work has not landed (and was not discarded): above the fold until it lands, "Waiting to land" (landing failed
-       and it is in the unlanded list: "Not landed"). Completed or idle only: a failed or stopped row keeps its own word. */
-    const u = a.worktree && a.worktree.unlanded;
-    if (c.group === 'finished' && (c.kind === 'completed' || c.kind === 'idle') && (u === 'waiting' || u === 'failed'))
-      return { group: 'finished', kind: 'unlanded', label: u === 'failed' ? 'Not landed' : 'Waiting to land' };
     return c;
+  }
+  /* The server's lifecycle state of a row (lifecycle/state.ts stateOf, design 2.2), carried in its worktree info: the row is labelled
+     from it, never from the wording of its landing line. null: the state says nothing the stream does not (working, no state yet). */
+  const WORK_ICONS = { land: 'Land', diff: 'Diff', discard: 'Discard' };
+  const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+  function workClass(a) {
+    const w = a.worktree && typeof a.worktree === 'object' ? a.worktree : null,
+      s = w ? str(w.state) : '';
+    if (!s) return null;
+    const why = str(w.reason),
+      n = Math.max(0, Number(w.files) || 0),
+      more = why ? ': ' + why : '',
+      id = str(w.work);
+    switch (s) {
+      case 'starting':
+        return { group: 'working', kind: 'working', label: 'Starting' };
+      case 'waiting-for-input':
+        return { group: 'working', kind: 'waiting', label: 'Waiting on you' };
+      case 'landing':
+        return { group: 'working', kind: 'landing', label: 'Landing…', short: 'Landing…', detail: Number(w.queued) > 0 ? plural(Number(w.queued), 'message') + ' waiting' : '' };
+      case 'finished-unlanded':
+        return { group: 'finished', kind: 'unlanded', label: 'Waiting to land' + more, short: 'Waiting to land', detail: why };
+      case 'not-landed':
+        return { group: 'finished', kind: 'unlanded', label: 'Not landed' + more, short: 'Not landed', detail: why, acts: id };
+      case 'stopped':
+        if (n > 0)
+          return {
+            group: 'finished',
+            kind: 'unlanded',
+            label: 'Stopped, not landed (' + plural(n, 'file') + ')' + more,
+            short: 'Stopped, not landed',
+            detail: [plural(n, 'file'), why].filter(Boolean).join(' · '),
+            acts: id,
+          };
+        return a.failed ? { group: 'finished', kind: 'failed', label: 'Failed' } : { group: 'finished', kind: 'stopped', label: 'Stopped' };
+      case 'landed-idle':
+        return a.failed ? { group: 'finished', kind: 'failed', label: 'Failed' } : { group: 'finished', kind: 'completed', label: n > 0 ? 'Landed · ' + plural(n, 'file') : 'Landed' };
+      case 'closed':
+        return a.failed ? { group: 'finished', kind: 'failed', label: 'Failed' } : { group: 'finished', kind: 'completed', label: 'Closed' };
+      default:
+        return null; // working: the stream's own word
+    }
   }
   /* AIB's own record says this subagent ended (the worktree info's `ended`, a unix second): authoritative over the stream's last
      word, which a lost SubagentStop leaves at "running" for good. Not when the stream moved after that end (it was resumed). */
@@ -60,9 +97,10 @@
     return !(Number(a.since) > at + 5);
   }
   function classifyBase(a) {
+    const byState = workClass(a);
+    if (byState) return byState;
     if (endedByAib(a)) {
       if (a.failed) return { group: 'finished', kind: 'failed', label: 'Failed' };
-      if (/^stopped/i.test(str(a.worktree.landing))) return { group: 'finished', kind: 'stopped', label: 'Stopped' };
       return { group: 'finished', kind: 'completed', label: 'Completed' };
     }
     if (a.live) {
@@ -426,7 +464,15 @@
         where: str(info.where),
         landing: str(info.landing),
         ...(Number(info.ended) > 0 ? { ended: Number(info.ended) } : {}),
-        ...(info.unlanded === 'waiting' || info.unlanded === 'failed' ? { unlanded: info.unlanded } : {}),
+        ...(typeof info.state === 'string' && info.state
+          ? {
+              state: info.state,
+              reason: str(info.reason),
+              files: Math.max(0, Number(info.files) || 0),
+              queued: Math.max(0, Number(info.queued) || 0),
+              work: str(info.work),
+            }
+          : {}),
       };
     const type = str(a && a.agentType);
     if (type && Array.isArray(iso.readOnly) && iso.readOnly.includes(type)) return { where: READ_ONLY_WHERE, landing: '' };
@@ -470,8 +516,6 @@
     (root.AgentSendMenu && root.AgentSendMenu.COPY && root.AgentSendMenu.COPY.bgRunning) || 'Still running in the background';
   /* The outcome a finished line names; '' for a normal finish (Done) so only the exceptions show. */
   const OUTCOME = { failed: 'Failed', stopped: 'Stopped' };
-  /* Work a row still has to land: a "Didn't land" / conflict / waiting landing. "No changes", "Merged" and the like are settled. */
-  const unlanded = (i) => /didn.?t land|not landed|conflict|unmerged|waiting|held|pending/i.test(str(i.a && i.a.worktree && i.a.worktree.landing));
   function model(rows, now, chatModel, idle) {
     const items = rows.map((a) => {
       const c = classify(a),
@@ -485,9 +529,11 @@
         activity = c.group === 'working' ? doing(a) : '',
         /* went on in the background after a steer (Claude Code): its card says so; no Stop, it runs inside the agent's process */
         background = c.group === 'working' && a.background === true,
-        outcome = c.group === 'finished' ? (c.kind === 'stopped' || c.kind === 'unlanded' ? c.label : OUTCOME[c.kind] || '') : '';
+        outcome = c.group === 'finished' ? (c.kind === 'stopped' || c.kind === 'unlanded' ? c.short || c.label : OUTCOME[c.kind] || '') : '';
       const when =
-        c.group === 'working'
+        c.kind === 'landing'
+          ? 'Landing…' // the row says it in the place of the run time
+          : c.group === 'working'
           ? start
             ? 'running ' + span(now - start)
             : ''
@@ -522,7 +568,8 @@
           .filter(Boolean)
           .join('\n'),
         wt: wt ? wtText : null,
-        exc: wt ? rowExceptions(wt).join(' · ') : '',
+        exc: c.detail != null && (c.kind === 'unlanded' || c.kind === 'landing') ? c.detail : wt ? rowExceptions(wt).join(' · ') : '',
+        acts: c.acts || '',
         meta: rowMeta({
           type: n.type,
           model: modelText,
@@ -550,7 +597,7 @@
     /* top = working then failed (the always-visible list); done = the other finished rows (collapsed by default). */
     /* A failure of an idle chat with nothing left to land (no changes, merged...) is not news: it folds with the finished rows,
        keeping its red dot and "Failed". While the chat works a fresh failure stays above the fold so it is noticed. */
-    const above = (i) => i.kind === 'unlanded' || (i.kind === 'failed' && !(idle && !unlanded(i)));
+    const above = (i) => i.kind === 'unlanded' || (i.kind === 'failed' && !idle);
     const top = nest(
       items
         .filter((i) => i.group === 'working')
@@ -678,6 +725,7 @@
     if (cmd) row.append(cmd);
     if (i.canList && ctx.onList) row.append(listButton(i, ctx));
     if (i.outcome) row.append(el('span', 'sa-outcome', i.outcome));
+    if (i.acts && ctx.onWork) row.append(workButtons(i, ctx));
     if (i.modelText) row.append(el('span', 'sa-model', i.modelText));
     if (i.ran) row.append(el('span', 'sa-when', i.ran));
     if (row !== b) {
@@ -685,6 +733,43 @@
       b.append(row, wtLine(i.exc));
     }
     return b;
+  }
+  /* Land · Diff · Discard: three small always-visible icons on a not-landed or stopped-with-changes row (design 2.4). Spans with a
+     role, like "Add to chat list": the card itself is a button. Each calls ctx.onWork(agent, 'land' | 'diff' | 'discard'). */
+  const ICON_PATHS = {
+    land: 'M8 2.5v7M5 6.8l3 3 3-3M3 13h10',
+    diff: 'M8 2.5v5M5.5 5h5M5.5 11.5h5',
+    discard: 'M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5',
+  };
+  function workButtons(i, ctx) {
+    const wrap = el('span', 'sa-acts');
+    for (const act of ['land', 'diff', 'discard']) {
+      const x = el('span', 'sa-act sa-act-' + act);
+      x.setAttribute('role', 'button');
+      x.tabIndex = 0;
+      x.dataset.act = act;
+      x.setAttribute('aria-label', WORK_ICONS[act] + ': ' + i.title);
+      x.title = { land: 'Land its work now', diff: 'Show its changes', discard: 'Discard its work (kept on a branch)' }[act];
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('viewBox', '0 0 16 16');
+      svg.setAttribute('aria-hidden', 'true');
+      svg.setAttribute('focusable', 'false');
+      const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      for (const [k, v] of Object.entries({ d: ICON_PATHS[act], fill: 'none', stroke: 'currentColor', 'stroke-width': '1.3', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })) p.setAttribute(k, v);
+      svg.appendChild(p);
+      x.appendChild(svg);
+      const go = (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        ctx.onWork(i.a, act);
+      };
+      x.onclick = go;
+      x.onkeydown = (e) => {
+        if (e.key === 'Enter' || e.key === ' ') go(e);
+      };
+      wrap.append(x);
+    }
+    return wrap;
   }
   /* "Add to chat list": a small always-visible text button on the helper card's title row (a span, the card itself is a button). */
   function listButton(i, ctx) {
@@ -765,6 +850,8 @@
         i.ask,
         i.canList,
         i.outcome,
+        i.acts,
+        i.label,
         i.wt,
         i.exc,
         i.meta,

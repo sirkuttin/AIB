@@ -125,7 +125,7 @@ test("AIB's own end record wins over a stream that still says running (merged + 
   assert.equal(U.classify(stuck).group, 'working');
   for (const landing of ['Merged · 7 files · 9 new files kept in its worktree', 'No changes', 'Lands when the turn ends'])
     assert.equal(U.classify(ended(landing)).group, 'finished', landing);
-  assert.equal(U.classify(ended('Stopped — ask the agent to merge it')).kind, 'stopped');
+  assert.equal(U.classify({ ...stuck, worktree: { where: 'Own worktree', landing: 'x', ended: 5000, state: 'stopped' } }).kind, 'stopped');
   // the stream moved after AIB's end (resumed): working again
   assert.equal(U.classify({ ...ended('Merged · 1 file'), since: 5100 }).group, 'working');
   // no end record: unchanged
@@ -140,37 +140,44 @@ test("AIB's own end record wins over a stream that still says running (merged + 
   assert.equal(U.worktreeWords({ live: true }, { on: true }, { where: 'Own worktree', landing: 'No changes', ended: 4000 }, 0).ended, 4000);
 });
 
-test('a finished subagent whose work has not landed stays above the fold: "Waiting to land" / "Not landed", folds once landed', () => {
+test('the row is labelled from the lifecycle state of the server: unlanded work stays above the fold, landed folds', () => {
   const base = (key, wt, extra = {}) => ({
     key,
     live: true,
     state: 'idle',
     created: 1000,
     since: 2000,
-    worktree: { where: 'Own worktree', ended: 5000, ...wt },
+    worktree: { where: 'Own worktree', ended: 5000, landing: '', ...wt },
     ...extra,
   });
   const rows = [
-    base('w', { landing: 'Lands when the turn ends', unlanded: 'waiting' }),
-    base('f', { landing: "Didn't land: it conflicts", unlanded: 'failed' }),
-    base('l', { landing: 'Merged · 2 files' }),
-    base('o', { landing: 'No changes' }),
+    base('w', { state: 'finished-unlanded', reason: 'its tests are still running' }),
+    base('f', { state: 'not-landed', reason: 'it conflicts with the branch', work: 'sa_f' }),
+    base('s', { state: 'stopped', files: 3, reason: 'the turn was stopped', work: 'sa_s' }),
+    base('e', { state: 'stopped', files: 0 }),
+    base('l', { state: 'closed', files: 2, landing: 'Landed · 2 files' }),
+    base('o', { state: 'closed', landing: 'No changes' }),
   ];
   const m = U.model(rows, 9000, '', true);
   const top = Object.fromEntries(m.top.map((i) => [i.key, i.outcome]));
-  assert.deepEqual(top, { w: 'Waiting to land', f: 'Not landed' });
-  assert.deepEqual(m.done.map((i) => i.key).sort(), ['l', 'o']);
-  assert.equal(m.top.find((i) => i.key === 'w').group, 'finished');
-  assert.equal(m.finished.length, 4);
-  // landed: the flag is gone, so it folds like any finished row
-  const landed = U.model([base('w', { landing: 'Merged · 2 files' })], 9000, '', true);
-  assert.equal(landed.top.length, 0);
-  assert.equal(landed.done.length, 1);
-  // a failed row keeps its own word
-  assert.equal(U.classify(base('x', { landing: 'x', unlanded: 'waiting' }, { failed: true })).kind, 'failed');
-  // worktreeWords passes the flag through (the phone shares it)
-  assert.equal(U.worktreeWords({ live: true }, { on: true }, { where: 'Own worktree', landing: '', unlanded: 'waiting' }, 0).unlanded, 'waiting');
-  assert.equal(U.worktreeWords({ live: true }, { on: true }, { where: 'Own worktree', landing: '', unlanded: 'bogus' }, 0).unlanded, undefined);
+  assert.deepEqual(top, { w: 'Waiting to land', f: 'Not landed', s: 'Stopped, not landed' });
+  assert.deepEqual(m.done.map((i) => i.key).sort(), ['e', 'l', 'o']);
+  const label = (k) => m.top.find((i) => i.key === k).label;
+  assert.equal(label('w'), 'Waiting to land: its tests are still running');
+  assert.equal(label('f'), 'Not landed: it conflicts with the branch');
+  assert.equal(label('s'), 'Stopped, not landed (3 files): the turn was stopped');
+  assert.equal(m.done.find((i) => i.key === 'e').label, 'Stopped');
+  // the Land / Diff / Discard icons: only not-landed and stopped-with-changes rows
+  assert.deepEqual(Object.fromEntries([...m.top, ...m.done].map((i) => [i.key, i.acts])), { w: '', f: 'sa_f', s: 'sa_s', e: '', l: '', o: '' });
+  // a failed row with no changes keeps its own word
+  assert.equal(U.classify(base('x', { state: 'stopped', files: 0 }, { failed: true })).kind, 'failed');
+  // landing: working, with the waiting message said
+  const landing = U.classify(base('g', { state: 'landing', queued: 1 }));
+  assert.deepEqual([landing.group, landing.label, landing.detail], ['working', 'Landing…', '1 message waiting']);
+  // worktreeWords passes the state through (the phone shares it)
+  const w = U.worktreeWords({ live: true }, { on: true }, { where: 'Own worktree', landing: '', state: 'not-landed', reason: 'x', files: 2, work: 'sa_1' }, 0);
+  assert.deepEqual([w.state, w.reason, w.files, w.work], ['not-landed', 'x', 2, 'sa_1']);
+  assert.equal(U.worktreeWords({ live: true }, { on: true }, { where: 'Own worktree', landing: '' }, 0).state, undefined);
 });
 
 test('a listed helper working again shows under its own name with no "Add to chat list"; an unlisted one offers it', () => {

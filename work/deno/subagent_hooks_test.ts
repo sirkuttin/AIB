@@ -297,9 +297,9 @@ Deno.test('P3: the stream settles subagents whose SubagentStop never came: finis
     assertEquals(stateOf('ag2')!.state, 'stopped', 'a stopped one is not revived by the stream');
     // Activity's words for the chat
     const words = service.activity(chat.id);
-    assertEquals({ ...words.ag1, ended: undefined }, { where: 'Own worktree', landing: 'Lands when the turn ends', ended: undefined });
+    assertEquals({ where: words.ag1.where, landing: words.ag1.landing, state: words.ag1.state }, { where: 'Own worktree', landing: 'Lands when the turn ends', state: 'finished-unlanded' });
     assert((words.ag1.ended ?? 0) > 0, 'a done subagent is marked ended');
-    assertEquals({ ...words.ag2, ended: undefined }, { where: 'Own worktree', landing: 'Stopped — ask the agent to merge it', ended: undefined });
+    assertEquals({ where: words.ag2.where, landing: words.ag2.landing, state: words.ag2.state }, { where: 'Own worktree', landing: 'Stopped — ask the agent to merge it', state: 'stopped' });
   } finally {
     Deno.removeSync(dir, { recursive: true });
   }
@@ -335,7 +335,7 @@ Deno.test('stopping the parent turn stops only the subagents it waits on: backgr
     assertEquals(stateOf('cg1').state, 'running', 'the hook is a hint');
     await service.acpEnded(chat.id, 'cg1', 'end_turn'); // the stream's word is the end
     assertEquals(stateOf('cg1').state, 'done');
-    assertEquals({ ...service.activity(chat.id).cg1, ended: undefined }, { where: 'Own worktree', landing: 'Lands when the turn ends', ended: undefined });
+    assertEquals(((a) => ({ where: a.where, landing: a.landing, state: a.state }))(service.activity(chat.id).cg1), { where: 'Own worktree', landing: 'Lands when the turn ends', state: 'finished-unlanded' });
     // the explicit stop still works: the stream says Claude Code cancelled it (the Activity panel's per-subagent stop, TaskStop)
     await service.acpEnded(chat.id, 'cg3', 'cancelled');
     assertEquals([stateOf('cg3').state, stateOf('cg3').stoppedWhy], ['stopped', 'it was cancelled']);
@@ -351,8 +351,8 @@ Deno.test('stopping the parent turn stops only the subagents it waits on: backgr
 });
 
 Deno.test('P3: the landing words of a swarm subagent entry', () => {
-  assertEquals(landingWords({ state: 'merged', merge: {}, sub: { files: 3 } }), 'Merged · 3 files');
-  assertEquals(landingWords({ state: 'merged', merge: {}, sub: { files: 1 } }), 'Merged · 1 file');
+  assertEquals(landingWords({ state: 'merged', merge: {}, sub: { files: 3 } }), 'Landed · 3 files');
+  assertEquals(landingWords({ state: 'merged', merge: {}, sub: { files: 1 } }), 'Landed · 1 file');
   assertEquals(landingWords({ state: 'merged', merge: null, sub: { empty: true, files: 0 } }), 'No changes');
   assertEquals(landingWords({ state: 'merged', merge: { undo: { revert: 'x' } }, sub: { files: 2 } }), 'Merge undone');
   assertEquals(landingWords({ state: 'failed', reason: 'protected' }), "Didn't land: it changed protected files");

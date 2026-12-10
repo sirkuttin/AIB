@@ -40,6 +40,7 @@ import { DOCS_TOOL, docsTool, resolveFromDoc } from './docs_routes.ts';
 import { DocRefusal } from '../docs/live_doc.ts';
 import { chatName, Swarm } from '../swarm/service.ts';
 import { hiddenFromLists } from '../swarm/registry.ts';
+import { workViewOf } from '../lifecycle/state.ts';
 import { agentProblem } from '../swarm/ready.ts';
 import { setSwarmEnabled, swarmEnabled } from '../swarm/settings.ts';
 import * as wslMerge from '../wsl/merge.ts';
@@ -461,6 +462,8 @@ export function aibRoutes(): Map<string, AibHandler> {
   // ---- swarm phase 1: the merge line's Undo / Merge again, and a chat's helpers (page only; never the agent key) ----
   routes.set('POST /api/live/swarm/undo', (ctx, _url, body) => swarmOf(ctx).undo(body?.helper, body?.job));
   routes.set('POST /api/live/swarm/merge-again', (ctx, _url, body) => swarmOf(ctx).mergeAgain(body?.helper, body?.job));
+  // the Land / Diff / Discard icons of a not-landed or stopped row (page only; the same unlanded_work the main agent calls, asked as the open chat): the user is the decision-maker here
+  routes.set('POST /api/live/swarm/work', async (ctx, _url, body) => await swarmOf(ctx).tool(body?.conversationId, 'unlanded_work', { work: body?.work, action: body?.action, reason: body?.reason }));
   routes.set('POST /api/live/swarm/list', (ctx, _url, body) => swarmOf(ctx).setListed(body?.helper, body?.listed));
   routes.set('POST /api/live/swarm/fork', (ctx, _url, body) => swarmOf(ctx).fork(body));
   routes.set('GET /api/live/swarm', async (ctx, url) => {
@@ -486,7 +489,9 @@ export function aibRoutes(): Map<string, AibHandler> {
         if (permissions.length || elicitations.length) waits.set(h.id, { permissions, elicitations });
       }));
     }
+    const told = readHandoffs(ctx.stateDir);
     const helpers = all.map((h) => ({
+      work: workViewOf(h, { chatOpen: !!h.chat.live, files: told[h.id]?.files }), // the lifecycle state (lifecycle/state.ts): Activity labels the row from it
       id: h.id,
       kind: h.kind ?? 'helper', // 'subagent': a landing entry of a Claude subagent, not a helper chat (Activity lists helper chats only)
       hidden: hiddenFromLists(h), // left out of the chat lists (registry.ts hiddenFromLists: the one predicate)

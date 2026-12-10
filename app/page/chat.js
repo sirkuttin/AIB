@@ -6355,6 +6355,10 @@
       activity: state === 'waiting' ? 'Waiting on you' : '',
       launchedOnly: !saved,
       ask: state === 'waiting' ? helperAskOf(h) : null,
+      /* the server's lifecycle state of this helper (lifecycle/state.ts): the row is labelled from it */
+      ...(h.work && h.work.state
+        ? { worktree: { where: '', landing: '', state: h.work.state, reason: h.work.reason || '', files: Number(h.work.files) || 0, queued: Number(h.work.queued) || 0, work: h.work.work || h.id } }
+        : {}),
     };
   }
   /* What a waiting helper's Activity row offers without opening its chat: Allow / Deny for a plain approval (its allow-once and
@@ -6401,6 +6405,27 @@
     await loadSwarmHelpers(true);
     approvalSignature = '';
     if (selected && current) refresh();
+    renderProjectActivity();
+  }
+  /* Land / Diff / Discard on a not-landed or stopped-with-changes row: the same unlanded_work the main agent calls, asked as this
+     section's chat (the server checks the work is of its project). Land queues it (the row says "Landing…"); Diff opens the patch;
+     Discard keeps the work on a branch (no dialog: nothing is lost). */
+  async function workAct(agent, act, key) {
+    const w = agent && agent.worktree && typeof agent.worktree === 'object' ? agent.worktree : null;
+    if (!w || !w.work) return;
+    const conv = conversations.find((x) => aliasKey(x) === key);
+    const live = conv?.live && !conv.live.closed ? conv.live.id : conversations.find((x) => x.live && !x.live.closed && !x.live.swarm?.role)?.live.id;
+    if (!live) return fail(new Error('Open the project’s chat first: its work is landed through it.'));
+    try {
+      const r = await post('swarm/work', { conversationId: live, work: w.work, action: act, reason: act === 'discard' ? 'discarded from Activity' : '' });
+      if (act === 'diff') {
+        const text = (r.stat ? r.stat + '\n\n' : '') + (r.patch || r.message || '');
+        window.open(URL.createObjectURL(new Blob([text], { type: 'text/plain' })), '_blank');
+      }
+    } catch (e) {
+      fail(e);
+    }
+    await loadSwarmHelpers(true);
     renderProjectActivity();
   }
   /* "Add to chat list" (Activity's title row) and "Move to Activity list" (the listed card's menu): the server keeps it. */
@@ -6456,7 +6481,7 @@
       const r = await get('/api/live/swarm', {});
       const next = Array.isArray(r?.helpers) ? r.helpers : [];
       // the left list leaves helper chats out and an approval card reads the helper's requests: draw again when either changed
-      const sig = JSON.stringify(next.map((h) => [h.id, h.hidden, h.listed, h.createdAt, h.parentKey, h.chatKey, h.chat, h.title, h.label, h.waits ? h.waits.permissions.map((p) => p.key) : 0]));
+      const sig = JSON.stringify(next.map((h) => [h.id, h.hidden, h.listed, h.createdAt, h.parentKey, h.chatKey, h.chat, h.title, h.label, h.waits ? h.waits.permissions.map((p) => p.key) : 0, h.work && [h.work.state, h.work.reason, h.work.files, h.work.queued]]));
       swarm.list = next;
       if (sig !== swarm.sig) {
         swarm.sig = sig;
@@ -6544,6 +6569,7 @@
         onOpen: (agent) => toggleSubagent(agent, key),
         onAsk: (agent, act) => (act === 'open' ? toggleSubagent(agent, key) : answerHelperAsk(agent, act)),
         onList: (agent) => setHelperListed(agent.helperId, true),
+        onWork: (agent, act) => workAct(agent, act, key),
         rerender: renderProjectActivity,
       });
       const running = a.commands.filter(isRunningCommand);
@@ -6706,6 +6732,7 @@
           onOpen: (agent) => toggleSubagent(agent, key),
           onAsk: (agent, act) => (act === 'open' ? toggleSubagent(agent, key) : answerHelperAsk(agent, act)),
           onList: (agent) => setHelperListed(agent.helperId, true),
+          onWork: (agent, act) => workAct(agent, act, key),
           rerender: renderProjectActivity,
         });
         sec.subLabel.hidden = sec.subBox.hidden = !rows.length;
