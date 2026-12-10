@@ -18,7 +18,8 @@ import { FAKE, FAKE_UNIQUE, pause, NODE, until } from './_connection.ts';
 import { makeRepo, runGit, write } from './_worktree_fixtures.ts';
 import { Connection } from '../../app/server/acp/connection.ts';
 import { Aib } from '../../app/server/host/aib.ts';
-import { LANDING_STUCK_S, STRAY_EVERY_S, Swarm } from '../../app/server/swarm/service.ts';
+import { STRAY_EVERY_S, Swarm } from '../../app/server/swarm/service.ts';
+import { LAND_DEADLINE_S } from '../../app/server/worktrees/landing_queue.ts';
 import { readHandoffs, updateHandoffs } from '../../app/server/swarm/handoff.ts';
 import type { Helper } from '../../app/server/swarm/registry.ts';
 import { pathOf } from '../../app/server/state/paths.ts';
@@ -456,7 +457,7 @@ Deno.test({
 
 Deno.test({
   ...T,
-  name: 'a done subagent whose landing keeps waiting is handed to the main agent after LANDING_STUCK_S (2026-11-27: it waited unseen)',
+  name: 'a done subagent whose landing keeps waiting is handed to the main agent after LAND_DEADLINE_S (2026-11-27: it waited unseen)',
   async fn() {
     await using box = new Box();
     const main = await box.aib.connect('claude', box.project, null, {});
@@ -469,12 +470,12 @@ Deno.test({
     assert(readSubagents(box.state)[id], 'still there, not landed');
     assertEquals(handoffLines(lines).length, 0, 'not told while the landing may still happen');
     const t0 = Date.now();
-    box.swarm.clock = () => t0 + (LANDING_STUCK_S + 120) * 1000;
+    box.swarm.clock = () => t0 + (LAND_DEADLINE_S + 120) * 1000;
     await polls(box, 4);
     const sent = handoffLines(lines);
     assertEquals(sent.length, 1, JSON.stringify(lines));
     assertEquals(sent[0].id, main.id);
-    assert(sent[0].text.includes('Fix CPU load') && sent[0].text.includes('has not landed yet') && sent[0].text.includes(`work "${id}"`), sent[0].text);
+    assert(sent[0].text.includes('Fix CPU load') && sent[0].text.includes('did not land within 5 minutes') && sent[0].text.includes(`work "${id}"`), sent[0].text);
     const [, list] = await box.swarm.tool(main.id, 'unlanded_work', { action: 'list' });
     assertEquals(((list as Json).items as Json[]).map((i) => i.work), [id], 'unlanded_work list shows it');
   },
@@ -539,7 +540,7 @@ Deno.test({
 
 Deno.test({
   ...T,
-  name: 'a done helper whose starting chat is open but idle is listed in work_list and wakes that chat after LANDING_STUCK_S, once',
+  name: 'a done helper whose starting chat is open but idle is listed in work_list and wakes that chat after LAND_DEADLINE_S, once',
   async fn() {
     await using box = new Box();
     const main = await box.aib.connect('claude', box.project, null, {});
@@ -548,7 +549,7 @@ Deno.test({
     const h = await box.helper(main.id, 'idle.txt', 'idle\n');
     await polls(box, 4);
     assertEquals(handoffLines(lines).length, 0, 'not told within the first 15 minutes');
-    box.swarm.clock = () => Date.now() + (LANDING_STUCK_S + 120) * 1000;
+    box.swarm.clock = () => Date.now() + (LAND_DEADLINE_S + 120) * 1000;
     await polls(box, 4);
     const sent = handoffLines(lines);
     assertEquals(sent.length, 1, JSON.stringify(lines));

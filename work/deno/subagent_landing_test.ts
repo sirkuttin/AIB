@@ -712,11 +712,15 @@ Deno.test({
     await box.swarm.poll();
     assertEquals(woke.length, 0, 'waiting for the turn never posts: ' + JSON.stringify(woke));
     assert(!notes(main).some((n) => n.includes('waiting to land')), notes(main).join(' | '));
+    // design 2.3: still queued after 5 minutes it is not-landed: the lead is told ONCE (and work_list has it), never again for the same reason
     box.swarm.clock = () => at + (LANDING_REMIND_S + LANDING_BUSY_WAKE_S) * 1000;
     await box.swarm.poll();
-    assertEquals(woke.length, 0, JSON.stringify(woke));
+    await box.swarm.poll();
+    assertEquals(woke.length, 1, JSON.stringify(woke));
+    assert(woke[0].text.includes('did not land within 5 minutes') && woke[0].text.includes('the agent is editing a file'), woke[0].text);
     await release().catch(() => {});
     await settle(main);
+    box.swarm.clock = () => at + (LANDING_REMIND_S + LANDING_BUSY_WAKE_S + 70) * 1000; // a not-landed entry is tried again a minute after its last try
     for (let i = 0; i < 20 && !log(box.project).includes('AIB: subagent sub 1'); i++) {
       await box.swarm.poll();
       await pause(200);
@@ -806,9 +810,9 @@ Deno.test({
     await box.swarm.poll();
     assert(!log(box.project).includes('AIB: subagent sub 1'), 'landed under an open edit');
     assertEquals(box.swarm.registry.get(a.id)?.landing?.lastRefusal, 'the agent is editing a file');
-    assertEquals(main.builderLandingReason(), 'the agent is editing a file');
+    assertEquals(main.landingReason(), 'the agent is editing a file');
     await release();
-    assertEquals(main.builderLandingReason(), '');
+    assertEquals(main.landingReason(), '');
     await box.swarm.poll();
     await until(() => log(box.project).includes('AIB: subagent sub 1'), 'landed after the edit', 15);
   },
@@ -845,7 +849,7 @@ Deno.test({
     await settle(main);
     await main.prompt(`bgshell:${gate}`, 'm1');
     await until(() => !main.busy && main.backgroundShells().length === 1, 'the shell runs in the background', 20);
-    assertEquals(main.builderLandingReason(), 'a background process is running');
+    assertEquals(main.landingReason(), 'a background process is running');
     const a = box.subagent(main.id, 'bg.txt', 'x\n');
     await box.swarm.poll();
     assert(!log(box.project).includes('AIB: subagent sub 1'), 'landed under a background shell');
@@ -1194,7 +1198,7 @@ Deno.test({
 
 Deno.test({
   ...T,
-  name: '2026-12-08: a stale background marker (unknown processes, or a subagent) cannot hold a landing forever',
+  name: '2026-12-08: a background marker nothing can list (unknown processes, or a subagent) never holds a landing',
   async fn() {
     await using box = new Box();
     const main = await box.aib.connect('claude', box.project, null, {});
@@ -1203,16 +1207,12 @@ Deno.test({
     const tool = (task: string, extra: Json = {}) => ({ task, state: 'running', procs: null, stoppable: false, since: now, at: now, endedAt: null, ...extra });
     // a background subagent never counts
     main.$bgTools.set('toolu_agent', tool('helper:x', { helper: 'x' }) as never);
-    assertEquals(main.builderLandingReason(), '');
-    // a shell whose processes cannot be listed holds it for a while, then no more
+    assertEquals(main.landingReason(), '');
+    // a shell whose processes cannot be listed is no fact the gate can use: it never holds (design 3.2, I6)
     main.$bgShells.set('task1', null);
     main.$shellSince.set('task1', now);
     main.$bgTools.set('toolu_shell', tool('task1') as never);
-    assertEquals(main.builderLandingReason(), 'a background process is running');
-    main.$shellSince.set('task1', now - 601);
-    assertEquals(main.builderLandingReason(), '');
-    assertEquals(main.$bgTools.get('toolu_shell')?.state, 'done');
-    assertEquals(main.$bgShells.size, 0);
+    assertEquals(main.landingReason(), '');
     // the landing goes through
     box.subagent(main.id, 'stale.txt', 's\n');
     await box.swarm.poll();

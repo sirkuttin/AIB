@@ -17,6 +17,7 @@ import { wslHost, wslLoc } from '../wsl/access.ts';
 import { log } from './aib_util.ts';
 import { MAX_PRE_TOOL_WAITING, WSL_HOOKS_UNAVAILABLE, SUBAGENT_BUSY, offHooks } from './aib_helpers.ts';
 import type { Aib } from './aib.ts';
+import { holdForLanding } from './landing_hold.ts';
 import type { ConnectHook } from './aib_connect_hooks.ts';
 
 export const agySetupMethods = {
@@ -29,6 +30,7 @@ export const agySetupMethods = {
     if (!chat || !isAntigravity(chat.provider) || !chat.hooks || !isDict(body)) {
       return { status: 503, body: 'This chat is not open in AIB', type: 'text/plain' };
     }
+    if (event === 'agy-pre-tool') await holdForLanding(this, conversation, isDict(body.toolCall) ? String((body.toolCall as Record<string, unknown>).name ?? '') : '', false);
     const tool = isDict(body.toolCall) ? String((body.toolCall as Record<string, unknown>).name ?? '') : '';
     const spawn = event === 'agy-pre-tool' && tool === 'invoke_subagent';
     const waiting = this.$preToolWaiting.get(conversation) ?? 0;

@@ -21,6 +21,7 @@ import { Swarm } from '../../app/server/swarm/service.ts';
 import { setSwarmEnabled } from '../../app/server/swarm/settings.ts';
 import { pathOf } from '../../app/server/state/paths.ts';
 import { HELPER_RULE } from '../../app/server/acp/prompts.ts';
+import { assertInvariants } from './_invariants.ts';
 
 type Json = Record<string, unknown>;
 const T = { sanitizeResources: false, sanitizeOps: false };
@@ -239,6 +240,7 @@ Deno.test({
     // a role with no lead yet is still started as before
     const other = await box.swarm.tool(main.id, 'start_helper', brief({ title: 'Sound lead', owns: 'sound' }));
     assertEquals(other[0], 200, JSON.stringify(other[1]));
+    assertInvariants(box.state, (await box.aib.liveList()) as never);
   },
 });
 
@@ -291,6 +293,12 @@ Deno.test({
     const sent = await box.swarm.tool(main.id, 'message_helper', { helper: id, text: 'queued job for the level lead' });
     assertEquals(sent[0], 200, JSON.stringify(sent[1]));
     assert(String((sent[1] as Json).delivered).startsWith('queued'), JSON.stringify(sent[1]));
+    assertEquals(box.swarm.registry.get(id)!.waitingMessages?.map((m) => m.text), ['queued job for the level lead'], 'the message is kept in the record');
+    // the web process restarts while it waits: a new Swarm over the same state still has it (S1 review gap 4)
+    await box.swarm.stopWatching();
+    box.swarm = new Swarm({ stateDir: box.state, host: box.aib, settings: box.aib.settings });
+    box.swarm.openMs = 30_000;
+    assertEquals(box.swarm.registry.get(id)!.waitingMessages?.length, 1, 'a restart did not lose the message');
     const userTexts = () => box.chatOf(lead).events.filter((e) => e.kind === 'user').map((e) => String((e.data as Json).text));
     assert(!userTexts().some((t) => t.includes('queued job')), 'nothing reached the lead while its landing waited');
     assert(!inMain(box, 'level/job1.txt'), 'not landed yet');
@@ -305,10 +313,41 @@ Deno.test({
     const now = box.swarm.registry.get(id)!;
     assertEquals(now.chat.lasting, lead.chat.lasting);
     assertEquals(runGit(now.worktree.path, 'rev-parse', 'HEAD').trim(), runGit(box.project, 'rev-parse', 'main').trim(), 'its copy was cut fresh after the landing');
+    assertEquals(now.waitingMessages ?? [], [], 'delivered once');
+    assertInvariants(box.state, (await box.aib.liveList()) as never);
   },
 });
 
 Deno.test('the helper rule tells the main agent to give follow-up work to the existing helper with message', () => {
   assert(/message/.test(HELPER_RULE) && /never a new helper/.test(HELPER_RULE), HELPER_RULE);
   assert(/reported or landed stays open/.test(HELPER_RULE), HELPER_RULE);
+});
+
+Deno.test({
+  ...T,
+  name: "during a lead's landing its OWN chat is locked too (an owner prompt typed in it waits), together with every chat of the folder",
+  async fn() {
+    await using box = new Box();
+    const main = await box.aib.connect('claude', box.project, null, {});
+    const release = await box.userTurn(main);
+    const started = await box.swarm.tool(main.id, 'start_helper', brief(LEADS[0], { chat: true }));
+    await release();
+    const id = String((started[1] as Json).helper);
+    await until(() => box.swarm.registry.get(id)?.state === 'working', 'working', 30);
+    const leadChat = box.chatOf(box.swarm.registry.get(id)!);
+    await settle(leadChat);
+    const locked: string[] = [];
+    const own = box.aib.liveCall.bind(box.aib);
+    box.aib.liveCall = (name, body) => {
+      if (name === 'landing-lock') locked.push(String((body as Json).id));
+      return own(name, body);
+    };
+    work(box.swarm.registry.get(id)!, 'level/own.txt');
+    await landed(box, [id], new Map(), 'the landing');
+    assert(inMain(box, 'level/own.txt'));
+    assert(locked.includes(main.id), "the folder's chat was locked");
+    assert(locked.includes(leadChat.id), "the lead's own chat was locked");
+    assertEquals(leadChat.landing, null, 'and let go');
+    assertInvariants(box.state, (await box.aib.liveList()) as never);
+  },
 });

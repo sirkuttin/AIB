@@ -85,7 +85,7 @@ function helper(id: string, fields: Record<string, unknown> = {}): Helper {
 Deno.test('today -> facts: every helper state and every subagent state maps; a merged helper is not a run state', () => {
   for (const state of HELPER_STATES) {
     for (
-      const extra of [{}, { kind: 'subagent' }, { listed: true }, { landing: { what: 'merge' } }, {
+      const extra of [{}, { kind: 'subagent' }, { listed: true }, { landing: { what: 'merge', job: 0, explicit: true } }, {
         merge: { undo: { revert: 'x', at: 1 }, again: null },
       }]
     ) {
@@ -141,7 +141,7 @@ Deno.test('checkInvariants: clean data passes; seeded violations are found (stri
     orphan: helper('orphan', { parent: { live: '', lasting: '' } }),
     x: helper('x', { chat: link, parent: { live: 'cy', lasting: 'codex:y' } }),
     y: helper('y', { chat: link2, parent: { live: 'cx', lasting: 'codex:x' } }),
-    gone: helper('gone', { state: 'discarded', landing: { what: 'merge' } }),
+    gone: helper('gone', { state: 'discarded', landing: { what: 'merge', job: 0, explicit: true } }),
     lead: helper('lead', { state: 'merged', listed: true, ended: { at: 5, why: 'helper finished', processes: 0 } }),
     slow: helper('slow', { state: 'starting', createdAt: 1 }),
     weird: helper('weird', { state: 'nonsense' }),

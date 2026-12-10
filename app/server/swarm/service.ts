@@ -20,8 +20,8 @@ import { branchLanded } from '../worktrees/landed.ts';
 import * as wt from '../worktrees/worktrees.ts';
 import * as agentRegistry from '../agents/agent_registry.ts';
 import { type Helper, helperOf, HOLDING_STATES, type Landing, newHelperId, readHelpers, Registry, RUNNING_STATES } from './registry.ts';
-import { lockChats, newLockId } from '../worktrees/landing_lock.ts';
-import { CopyMergeQueue } from '../worktrees/merge_queue.ts';
+import { folderChats, lockChats, newLockId } from '../worktrees/landing_lock.ts';
+import { CopyMergeQueue, deadlineDue, enqueueEntry, LAND_DEADLINE_S, retryDue, targetLocks } from '../worktrees/landing_queue.ts';
 import { chatDigest, copyLine, summaryLine, summaryOpening } from './fork.ts';
 import { BriefError, briefPrompt, overlaps, owned, readBrief, wrapReport } from './brief.ts';
 import { currentModeOf, helperModes } from './levels.ts';
@@ -130,12 +130,10 @@ export const LANDING_BUSY_WAKE_S = 120;
 /** Builders that landed within this time are told to their parent in one line (owner 2026-11-25). */
 export const LANDED_DEBOUNCE_MS = 10_000;
 /** Landing failures whose wake line already hands the work to the main agent (#wakeParent writes the ledger). */
-const HANDED_KINDS = new Set(['conflict', 'protected', 'failed', 'nobranch', 'hook']);
+const HANDED_KINDS = new Set(['conflict', 'protected', 'failed', 'nobranch', 'hook', 'notlanded']);
 /** An orphaned piece of work (its starting chat is not open) waits this long before it is handed to the project's main chat: the chat may come back (keeper, restart). */
 export const HANDOFF_ORPHAN_S = 600;
 export const LANDING_REMIND_S = 1800;
-/** A finished subagent whose landing has not happened after this long is handed to the main agent (land, diff or discard it). */
-export const LANDING_STUCK_S = 900;
 /** How often worktrees with no record are looked for. */
 export const STRAY_EVERY_S = 600;
 /** A queued landing that keeps waiting is logged this often (seconds). */
@@ -186,10 +184,12 @@ export function queuedLine(h: Helper): string {
     'you do not need to wait for it.';
 }
 
-export function newLanding(what: Landing['what'], by: Landing['by'], nowMs: number): Landing {
+export function newLanding(what: Landing['what'], by: Landing['by'], nowMs: number, job = 0, explicit = false): Landing {
   return {
     what,
     by,
+    job,
+    explicit,
     queuedAt: nowMs / 1000,
     tries: 0,
     lastRefusal: '',
@@ -289,8 +289,6 @@ export class Swarm {
   autoLandHelpers = true;
   /** Landed builders not yet told, by parent (live id), and the timer that tells them. */
   #landedTold = new Map<string, { items: { id: string; label: string; files: string[]; target: string }[]; timer: ReturnType<typeof setTimeout> }>();
-  /** Project folders a builder landing runs in now: one at a time per folder, for Windows and WSL folders alike. */
-  #folderLanding = new Set<string>();
   /** A poke came while a poll ran: one more poll follows it at once. */
   #pokeAgain = false;
   #watcher: Deno.FsWatcher | null = null;
@@ -863,16 +861,19 @@ export class Swarm {
    * a new turn when it is idle (which is a restart: the entry goes back to working). The helper reads it as from its main agent.
    */
   async messageHelper(caller: Json, which: string, text: string): Promise<Json> {
-    let h = this.#mine(caller, which);
+    const h = this.#mine(caller, which);
     const body = text.trim();
     if (!body) throw new Refusal('empty', 'message needs `text`');
     if (h.kind === 'subagent') throw new Refusal('no_chat', `${h.id} is a subagent with no chat of its own; it cannot be messaged`);
     if (h.landing || this.#working.has(h.id)) { // its last job is landing: nothing touches its copy until that is done; the message follows
-      const queued = this.#queuedMessages.get(h.id) ?? [];
-      queued.push({ caller, text: body });
-      this.#queuedMessages.set(h.id, queued);
+      await this.registry.update(h.id, (cur) => (cur ? { ...cur, waitingMessages: [...(cur.waitingMessages ?? []), { text: body, at: this.clock() / 1000 }] } : null));
       return { ok: true, helper: h.id, delivered: 'queued: its last job is landing; the message reaches it as soon as the landing is done' };
     }
+    return await this.#deliverMessage(h, body);
+  }
+
+  /** The message of the main agent reaches the helper's chat (checked: it is the parent's, and nothing lands now). */
+  async #deliverMessage(h: Helper, body: string): Promise<Json> {
     if (h.state === 'discarded') {
       throw new Refusal('gone', `“${h.title}” was discarded; its work is closed. Start a new helper for more work.`);
     }
@@ -1021,7 +1022,7 @@ export class Swarm {
       if (!rec) throw new Refusal('gone', `Subagent “${h.title}” has no worktree any more; nothing to land`);
       if (rec.state !== 'done' && rec.state !== 'stopped') throw new Refusal('busy', `Subagent “${h.title}” is still running`);
       await this.registry.update(id, (cur) => (cur ? { ...cur, state: 'done', reason: '', sub: { ...cur.sub!, landScratch: true } } : null));
-      await this.#queue(this.registry.get(id)!, 'merge', 'tool');
+      await this.#queue(this.registry.get(id)!, 'merge', 'tool', true);
       return { ok: true, state: 'queued', message: queuedLine(this.registry.get(id)!) };
     }
     if (h.state === 'discarded') throw new Refusal('gone', `“${h.title}” was discarded: its worktree and branch are gone; nothing to merge`);
@@ -1033,19 +1034,15 @@ export class Swarm {
     if (!(await this.#chatOpen(h)) && !(h.worktree.path && (await this.#copyExists(h)))) {
       throw new Refusal('gone', `“${h.title}” has no open chat and its worktree is gone; nothing to land`);
     }
-    if (folderParent(h)) {
-      await this.#queue(h, 'merge', 'tool');
-      return { ok: true, state: 'queued', message: queuedLine(h) };
-    }
-    await this.#patchLanding(id, { ...newLanding('merge', 'tool', this.clock()), stage: 'landing' }); // the journal (SF 3)
-    this.#working.add(id);
-    try {
-      return await this.#landMerge(h, []);
-    } finally {
-      this.#working.delete(id);
-      await this.registry.update(id, (cur) => (cur ? { ...cur, landing: null } : null));
-      await this.#cleanup(id); // a closed helper's copy goes at once; an open chat's when it is closed (the sweep)
-    }
+    await this.#queue(h, 'merge', 'tool', true);
+    if (folderParent(h)) return { ok: true, state: 'queued', message: queuedLine(h) };
+    // a copy parent's helper goes through the same queue and the same gate; the tool waits for the answer when it may land now
+    const out = await this.#runLanding(this.registry.get(id)!, h.parent.live);
+    return out ?? {
+      ok: true,
+      state: 'queued',
+      message: `“${h.title}” lands as soon as nothing in the project folder is editing a file or running a command. The result comes as a message.`,
+    };
   }
 
   /** Where a helper lands: its folder branch (landOn), else the project's main branch (build plan 2.4, MF 7). */
@@ -1243,7 +1240,7 @@ export class Swarm {
         key: wsl.key,
         id: h.id,
         target,
-        parent: held[0] ?? h.parent.live,
+        parent: h.parent.live,
         title: h.title,
         held,
       }, onStage);
@@ -1257,7 +1254,7 @@ export class Swarm {
         folder: h.project,
         target,
         branch: h.worktree.branch,
-        parent: held[0] ?? h.parent.live,
+        parent: h.parent.live,
         key: `helper:${h.id}`,
         title: h.title,
         start: h.worktree.start,
@@ -1298,14 +1295,27 @@ export class Swarm {
     await this.registry.update(id, (cur) => (cur ? { ...cur, landing: { ...(cur.landing ?? newLanding('merge', 'tool', this.clock())), ...fields } } : null));
   }
 
-  /** Queue a landing (or wake one that waited for the files to be committed). A landing that runs now is left alone. */
-  async #queue(h: Helper, what: Landing['what'], by: Landing['by']): Promise<void> {
+  /** The job a landing is for: a chat helper's report count, a subagent's finish (the key of the entry with the item and `what`). */
+  #jobOf(h: Helper): number {
+    return h.kind === 'subagent' ? Math.round(h.sub?.doneAt ?? 0) : h.reports.length;
+  }
+
+  /**
+   * Queue a landing: the ONE way every trigger (a turn or subagent end, merge_helper, unlanded_work land, the page's Undo and Merge
+   * again) asks for one. Idempotent on (item, job, what) (landing_queue.ts enqueueEntry): a second trigger for the same job wakes the
+   * entry (files committed since) and, when it is explicit, marks it so; a landing that runs now is left alone. `explicit`: the main
+   * agent or the user asked for it (the only way a job that did not end naturally lands).
+   */
+  async #queue(h: Helper, what: Landing['what'], by: Landing['by'], explicit = false): Promise<void> {
+    const job = this.#jobOf(h);
     await this.registry.update(h.id, (cur) => {
       if (!cur) return null;
       const now = cur.landing;
-      if (now && now.stage !== 'queued') return cur;
-      if (now && now.what === what) return { ...cur, landing: { ...now, waitsFor: '', by } };
-      return { ...cur, landing: newLanding(what, by, this.clock()) };
+      if (now && now.stage === 'queued' && now.what === what && (now.job ?? 0) === job) {
+        return { ...cur, landing: { ...now, waitsFor: '', by, explicit: !!now.explicit || explicit, ...(explicit ? { tryAt: 0 } : {}) } };
+      }
+      const next = enqueueEntry(now, newLanding(what, by, this.clock(), job, explicit));
+      return next ? { ...cur, landing: next } : cur;
     });
   }
 
@@ -1316,20 +1326,26 @@ export class Swarm {
   async #landingStep(h: Helper, parentId: string): Promise<void> {
     const L = h.landing;
     if (!L || L.stage !== 'queued') return;
-    // waiting for the chat's turn: never posted; Activity shows "Waiting to land: <reason>" and it lands as soon as it can
-    if (L.waitsFor) {
+    const nowS = this.clock() / 1000;
+    // the deadline counts only while the entry is queued (design 2.3, R11): a job that ended naturally and was not landed in 5 minutes
+    // is not-landed. AIB goes on trying every minute (transient reasons pass); the main agent is told once per reason.
+    const judged = deadlineDue(L, nowS);
+    if (judged) await this.#notLanded(h, parentId);
+    const now = this.registry.get(h.id)?.landing;
+    if (!now || now.stage !== 'queued') return;
+    if (!judged && !retryDue(now, nowS)) return;
+    // waiting for the user's files: never posted; Activity shows "Waiting to land: <reason>" and it lands as soon as it can
+    if (now.waitsFor) {
       // the user's files may be committed by now: try again now and then, not only when the parent's turn ends (never wait forever)
-      if (h.kind === 'subagent' && L.waitsFor === 'touched-dirty' && this.clock() / 1000 - (L.retriedAt ?? L.queuedAt) > LANDING_DIRTY_RETRY_S) {
-        await this.#patchLanding(h.id, { waitsFor: '', retriedAt: this.clock() / 1000 });
-      }
-      return;
+      if (h.kind !== 'subagent' || now.waitsFor !== 'touched-dirty' || nowS - (now.retriedAt ?? now.queuedAt) <= LANDING_DIRTY_RETRY_S) return;
+      await this.#patchLanding(h.id, { waitsFor: '', retriedAt: nowS }); // the files may be committed by now: tried right away
     }
     if (h.kind === 'subagent') { // a subagent continued in a later turn runs again: it lands at its next end
       const rec = readSubagents(this.ctx.stateDir)[h.sub?.record ?? ''];
       if (rec && rec.state !== 'done' && rec.state !== 'stopped') return;
       // P3: queued as done, then the stream said it was killed (TaskStop; its SubagentStop came first): stopped, never landed by
-      // itself. A merge_helper after the stop queues it again later than the stop, and lands it.
-      if (rec && rec.state === 'stopped' && (rec.stoppedAt ?? 0) >= L.queuedAt) {
+      // itself. A merge_helper after the stop queues it again later than the stop, and lands it (explicit).
+      if (rec && rec.state === 'stopped' && (rec.stoppedAt ?? 0) >= now.queuedAt && !now.explicit) {
         await this.registry.update(h.id, (cur) => (cur ? { ...cur, landing: null, state: 'stopped', reason: rec.stoppedWhy ?? '' } : null));
         await this.#toldStopped(h.id, h.title, rec, parentId);
         return;
@@ -1337,7 +1353,7 @@ export class Swarm {
       // its turn ended but its own tests (a background run, a Monitor) still run: it lands when it is quiet, without taking the parent's lock
       const own = rec && !rec.wsl ? ownWorkReason(rec) : '';
       if (own) {
-        if (L.lastRefusal !== own) {
+        if (now.lastRefusal !== own) {
           log.info('swarm: landing of subagent %s waits: %s', h.id, own);
           await this.#patchLanding(h.id, { lastRefusal: own });
         }
@@ -1347,12 +1363,32 @@ export class Swarm {
     await this.#runLanding(h, parentId);
   }
 
+  /** The deadline passed with the entry still queued: not-landed. The root is woken once per reason; work_list has it from now on. */
+  async #notLanded(h: Helper, parentId: string): Promise<void> {
+    const L = h.landing!;
+    const why = L.lastRefusal || (L.waitsFor === 'touched-dirty' ? 'it changes files you have uncommitted' : L.waitsFor) || 'its turn to land has not come';
+    const nowS = this.clock() / 1000;
+    await this.#patchLanding(h.id, { notLandedAt: nowS, tryAt: nowS });
+    log.info('swarm: %s %s did not land within %d s (%s)', h.kind === 'subagent' ? 'subagent' : 'helper', h.id, LAND_DEADLINE_S, why);
+    await this.note(h.id, 'swarm-merge', `“${h.title}” did not land within ${LAND_DEADLINE_S / 60} minutes: ${lower(why)}. AIB keeps trying.`);
+    const fresh = this.registry.get(h.id) ?? h;
+    await this.#tellOnce(
+      fresh,
+      parentId,
+      'notlanded',
+      `notlanded:${why}`,
+      `${label(fresh)[0].toUpperCase()}${label(fresh).slice(1)} did not land within ${LAND_DEADLINE_S / 60} minutes: ${lower(why)}. AIB keeps trying every minute while the ` +
+        `reason can pass. Land it now, merge it by hand, or discard it: call ${toolRef(parentId, 'unlanded_work')} with work "${h.id}" and action land, diff or discard (discard needs a reason).`,
+    );
+    this.#recordHandoff(h.id, { id: parentId }, 'notlanded', 0, fresh); // work_list lists it (the ledger writes once)
+  }
+
   /**
    * A subagent's landing could not take the parent's lock (the chat works, has messages queued, or a subagent that works in the folder
    * runs). It stays queued and is tried at every poll; the reason is kept (Activity says "Waiting to land: <reason>", and the log has it),
    * and once it has waited LANDING_BUSY_WAKE_S the parent is woken with a plain line, again every LANDING_REMIND_S.
    */
-  async #landingBusy(h: Helper, parentId: string, why: string): Promise<void> {
+  async #landingBusy(h: Helper, _parentId: string, why: string): Promise<void> {
     const L = this.registry.get(h.id)?.landing;
     if (!L || L.stage !== 'queued') return;
     const reason = why || 'the chat is busy';
@@ -1360,9 +1396,9 @@ export class Swarm {
     const nowS = this.clock() / 1000;
     const tries = (L.tries ?? 0) + 1;
     if (L.lastRefusal !== reason || nowS - (L.triedAt ?? L.queuedAt) >= LANDING_TRY_LOG_S) {
-      log.info('swarm: landing of subagent %s waits: %s (try %d, queued %d s ago)', h.id, reason, tries, Math.round(nowS - L.queuedAt));
-      await this.#patchLanding(h.id, { lastRefusal: reason, tries, triedAt: nowS });
-    } else await this.registry.update(h.id, (cur) => (cur?.landing ? { ...cur, landing: { ...cur.landing, tries } } : cur));
+      log.info('swarm: landing of %s waits: %s (try %d, queued %d s ago)', h.id, reason, tries, Math.round(nowS - L.queuedAt));
+      await this.#patchLanding(h.id, { lastRefusal: reason, tries, triedAt: nowS, tryAt: nowS });
+    } else await this.registry.update(h.id, (cur) => (cur?.landing ? { ...cur, landing: { ...cur.landing, tries, tryAt: nowS } } : cur));
     // never posted to the chat (owner 2026-11-24): the main agent has nothing to do; Activity shows "Waiting to land: <reason>"
   }
 
@@ -1373,30 +1409,51 @@ export class Swarm {
     await this.#wakeParent(h, parentId, kind, text);
   }
 
-  /** Hold the parent's lock, land, let go, then tell the parent. null when the parent was not idle (it stays queued). */
+  /** The folder a landing changes: where the item lands (a subagent's parent folder, a helper's project). */
+  #targetFolder(h: Helper): string {
+    return h.sub?.folder || h.project;
+  }
+
+  /**
+   * One landing, from the queue: take the target (one landing per folder, Windows and WSL alike), lock every open chat that works in it
+   * and the item's own chat (R6; each chat's own gate, landing_gate.ts, decides), land, let go, then tell the root. null when the
+   * gate said wait (the entry stays queued, the reason is kept). A parent that is closed does not hold it back (design 3.2): a target
+   * with no open chat lands, and the outcome reaches the root when it opens.
+   */
   async #runLanding(h: Helper, parentId: string): Promise<Json | null> {
     const L = h.landing!;
     const lockId = newLockId();
-    // a builder's work lands while the parent's turn runs; only an open edit or shell call, or a background shell, holds it back
-    const builder = L.what === 'merge' && folderParent(h);
-    // one landing at a time per project folder (Windows or WSL: the key is the folder or its WSL reference)
-    const folderKey = builder ? this.#folderKey(h.sub?.folder || h.project) : '';
-    if (folderKey && this.#folderLanding.has(folderKey)) {
-      await this.#landingBusy(h, parentId, 'another builder is landing in this folder').catch((e) => log.exception(e, 'Telling a waiting landing failed'));
+    const folder = this.#targetFolder(h);
+    const who = `swarm:${h.id}`;
+    // a landing of this target that was cut off (its journal is not finished) goes first: recovery before any other landing there
+    const key = this.#folderKey(folder);
+    const recovering = this.registry.all().find((o) => o.id !== h.id && o.landing && o.landing.stage !== 'queued' && !this.#working.has(o.id) && this.#folderKey(this.#targetFolder(o)) === key);
+    if (recovering) {
+      await this.#landingBusy(h, parentId, 'a landing in this folder is being finished after a restart').catch((e) => log.exception(e, 'Telling a waiting landing failed'));
       return null;
     }
-    const got = await lockChats(this.#mergeAib(), [parentId], h.title, `swarm:${h.id}`, lockId, builder);
+    const holder = targetLocks.acquire(folder, who);
+    if (holder) {
+      await this.#landingBusy(h, parentId, 'another landing is running in this folder').catch((e) => log.exception(e, 'Telling a waiting landing failed'));
+      return null;
+    }
+    const ids = [...new Set([
+      ...(parentId ? [parentId] : []),
+      ...(await folderChats(this.ctx.host, folder)).map((c) => c.id),
+      ...(h.kind !== 'subagent' && h.chat.live ? [h.chat.live] : []), // its own chat too: a message waits for the landing
+    ])];
+    const got = await lockChats(this.#mergeAib(), ids, h.title, who, lockId);
     if (!got.held) {
-      if (L.what === 'merge' && builder) await this.#landingBusy(h, parentId, got.busy[1]).catch((e) => log.exception(e, 'Telling a waiting landing failed'));
+      targetLocks.release(folder, who);
+      await this.#landingBusy(h, parentId, got.busy[1]).catch((e) => log.exception(e, 'Telling a waiting landing failed'));
       return null;
     }
-    if (folderKey) this.#folderLanding.add(folderKey);
     this.#working.add(h.id);
     let out: Json;
     try {
       await this.#patchLanding(h.id, { stage: 'landing', lockId });
       try {
-        out = L.what === 'merge' ? await this.#landMerge(h, [parentId]) : await this.#applyUndo(h, L.what, [parentId]);
+        out = L.what === 'merge' ? await this.#landMerge(h, ids) : await this.#applyUndo(h, L.what, ids);
       } catch (error) {
         log.exception(error, 'Landing helper %s failed', h.id);
         out = { state: 'refused', code: 'failed', message: error instanceof Error ? error.message : String(error) };
@@ -1404,7 +1461,7 @@ export class Swarm {
     } finally {
       await got.held.release();
       this.#working.delete(h.id);
-      if (folderKey) this.#folderLanding.delete(folderKey);
+      targetLocks.release(folder, who);
     }
     await this.#afterLanding(h.id, L.what, out, parentId);
     await this.#cleanup(h.id);
@@ -1424,9 +1481,11 @@ export class Swarm {
     if (state === 'merged' || state === 'undone') {
       await clear();
       if (what === 'merge') { // told through the steer lane, in one line with the other builders that landed (#landedTell)
+        if (!folderParent(h)) return; // a copy parent's helper landed in the project, not in the parent's own copy: the merge line is the news
         this.#landedTell(h, parentId, `helper ${name}`, files, s(out.target) || h.worktree.landOn || 'the folder branch');
         return;
       }
+      if (!folderParent(h)) return; // a copy parent's own folder did not change
       const did = what === 'undo' ? `the merge of helper ${name} was undone` : `helper ${name} was merged again`;
       await context(`While you were idle, ${did} in this folder (files: ${shown(files) || 'none'}). Re-read those files before editing them.`);
       return;
@@ -1474,6 +1533,15 @@ export class Swarm {
     const L = h.landing!;
     this.#working.add(h.id);
     try {
+      // design 3.4: the distro went away mid-landing. The entry stays `landing` (never retried in the middle); when the distro is back its
+      // journal is recovered first, in the distro, before any other landing to that target.
+      if (this.#wslOf(h) && !(await this.#facts(h, { landed: L.landed, tipBefore: L.tipBefore }))) {
+        if (!L.wslLost) {
+          log.info('swarm: WSL went away during the landing of %s; its journal is recovered when the distro is back', h.id);
+          await this.#patchLanding(h.id, { wslLost: true, lastRefusal: 'WSL went away mid-landing' });
+        }
+        return;
+      }
       if (L.lockId && parentLive) await this.ctx.host.liveCall('landing-release', { id: parentLive, lock: L.lockId }).catch(() => {});
       if (L.stashSha && L.stashFolder) await this.#putBackStash(h, L);
       const target = await this.#target(h).catch(() => '');
@@ -1567,18 +1635,11 @@ export class Swarm {
    * the project folder (2.3).
    */
   async #pageAction(h: Helper, what: 'undo' | 'again'): Promise<Reply> {
-    let out: Json;
-    if (folderParent(h)) {
-      if (!h.parent.live) return [409, { error: 'Open the main chat first' }];
-      await this.#queue(h, what, 'page');
-      const fresh = this.registry.get(h.id)!;
-      if (fresh.landing?.stage !== 'queued' || fresh.landing.what !== what) return [409, { error: 'Another landing of this helper runs now' }];
-      const ran = await this.#runLanding(fresh, h.parent.live);
-      if (!ran) return [200, { state: 'queued', message: 'Waits for this chat to pause' }];
-      out = ran;
-    } else {
-      out = await this.#applyUndo(h, what, []);
-    }
+    await this.#queue(h, what, 'page', true);
+    const fresh = this.registry.get(h.id)!;
+    if (fresh.landing?.stage !== 'queued' || fresh.landing.what !== what) return [409, { error: 'Another landing of this helper runs now' }];
+    const out = await this.#runLanding(fresh, fresh.parent.live);
+    if (!out) return [200, { state: 'queued', message: 'Waits for this chat to pause' }];
     const state = s(out.state);
     if (state === 'refused') return [409, { error: s(out.message), code: s(out.code) }];
     return [200, out];
@@ -1670,7 +1731,7 @@ export class Swarm {
    * parent is idle, under its landing lock), a stopped one only told (never landed by itself). Runs at every poll, so at start too,
    * and it is idempotent. A landing refused for touched-dirty files is tried again at the parent's next turn end (design 3.5).
    */
-  async #reconcileSubagents(subs: SubagentRecord[], chats: Json[], byLasting: Map<string, Json>): Promise<void> {
+  async #reconcileSubagents(subs: SubagentRecord[], chats: Json[], byLasting: Map<string, Json>, takingOver = false): Promise<void> {
     this.#landedBudget = 6;
     for (const rec of subs) {
       const gone = this.registry.get(rec.id);
@@ -1678,7 +1739,10 @@ export class Swarm {
         await this.#release(gone);
         continue;
       }
-      const parent = chats.find((c) => c.id === rec.chat) ?? (rec.lasting ? byLasting.get(rec.lasting) : undefined);
+      let parent = chats.find((c) => c.id === rec.chat) ?? (rec.lasting ? byLasting.get(rec.lasting) : undefined);
+      // design 3.2: a closed parent never holds a landing back (a target with no open chat lands; the root hears of it when it opens).
+      // Not while AIB takes chats over from the keeper: such a chat is not listed yet but may be working.
+      if (!parent && !takingOver && rec.state === 'done' && !rec.userHook) parent = { id: '', attention: {} };
       if (!parent) { // its chat is not open here: it waits (keeper-held chats are listed once taken over); one with no changes goes
         await this.#dropEmptyOrphan(rec).catch((error) => log.exception(error, 'Removing empty subagent %s failed', rec.id));
         const own = this.registry.get(rec.id);
@@ -1783,7 +1847,7 @@ export class Swarm {
     log.info('swarm: subagent %s finished again after being resumed; landing its new work', h.id);
     await this.registry.update(h.id, (cur) =>
       cur
-        ? { ...cur, state: 'done', reason: '', landing: newLanding('merge', 'tool', this.clock()), merge: null, sub: { ...cur.sub!, doneAt: rec.doneAt, kept: [], empty: false, landScratch: false } }
+        ? { ...cur, state: 'done', reason: '', landing: newLanding('merge', 'tool', this.clock(), Math.round(rec.doneAt ?? 0)), merge: null, sub: { ...cur.sub!, doneAt: rec.doneAt, kept: [], empty: false, landScratch: false } }
         : null
     );
     return true;
@@ -1827,7 +1891,7 @@ export class Swarm {
       notes: [],
     };
     const adoptable = !userHook || (rec.adopted?.verified === true && rec.acpSeen === true && (!rec.acpAgentId || rec.acpAgentId === rec.agentId));
-    if (rec.state === 'done' && adoptable && branch && start && path) fresh.landing = newLanding('merge', 'tool', this.clock());
+    if (rec.state === 'done' && adoptable && branch && start && path) fresh.landing = newLanding('merge', 'tool', this.clock(), Math.round(rec.doneAt ?? 0));
     let made = false;
     await this.registry.update(rec.id, (cur) => {
       if (cur) return cur;
@@ -1856,7 +1920,7 @@ export class Swarm {
     await this.#wakeParent(fresh, s(parent.id), 'nobranch', `Subagent “${title}” did not land: this folder isn't on a branch. Its work is kept in ${path}.`);
   }
 
-  /** A stopped subagent: the chat's line. The main agent is woken by #handOff (one plain line, with the tool to land, merge or discard it). */
+  /** A stopped subagent: the chat's line. The main agent is woken by #judge (one plain line, with the tool to land, merge or discard it). */
   async #toldStopped(id: string, title: string, rec: SubagentRecord, _parentId: string): Promise<void> {
     await this.note(id, 'swarm-stop', `Subagent “${title}” was stopped before it finished (${rec.stoppedWhy || 'stopped'}). AIB didn't land its work.`);
   }
@@ -1875,7 +1939,7 @@ export class Swarm {
       folder: h.sub!.folder,
       target: h.worktree.landOn!,
       branch: h.worktree.branch,
-      parent: held[0] ?? h.parent.live,
+      parent: h.parent.live,
       key: `subagent:${h.id}`,
       title: h.title,
       start: h.worktree.start,
@@ -1931,7 +1995,7 @@ export class Swarm {
       : 'AIB tries again when your next turn ends.';
     const kept = Array.isArray(out.kept) ? out.kept.map(String) : [];
     if (state === 'scratch') {
-      // only scratch pages/notes (scratchFiles): nothing lands, its worktree stays with them. This is unlanded work: #handOff tells the
+      // only scratch pages/notes (scratchFiles): nothing lands, its worktree stays with them. This is unlanded work: #judge tells the
       // main agent ONE line (with the unlanded_work tool). Only git-ignored leftovers would not be (they never reach this branch).
       const left = files;
       await this.registry.update(h.id, (cur) =>
@@ -2084,7 +2148,14 @@ export class Swarm {
    * (the chat is closed) the text is held as a next-prompt line instead, so it is never lost.
    */
   async #wakeParent(h: Pick<Helper, 'id'>, parentId: string, kind: string, text: string): Promise<boolean> {
-    const state = obj(await this.ctx.host.liveState(parentId, 0).catch(() => null));
+    let state = obj(await this.ctx.host.liveState(parentId, 0).catch(() => null));
+    if (!state.id || state.closed) {
+      const root = await this.#rootChat(h.id);
+      if (root && root !== parentId) {
+        parentId = root;
+        state = obj(await this.ctx.host.liveState(root, 0).catch(() => null));
+      }
+    }
     const how = obj(state.queue).paused ? 'queued' : 'steer';
     const [code] = await this.ctx.host.liveCall(how === 'queued' ? 'queue' : 'steer', {
       id: parentId,
@@ -2093,9 +2164,19 @@ export class Swarm {
     }).catch(() => [500] as [number]);
     let told = code === 200;
     if (!told) told = (await this.ctx.host.liveCall('prompt-context', { id: parentId, line: text }).catch(() => [500, null]))[0] === 200;
-    // a landing that failed is handed over by this very line: #handOff never says it again (one wake per piece of work)
+    // a landing that failed is handed over by this very line: #judge never says it again (one wake per piece of work)
     if (told && HANDED_KINDS.has(kind) && state.id) this.#recordHandoff(h.id, state, kind, 0, h);
     return told;
+  }
+
+  /** The chat that gets the news of work whose own parent chat is closed: the project's most recent main chat (design I13), '' when none is open. */
+  async #rootChat(id: string): Promise<string> {
+    const w = this.#workOf(id);
+    if (!w) return '';
+    const listing = obj(await this.ctx.host.liveList());
+    const chats = (Array.isArray(listing.connections) ? listing.connections : []).map(obj).filter((c) => !c.closed);
+    const byLasting = new Map(chats.filter((c) => lasting(c)).map((c) => [lasting(c), c]));
+    return s(this.#handTo(w, chats, byLasting)?.chat.id);
   }
 
   /** The ledger entry of work handed to `chat` (live state): written once, never replaced. */
@@ -2135,6 +2216,8 @@ export class Swarm {
   handoffOrphanS = HANDOFF_ORPHAN_S;
   #seenWork = new Set<string>();
   #workCheckedAt = new Map<string, number>();
+  /** When each piece of unlanded work was last compared with its target by content (the hand-landed check: once a minute). */
+  #landedCheckedAt = new Map<string, number>();
   /** Per piece of work whose check keeps failing: how often in a row, and the last message (said once, not every poll). */
   #workFailed = new Map<string, { n: number; text: string }>();
 
@@ -2205,13 +2288,9 @@ export class Swarm {
       let why = '';
       if (h) {
         if (this.#working.has(h.id)) continue;
-        // landing now, or waiting for its turn: its own rules, for LANDING_STUCK_S. A done subagent whose landing has waited longer
-        // (the lead chat busy for an hour, a refusal that repeats) is handed to the main agent like any other unlanded work
-        // (2026-11-27: "Fix AIB CPU load" waited unseen, the lead merged it by hand).
-        if (h.landing) {
-          if (h.landing.stage !== 'queued' || rec.state !== 'done' || this.clock() / 1000 - Math.max(h.landing.queuedAt, w.endedAt) < LANDING_STUCK_S) continue;
-          why = 'waiting';
-        } else if (h.state === 'stopped') why = 'stopped';
+        // landing now, or waiting for its turn: the queue's own rules (the 5-minute deadline: #notLanded)
+        if (h.landing) continue;
+        if (h.state === 'stopped') why = 'stopped';
         else if (h.state === 'done') why = 'done'; // ended and never queued (nothing else would ever take it up)
         else if (h.state === 'failed') why = h.sub?.kept?.length ? 'kept' : 'failed';
         // a landed one (state merged) is never handed over, even with scratch files kept in its worktree (test logs): its work is in main
@@ -2267,7 +2346,7 @@ export class Swarm {
     return await workStatus(this.#spec(w));
   }
 
-  async #handOff(chats: Json[], byLasting: Map<string, Json>): Promise<void> {
+  async #judge(chats: Json[], byLasting: Map<string, Json>): Promise<void> {
     const dir = this.ctx.stateDir;
     const now = this.clock() / 1000;
     // forget what is gone (landed, discarded long ago): the ledger keeps a discard for 30 days
@@ -2276,28 +2355,53 @@ export class Swarm {
     if (stale.length) updateHandoffs(dir, (items) => { for (const id of stale) delete items[id]; });
     const told = readHandoffs(dir);
     let budget = 6;
-    // work the main agent merged by hand (its files are in main as the copy holds them): the copy goes like any landed one's
+    // work the main agent merged by hand (its files are in the target as the copy holds them) is landed (by hand) within 2 minutes (I12):
+    // every piece of work that ended unlanded is looked at once a minute. A finished subagent's copy goes; an OPEN helper chat keeps its
+    // copy, and its next job starts from the target's tip (R5).
+    const looked = new Map<string, Work>();
     for (const t of Object.values(told)) {
-      if (t.discarded || budget <= 0) continue;
-      const w = this.#workOf(t.id);
-      if (!w?.h || w.h.landing || w.h.state === 'merged' || this.#working.has(t.id) || now - (this.#workCheckedAt.get(t.id) ?? 0) < 60) continue;
-      if (w.kind === 'helper' && (RUNNING_STATES.has(w.h.state) || w.h.merge)) continue; // a helper still at work, or merged and undone by Undo
+      const w = t.discarded ? null : this.#workOf(t.id);
+      if (w) looked.set(t.id, w);
+    }
+    // a finished copy nothing queued is its parent's decision for the first LAND_DEADLINE_S; after that it is looked at like the rest
+    for (const c of this.#candidates()) if ((c.why !== 'done' && c.why !== 'orphan') || now - c.w.endedAt >= LAND_DEADLINE_S) looked.set(c.w.id, c.w);
+    for (const h of this.registry.all()) {
+      const w = h.landing?.notLandedAt ? this.#workOf(h.id) : null;
+      if (w) looked.set(h.id, w);
+    }
+    for (const w of looked.values()) {
+      if (budget <= 0) break;
+      const hh = w.h;
+      if (!hh || hh.state === 'merged' || this.#working.has(w.id) || now - (this.#landedCheckedAt.get(w.id) ?? 0) < 60 || now - (this.#workCheckedAt.get(w.id) ?? 0) < 60) continue;
+      if (hh.landing && hh.landing.stage !== 'queued') continue; // a landing runs or is being finished: the journal decides
+      if (w.kind === 'helper' && (RUNNING_STATES.has(hh.state) || hh.merge)) continue; // a helper still at work, or merged and undone by Undo
       budget--;
-      this.#workCheckedAt.set(t.id, now);
+      this.#landedCheckedAt.set(w.id, now);
       try {
         const status = await this.#workStatus(w);
-        this.#workFailed.delete(t.id);
+        this.#workFailed.delete(w.id);
         if (!status?.landed) continue;
-        log.info('swarm: %s %s was merged by hand; removing its worktree', w.kind, t.id);
+        log.info('swarm: %s %s was merged by hand', w.kind, w.id);
         if (w.kind === 'helper') {
+          if (await this.#chatOpen(hh)) { // its chat is open: it keeps its copy; its next job starts from the target's tip
+            const target = await this.#target(hh).catch(() => '');
+            const tip = target && !w.wsl ? await merge.rev(hh.project, `refs/heads/${target}`).catch(() => '') : '';
+            await this.registry.update(w.id, (cur) =>
+              cur
+                ? { ...cur, landing: null, state: 'merged', reason: 'merged by hand', merge: null, worktree: { ...cur.worktree, ...(tip ? { start: tip } : {}) } }
+                : null
+            );
+            await this.note(w.id, 'swarm-merge', `“${hh.title}” was merged by hand: its changes are in ${target || 'the target'}. Its chat keeps its working copy.`);
+            continue;
+          }
           await this.#keepAndRelease(w); // the branch stays (studio/discarded/...), the folder goes through the safe path
-          await this.registry.update(t.id, (cur) => (cur ? { ...cur, landing: null, state: 'merged', reason: 'merged by hand', cleanedAt: now } : null));
+          await this.registry.update(w.id, (cur) => (cur ? { ...cur, landing: null, state: 'merged', reason: 'merged by hand', cleanedAt: now } : null));
           continue;
         }
-        await this.registry.update(t.id, (cur) => (cur ? { ...cur, landing: null, state: 'merged', sub: { ...cur.sub!, empty: true, files: 0, kept: [] } } : null));
-        await this.#release(w.h);
+        await this.registry.update(w.id, (cur) => (cur ? { ...cur, landing: null, state: 'merged', sub: { ...cur.sub!, empty: true, files: 0, kept: [] } } : null));
+        await this.#release(hh);
       } catch (error) {
-        this.#workFailure(t.id, now, error, `Checking whether ${w.kind} ${t.id} was merged by hand failed`);
+        this.#workFailure(w.id, now, error, `Checking whether ${w.kind} ${w.id} was merged by hand failed`);
       }
     }
     for (const { w, why: found, orphanOf } of this.#candidates()) {
@@ -2305,8 +2409,7 @@ export class Swarm {
       const to = this.#handTo(w, chats, byLasting);
       if (!to) continue; // no chat of the project is open: it waits
       const why = found === 'orphan' && w.kind === 'helper' && to.own ? 'done' : found; // a done helper whose starting chat is open: finished, not landed
-      // its chat is open: the landing queue takes it up, for LANDING_STUCK_S
-      if (orphanOf && to.own && now - w.endedAt < LANDING_STUCK_S) continue; // subagents and helpers alike: 15 min first
+      if (orphanOf && to.own && now - w.endedAt < LAND_DEADLINE_S) continue; // a done helper nothing queued: its parent decides for 5 minutes
       if (!to.own && now - w.endedAt < this.handoffOrphanS) continue; // its chat is closed: it may come back first
       if (!this.#seenWork.has(w.id)) {
         this.#seenWork.add(w.id);
@@ -2364,7 +2467,7 @@ export class Swarm {
       const items: Json[] = Object.values(told).map((t) => ({ t, w: this.#workOf(t.id) })).filter((x) => x.w && !x.t.discarded && here(x.w!))
         .map(({ t }) => ({ work: t.id, title: t.title, why: t.why, files: t.files }));
       for (const h of this.registry.all()) { // a landing still queued is listed too, with what it waits for
-        if (h.kind !== 'subagent' || !h.landing || h.landing.stage !== 'queued' || told[h.id]) continue;
+        if (!h.landing || h.landing.stage !== 'queued' || told[h.id]) continue;
         const w = this.#workOf(h.id);
         if (!w || !here(w)) continue;
         items.push({ work: h.id, title: h.title, why: 'queued', files: h.sub?.files ?? 0, waiting: h.landing.lastRefusal || h.landing.waitsFor || 'its turn', tries: h.landing.tries } as never);
@@ -2695,7 +2798,7 @@ export class Swarm {
     const loop = async () => {
       if (!this.#watching) return;
       await this.poll();
-      await this.copyMerges.poll(); // an Own-copy chat's merge that waits for the folder chats (worktrees/merge_queue.ts)
+      await this.copyMerges.poll(); // an Own-copy chat's merge that waits for the folder chats (worktrees/landing_queue.ts)
       if (this.#watching) this.#timer = setTimeout(loop, POLL_MS);
     };
     this.#timer = setTimeout(loop, 0);
@@ -2747,7 +2850,7 @@ export class Swarm {
     await this.copyMerges.poll().catch(() => {});
   }
 
-  /** Every STRAY_EVERY_S: a subagent worktree (its branch may hold own commits) that no record names is taken up as a stopped record, so #handOff tells the main agent. */
+  /** Every STRAY_EVERY_S: a subagent worktree (its branch may hold own commits) that no record names is taken up as a stopped record, so #judge tells the main agent. */
   #strayAt = 0;
   async #adoptStrays(): Promise<void> {
     const now = this.clock() / 1000;
@@ -2808,20 +2911,22 @@ export class Swarm {
 
   /** Stopped helpers whose chat was seen idle since the stop (a turn after that is a restart). */
   readonly #idleSeen = new Set<string>();
-  /** Messages the main agent sent while the helper's last job was landing: delivered in order once the landing is done (messageHelper). */
-  readonly #queuedMessages = new Map<string, { caller: Json; text: string }[]>();
-
-  /** The queued messages of a helper whose landing is done: each goes the normal way (a landed helper's copy is made fresh first). */
+  /** The messages a helper's landing held (kept in its record, so a restart loses none): each goes the normal way once the landing is done. */
   async #deliverQueued(h: Helper): Promise<void> {
-    const queued = this.#queuedMessages.get(h.id);
-    if (!queued?.length || h.landing || this.#working.has(h.id)) return;
-    this.#queuedMessages.delete(h.id);
+    const queued = h.waitingMessages ?? [];
+    if (!queued.length || h.landing || this.#working.has(h.id)) return;
+    await this.registry.update(h.id, (cur) => {
+      if (!cur) return null;
+      const next = { ...cur };
+      delete next.waitingMessages;
+      return next;
+    });
     for (const [i, m] of queued.entries()) {
       try {
-        await this.messageHelper(m.caller, h.id, m.text);
+        await this.#deliverMessage(this.registry.get(h.id) ?? h, m.text);
       } catch (error) {
-        if (error instanceof Refusal && error.code === 'busy' || (error instanceof Refusal && this.registry.get(h.id)?.landing)) {
-          this.#queuedMessages.set(h.id, queued.slice(i)); // landing again: the rest waits
+        if (this.registry.get(h.id)?.landing || (error instanceof Refusal && error.code === 'busy')) { // landing again: the rest waits
+          await this.registry.update(h.id, (cur) => (cur ? { ...cur, waitingMessages: [...queued.slice(i), ...(cur.waitingMessages ?? [])] } : null));
           return;
         }
         const why = error instanceof Refusal ? error.message : String(error);
@@ -2843,8 +2948,8 @@ export class Swarm {
     if (listing.instanceId === 'host-unavailable') return;
     const chats = (Array.isArray(listing.connections) ? listing.connections : []).map(obj).filter((c) => !c.closed);
     const byLasting = new Map(chats.filter((c) => lasting(c)).map((c) => [lasting(c), c]));
-    if (subs.length) await this.#reconcileSubagents(subs, chats, byLasting);
-    if (!listing.takingOver) await this.#handOff(chats, byLasting);
+    if (subs.length) await this.#reconcileSubagents(subs, chats, byLasting, !!listing.takingOver);
+    if (!listing.takingOver) await this.#judge(chats, byLasting);
     await this.#sweep(chats);
     if (!listing.takingOver) await this.#endFinished(chats, byLasting);
     const helpers = this.registry.all().filter(pending);
@@ -2868,11 +2973,11 @@ export class Swarm {
         await this.#recover(h, parentLive);
         h = this.registry.get(h.id) ?? h;
       }
-      if (parent && h.landing && !this.#working.has(h.id)) {
+      if (h.landing && !this.#working.has(h.id) && !listing.takingOver) {
         await this.#landingStep(h, parentLive);
         h = this.registry.get(h.id) ?? h;
       }
-      if (this.#queuedMessages.has(h.id) && !h.landing && !this.#working.has(h.id)) {
+      if (h.waitingMessages?.length && !h.landing && !this.#working.has(h.id)) {
         await this.#deliverQueued(h);
         h = this.registry.get(h.id) ?? h;
       }
@@ -2903,7 +3008,7 @@ export class Swarm {
       const fresh = this.registry.get(h.id);
       if (fresh && parent) await this.#deliverReports(fresh, parent);
       // a helper that finished with changes lands by itself, like a subagent (owner 2026-11-25); merge_helper still works
-      if (fresh && parent && changed && this.#autoLands(fresh)) {
+      if (fresh && changed && this.#autoLands(fresh) && !listing.takingOver) {
         await this.#queue(fresh, 'merge', 'tool');
         const queued = this.registry.get(fresh.id);
         if (queued?.landing) await this.#landingStep(queued, parentLive);
@@ -2968,6 +3073,9 @@ export class Swarm {
       }
     }
     const done = !h.reports.length || h.state !== 'merged';
+    // design 2.2 (R2): only a turn the agent reported as finished lands by itself. A cancelled or failed turn keeps its work: stopped, told once
+    const how = s(obj(chat.attention).endedHow) || 'natural';
+    const natural = how === 'natural';
     // the turn ended on a question: the helper's reply asks the person something (the chat's own `asks` fact, as the notification reads it)
     const asks = done && !!s(obj(chat.attention).asksAt);
     const text = wrapReport({
@@ -2975,7 +3083,7 @@ export class Swarm {
       title: h.title,
       providerName: chatName(h),
       model: h.chat.model,
-      state: asks ? 'waiting' : done ? 'done' : h.state,
+      state: asks ? 'waiting' : !natural ? 'stopped' : done ? 'done' : h.state,
       minutes: Math.max(0, Math.round((this.clock() / 1000 - h.createdAt) / 60)),
       branch: h.worktree.branch,
       commits,
@@ -2985,14 +3093,15 @@ export class Swarm {
       outside: files.filter((f) => !owned(f, h.brief.owns)),
       doneWhen: h.brief.done_when,
       reply,
-      auto: folderParent(h) && !h.brief.read_only && files.length > 0 && !asks && h.state !== 'merged',
+      auto: folderParent(h) && !h.brief.read_only && files.length > 0 && !asks && natural && h.state !== 'merged',
     });
     await this.registry.update(h.id, (cur) =>
       cur
         ? {
           ...cur,
-          state: cur.state === 'merged' ? cur.state : asks ? 'waiting' : 'done',
-          reason: cur.state === 'merged' ? cur.reason : asks ? 'ended on a question' : '',
+          state: cur.state === 'merged' ? cur.state : asks ? 'waiting' : natural ? 'done' : 'stopped',
+          reason: cur.state === 'merged' ? cur.reason : asks ? 'ended on a question' : natural ? '' : how === 'failed' ? 'its turn failed' : 'its turn was stopped',
+          ...(natural || cur.state === 'merged' || asks ? {} : { endedAt: this.clock() / 1000 }),
           turnEndedAt: ended,
           cursor: Number(state.cursor) || cur.cursor,
           reports: [...cur.reports, { n: cur.reports.length + 1, at: this.clock() / 1000, text, delivered: !!cur.fork, how: '' }],
@@ -3006,7 +3115,7 @@ export class Swarm {
       }): ${files.length} file(s) changed, +${insertions} −${deletions}, ${commits} commit(s)${asks ? ' · ended on a question, waiting for an answer' : ''}`,
       ['swarm-open'],
     );
-    return files.length > 0 && !asks;
+    return files.length > 0 && !asks && natural;
   }
 
   /**

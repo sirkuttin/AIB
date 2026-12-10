@@ -98,7 +98,7 @@ export const allowMethods = {
       label: result.label,
       flagged: result.flagged,
     });
-    this.write({ jsonrpc: '2.0', id: message.id, result: { outcome: { outcome: 'selected', optionId: allow.optionId } } });
+    this.$answerPermission(message.id, { outcome: 'selected', optionId: allow.optionId }, params);
     return true;
   },
 
@@ -270,6 +270,44 @@ export const allowMethods = {
     return isAutoApproved(ownToolAction(call, isStr(id) ? this.$tools.get(id)?.mcp : null));
   },
 
+  /**
+   * The one place a permission answer reaches the agent (the desktop, the phone and an allow rule all come here). While a landing holds
+   * this chat's folder (design 3.3, R9, I5b), the answer to an edit or shell request is kept and delivered when the landing lets go
+   * (landingRelease: seconds), so the call starts only after the landing. Read-only calls and a cancel are never held.
+   */
+  $answerPermission(this: Connection, rpcId: unknown, outcome: Json, params: unknown): void {
+    if (this.landing && outcome.outcome === 'selected' && this.$editsOrRuns(params)) {
+      this.$heldAnswers.push({ rpcId, outcome });
+      log.info('chat %s: an answer to an edit or command request is held until the landing of “%s” ends', this.id, this.landing.title);
+      return;
+    }
+    this.write({ jsonrpc: '2.0', id: rpcId, result: { outcome } });
+  },
+
+  /** True when a permission request is for a call that changes files or runs a command (an unknown request counts: it is held). */
+  $editsOrRuns(this: Connection, params: unknown): boolean {
+    const call = isDict(params) ? get(params, 'toolCall') : null;
+    if (!isDict(call)) return true;
+    const id = get(call, 'toolCallId');
+    const seen = isStr(id) ? this.$tools.get(id) : undefined;
+    if (seen?.edit || seen?.shell) return true;
+    const kind = get(call, 'kind');
+    if (isStr(kind)) return !['read', 'search', 'fetch', 'think'].includes(kind);
+    return true;
+  },
+
+  /** Deliver the answers a landing held (landingRelease). */
+  $flushHeldAnswers(this: Connection): void {
+    const held = this.$heldAnswers.splice(0);
+    for (const { rpcId, outcome } of held) {
+      try {
+        this.write({ jsonrpc: '2.0', id: rpcId, result: { outcome } });
+      } catch (error) {
+        log.exception(error, 'Delivering a held answer failed');
+      }
+    }
+  },
+
   permission(this: Connection, key: unknown, option: unknown): void {
     this.$refuseReadOnly();
     const pending = isStr(key) ? this.permissions.get(key) : undefined;
@@ -282,7 +320,7 @@ export const allowMethods = {
       throw new ValueError('Unknown approval option');
     }
     const outcome = option === null || option === undefined ? { outcome: 'cancelled' } : { outcome: 'selected', optionId: option };
-    this.write({ jsonrpc: '2.0', id: pending.rpcId, result: { outcome } });
+    this.$answerPermission(pending.rpcId, outcome, pending.params);
     this.permissions.delete(key as string);
     this.$cardsChanged();
     // A background helper of Claude Code asks between turns: once answered, a message queued meanwhile can go.

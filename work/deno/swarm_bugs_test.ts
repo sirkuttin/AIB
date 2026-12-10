@@ -379,7 +379,7 @@ Deno.test({
     const c = await box.helperWithWork('test/login/c3.test.txt', 'three\n', { ...BRIEF, title: 'Third', owns: ['test/third/**'] });
 
     // A is merged while its chat is open: the chat is still there, so nothing is removed yet
-    assertEquals(((await box.swarm.tool(a.main.id, 'merge_helper', { helper: a.id }))[1] as Json).state, 'merged');
+    { const r = await box.swarm.tool(a.main.id, 'merge_helper', { helper: a.id }); assertEquals((r[1] as Json).state, 'merged', JSON.stringify(r)); }
     assert(exists(a.h.worktree.path), 'a merged helper whose chat is open keeps its copy');
     // B stays unmerged; its chat is closed: its copy and branch stay (unmerged work)
     await box.aib.liveCall('disconnect', { id: b.helper.id });

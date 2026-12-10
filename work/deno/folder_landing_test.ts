@@ -26,7 +26,7 @@ import { Swarm } from '../../app/server/swarm/service.ts';
 import { setSwarmEnabled } from '../../app/server/swarm/settings.ts';
 import { pathOf } from '../../app/server/state/paths.ts';
 import * as merge from '../../app/server/worktrees/merge.ts';
-import * as mergeQueue from '../../app/server/worktrees/merge_queue.ts';
+import * as mergeQueue from '../../app/server/worktrees/landing_queue.ts';
 import { timing as landingTiming } from '../../app/server/worktrees/landing_lock.ts';
 import * as wt from '../../app/server/worktrees/worktrees.ts';
 import '../../app/page/queue-ui.js';
@@ -133,17 +133,6 @@ async function settle(c: Connection): Promise<void> {
 async function ask(c: Connection, text: string): Promise<void> {
   await c.prompt(text);
   await settle(c);
-}
-
-/** A turn that runs until the returned function is called (the fake agent's gate: prompt). */
-async function holdTurn(box: Box, c: Connection, name: string): Promise<() => Promise<void>> {
-  const gate = pathOf(box.dir, `gate-${name}`);
-  await c.prompt(`gate:${gate}`);
-  assert(c.busy, 'the turn runs');
-  return async () => {
-    Deno.writeTextFileSync(gate, '');
-    await until(() => !c.busy, 'the held turn ended', 15);
-  };
 }
 
 /** An edit call of the main agent that stays open (a Claude-style Edit waiting for its approval): what holds a builder's landing back. */
@@ -406,11 +395,11 @@ Deno.test({
     const c = await box.connect(box.project);
     const call = (op: string, body: Json) => box.aib.liveCall(op, { id: c.id, ...body });
 
-    // refused while a turn runs
-    const release = await holdTurn(box, c, 'busy');
+    // refused while one of its edit calls is open (a turn that merely runs is no reason: design 3.2)
+    const release = await holdEdit(c);
     const refused = await call('landing-lock', { lock: 'L0', title: 'Add tests' });
     assertEquals((refused[1] as Json).ok, false);
-    assertEquals((refused[1] as Json).reason, 'a turn is running');
+    assertEquals((refused[1] as Json).reason, 'the agent is editing a file');
     await release();
     await settle(c);
 
@@ -557,11 +546,11 @@ Deno.test({
     assertEquals(box.swarm.registry.get(id)!.state, 'merged');
     write(box.project, 'mine.txt', 'my own edit\n');
 
-    const release = await holdTurn(box, main, 'busy');
+    const release = await holdEdit(main);
     const queued = await box.swarm.undo(id);
     assertEquals((queued[1] as Json).state, 'queued', JSON.stringify(queued[1]));
     await box.swarm.poll();
-    assertEquals(read(box.project, 'test/login/a.test.txt'), 'fixed\n', 'nothing changes while the turn runs');
+    assertEquals(read(box.project, 'test/login/a.test.txt'), 'fixed\n', 'nothing changes while an edit call is open');
     await release();
     await box.swarm.poll();
     assertEquals(box.swarm.registry.get(id)!.merge?.undo !== null, true, 'undone after the turn');
@@ -596,7 +585,7 @@ Deno.test({
 
     // the folder chat works: the merge refuses, nothing lands, nothing is stashed
     write(box.project, 'dirty.txt', 'the folder agent is mid-edit\n');
-    const release = await holdTurn(box, folderChat, 'busy');
+    const release = await holdEdit(folderChat);
     const tip = runGit(box.project, 'rev-parse', 'main').trim();
     let refused: merge.Refused | null = null;
     try {
@@ -634,7 +623,7 @@ Deno.test({
     runGit(copyChat.cwd, 'add', '--', 'feature.txt');
     runGit(copyChat.cwd, 'commit', '-q', '-m', 'copy work');
     write(box.project, 'dirty.txt', 'the folder agent is mid-edit\n');
-    const release = await holdTurn(box, folderChat, 'busy');
+    const release = await holdEdit(folderChat);
     const tip = runGit(box.project, 'rev-parse', 'main').trim();
 
     // the tool: queued, with the line; nothing lands, nothing is stashed; the Merge status says it waits; calling again says the same

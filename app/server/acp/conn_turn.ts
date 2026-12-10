@@ -433,6 +433,7 @@ export const turnMethods = {
       }
       this.$clearSettle();
       this.turnEndedAt = this.$now();
+      this.$turnEndedHow = isDict(result) && result.stopReason === 'cancelled' ? 'stopped' : 'natural';
       if (!(isDict(result) && result.stopReason === 'cancelled')) this.$noteAsks();
       this.$backgroundOpenTools(seq);
       if (!(isDict(result) && result.stopReason === 'cancelled')) this.$steerUnread();

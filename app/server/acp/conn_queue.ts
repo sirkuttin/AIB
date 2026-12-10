@@ -5,15 +5,14 @@
 import { MAX_ITEMS, MAX_SCHEDULED, type QueueItem, type SavedItem } from './msgqueue.ts';
 import { PromptStateUnknown } from './rpc_errors.ts';
 import { clip, isDict, isStr, pyTruthy, ValueError } from '../core/py.ts';
-import { log, scheduleStamp, type Json, errorText } from './conn_util.ts';
+import { errorText, get, log, scheduleStamp, type Json } from './conn_util.ts';
 import { type Receipt } from './conn_types.ts';
 import { PROMPT_UNKNOWN } from './conn_steer.ts';
 import type { Connection } from './connection.ts';
 import { SCHEDULE_LATE_MS } from './conn_limits.ts';
+import { autoApproves, BG_SHELL_MAX_S, type ChatFacts, chatReason } from '../worktrees/landing_gate.ts';
+import { hasSubagentHooks, subagentControlOf } from '../agents/agent_table.ts';
 
-/** A background command whose processes cannot be listed holds a builder's landing this long; one that is listed, this long. */
-export const BG_UNKNOWN_LANDING_S = 600;
-export const BG_RUNNING_LANDING_S = 3600;
 
 export const queueMethods = {
   // ---- queued messages: written while the agent works, sent one per turn when it ends ---------------------
@@ -56,62 +55,72 @@ export const queueMethods = {
   },
 
   /**
-   * The gate of a builder's landing (a subagent or a helper that finished): '' when its work may land now, even while this chat's turn
-   * runs (owner 2026-11-25: it lands soon after the builder ends, and the agent is told through the steer lane). Only what could
-   * clash with the files changing under the agent counts: one of its own edit or shell calls still open (the same for every provider:
-   * ACP tool calls), or a background shell of this chat that may be reading the folder (a test run, a build). A turn that merely runs,
-   * messages waiting, and other subagents at work never hold it back.
+   * What the landing gate (worktrees/landing_gate.ts) needs to know about this chat: an open edit or shell call, the background shells
+   * the OS still lists (a marker nothing can list is not a fact: it never holds), and what its agent can and cannot be held to.
    */
-  builderLandingReason(this: Connection): string {
-    if (this.closed || !this.ready) return 'the chat is not open';
+  landingFacts(this: Connection): ChatFacts {
+    const closed = this.closed || !this.ready;
+    let openCall: ChatFacts['openCall'] = '';
     if (this.busy) {
       for (const [id, seen] of this.$tools) {
         if (!seen.main || seen.parent || seen.turn !== this.promptSeq || this.$bgTools.has(id)) continue;
         if (seen.status === 'completed' || seen.status === 'failed') continue;
-        if (seen.edit) return 'the agent is editing a file';
-        if (seen.shell) return 'the agent is running a command';
+        if (seen.edit) { openCall = 'edit'; break; }
+        if (seen.shell) openCall = 'shell';
       }
     }
-    return this.$landingBackgroundReason();
+    return {
+      closed,
+      busy: this.busy,
+      openCall,
+      listedShellAges: closed ? [] : this.$listedShellAges(),
+      subagentsNone: subagentControlOf(this.provider) === 'none',
+      holdPath: hasSubagentHooks(this.provider),
+      autoApprove: autoApproves(get(this.$modes(), 'currentModeId')),
+    };
+  },
+
+  /** '' when this chat does not hold a landing back (the one gate: landing_gate.ts chatReason), else why. */
+  landingReason(this: Connection): string {
+    return chatReason(this.landingFacts());
   },
 
   /**
-   * Does a background command of this chat hold a builder's landing back? Only one that is really there: a shell whose processes the OS
-   * still lists. A marker nothing can confirm (processes that could not be listed, or one older than the limits below: a dev server or
-   * demo left running) never blocks forever (2026-12-08: a queued landing waited for hours behind a marker, with the chat idle). A
-   * background subagent is not a process of this chat's folder work and never counts (owner 2026-11-24). Each expiry is logged once.
+   * The ages (seconds) of this chat's background shells whose processes the OS still lists. A shell nothing can confirm (its processes
+   * could not be listed) is left out: it never blocks (2026-12-08: a queued landing waited for hours behind a marker, with the chat
+   * idle). A listed one older than BG_SHELL_MAX_S is dropped (a dev server or demo left running); each drop is logged once. A
+   * background subagent is not a process of this chat's folder work and never counts (owner 2026-11-24).
    */
-  $landingBackgroundReason(this: Connection): string {
+  $listedShellAges(this: Connection): number[] {
     this.backgroundShellsRunning(); // drops shells whose processes ended
     const now = this.$now();
-    let reason = '';
+    const ages: number[] = [];
     for (const [task, pids] of [...this.$bgShells]) {
       const tool = [...this.$bgTools.values()].find((t) => t.task === task);
-      if (tool?.helper) continue;
+      if (tool?.helper || pids === null) continue;
       let since = this.$shellSince.get(task) ?? tool?.at;
       if (since === undefined) this.$shellSince.set(task, (since = now));
-      const limit = pids === null ? BG_UNKNOWN_LANDING_S : BG_RUNNING_LANDING_S;
-      if (now - since > limit) {
+      if (now - since > BG_SHELL_MAX_S) {
         const id = [...this.$bgTools].find(([, t]) => t.task === task)?.[0];
-        log.info('chat %s: background shell %s has run %d s (%s): it no longer holds a landing back', this.id, task, Math.round(now - since), pids === null ? 'its processes are unknown' : 'past the limit');
+        log.info('chat %s: background shell %s has run %d s: it no longer holds a landing back', this.id, task, Math.round(now - since));
         if (id && tool) this.$backgroundEnded(id, tool, 'done');
         else this.$bgShells.delete(task);
         continue;
       }
-      reason = 'a background process is running';
+      ages.push(now - since);
     }
-    return reason;
+    return ages;
   },
-
 
   /**
    * One step: if the chat is idle, set the lock and answer ''; else the reason, and nothing changes. The same id may take it again
    * (a renewal). It ends by itself after `ttlMs` without a renewal (the web process died mid-landing; its journal finishes the rest).
    */
-  landingLock(this: Connection, id: string, owner: string, title: string, ttlMs: number, builder = false): string {
+  landingLock(this: Connection, id: string, owner: string, title: string, ttlMs: number): string {
     if (this.landing && this.landing.id !== id) return `“${this.landing.title}” is landing`;
+    if (this.closed) return ''; // a closed chat changes nothing in the folder: there is nothing to hold
     if (!this.landing) {
-      const why = builder ? this.builderLandingReason() : this.landingIdleReason();
+      const why = this.landingReason();
       if (why) return why;
       this.landing = { id, owner, title, at: Date.now() / 1000 };
       this.queue.landing = title || 'a helper';
@@ -134,6 +143,9 @@ export const queueMethods = {
     this.queue.landing = '';
     if (this.$landingTimer !== null) clearTimeout(this.$landingTimer);
     this.$landingTimer = null;
+    this.$flushHeldAnswers(); // the edits and commands approved during the landing start now
+    const waiters = this.$landingWaiters.splice(0);
+    for (const wake of waiters) wake(); // pre-tool hooks that waited for the landing (subagents/service.ts)
     this.$queueChanged();
     void this.$steerPump().then(() => this.$queuePump()).catch((error) => log.exception(error, 'Sending after a landing failed'));
     return true;

@@ -1399,7 +1399,7 @@ async function land(chat: Chat, tip: string, title: unknown): Promise<MergeResul
     }
   }
   // Build plan 2.3: no chat that works in the folder may start a turn while it changes; one that works now means this waits.
-  const holds = folder ? await holdFolderChats(chat.aib, folder, title, [chat.id, ...(chat.options.held ?? [])], `merge:${chat.key}`, !!chat.options.builder) : null;
+  const holds = folder ? await holdFolderChats(chat.aib, folder, title, [chat.id, ...(chat.options.held ?? [])], `merge:${chat.key}`) : null;
   try {
     const out = await landHeld(chat, folder, tip, head, byTree, files, landed, count, title);
     if (holds && out.state === 'merged') await toldFilesChanged(chat, holds, tip, str(out.tip), title);
@@ -1416,13 +1416,12 @@ export async function holdFolderChats(
   title: unknown,
   skip: string[],
   owner: string,
-  builder = false,
 ): Promise<Held | null> {
   const held = new Set(skip);
   const chats = (host.folderChats ? await host.folderChats(folder) : []).filter((c) => !held.has(c.id));
   if (!chats.length) return null;
   const name = pyStrip(pyStr(title || '')) || 'a chat';
-  const got = await lockChats(host, chats.map((c) => c.id), name, owner, undefined, builder);
+  const got = await lockChats(host, chats.map((c) => c.id), name, owner, undefined);
   if (got.held) return got.held;
   const busy = chats.find((c) => c.id === got.busy[0]);
   throw new Refused(
@@ -1831,10 +1830,10 @@ async function note(chat: Chat, message: string): Promise<void> {
 }
 
 // ---- what the button shows ---------------------------------------------------------------------------------------
-/** merge_queue.ts's file: an Own-copy chat's merge that waits for the chats in the project folder (build plan 2.3). */
+/** landing_queue.ts's file: an Own-copy chat's merge that waits for the chats in the project folder (build plan 2.3). */
 export const COPY_MERGE_QUEUE_FILE = 'copy-merge-queue.json';
 
-/** The queued merge of the chat with worktree key `key`, or null (read only; merge_queue.ts writes it). */
+/** The queued merge of the chat with worktree key `key`, or null (read only; landing_queue.ts writes it). */
 export function queuedCopyMerge(stateDir: string, key: string): Record<string, unknown> | null {
   const [status, raw] = readJsonFile(pathOf(stateDir, COPY_MERGE_QUEUE_FILE));
   if (status !== 'ok' || !isDict(raw)) return null;
@@ -1860,7 +1859,7 @@ export async function status(aib: MergeHost, chatId: unknown): Promise<Record<st
       return { ...out, enabled: false, state: 'merging', message: 'Merging…' };
     }
     const queued = queuedCopyMerge(aib.stateDir, chat.key);
-    if (queued) { // merge_queue.ts: merge_into_project waits for the chats in the project folder
+    if (queued) { // landing_queue.ts: merge_into_project waits for the chats in the project folder
       const who = pyStr(queued.waitsFor || '') || 'the chat in the project folder';
       return { ...out, enabled: false, state: 'queued', message: `Merges into ${chat.base} when “${who}” pauses` };
     }

@@ -17,6 +17,7 @@ import { wslHost, wslLoc } from '../wsl/access.ts';
 import { log } from './aib_util.ts';
 import { HOOKS_OFF, MAX_PRE_TOOL_WAITING, SUBAGENT_BUSY, offHooks } from './aib_helpers.ts';
 import type { Aib } from './aib.ts';
+import { holdForLanding } from './landing_hold.ts';
 import type { ConnectHook } from './aib_connect_hooks.ts';
 
 export const codexSetupMethods = {
@@ -29,6 +30,7 @@ export const codexSetupMethods = {
     if (!chat || !isCodexFamily(chat.provider) || !chat.hooks || !isDict(body)) {
       return { status: 503, body: 'This chat is not open in AIB', type: 'text/plain' };
     }
+    if (event === 'codex-pre-tool') await holdForLanding(this, conversation, String(body.tool_name ?? ''), !!body.agent_id);
     const spawn = event === 'codex-pre-tool' && !body.agent_id;
     const waiting = this.$preToolWaiting.get(conversation) ?? 0;
     if (spawn && waiting >= MAX_PRE_TOOL_WAITING) return denyHook(SUBAGENT_BUSY);

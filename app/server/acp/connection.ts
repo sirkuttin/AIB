@@ -247,6 +247,8 @@ export class Connection {
    * when the next turn starts. The inbox's Failed (inbox-rules.js).
    */
   turnFailedAt: number | null = null;
+  /** How the last finished turn ended (design 2.2 R2): 'natural' (the agent reported it finished) or 'stopped' (cancelled). Only a natural end lands by itself. */
+  $turnEndedHow: 'natural' | 'stopped' = 'natural';
   turnError = '';
   /** The last reply asks you something in plain text (inbox-rules.js asksOf, rule R6): when it ended, and the question. */
   $asks: { at: number; question: string } | null = null;
@@ -264,6 +266,10 @@ export class Connection {
   /** When each live helper was first seen running, and each background shell started (seconds): the inbox's caps. */
   $helperSince = new Map<string, number>();
   $shellSince = new Map<string, number>();
+  /** Answers to edit or shell requests given while a landing held this chat's folder: delivered when it lets go (conn_allow.ts). */
+  $heldAnswers: { rpcId: unknown; outcome: Json }[] = [];
+  /** Waiters of the pre-tool hook (subagents/service.ts): woken when the landing lets go. */
+  $landingWaiters: (() => void)[] = [];
   /** When the chat's last helper or background shell ended (seconds): the agent's own follow-up usually starts within 20 s. */
   $workEndedAt: number | null = null;
   /** Helpers or shells counted as work at the last look (a shell's end is read from the OS, so it is noticed by looking). */
@@ -1408,6 +1414,7 @@ export class Connection {
       state,
       needs: state === 'closed' ? 0 : needs,
       turnEndedAt: iso(this.turnEndedAt),
+      endedHow: this.turnFailedAt && this.turnFailedAt >= (this.turnEndedAt ?? 0) ? 'failed' : this.$turnEndedHow,
       busySince: iso(started),
       phase: INBOX.basePhase({ closed: this.closed, ready: this.ready, busy: this.busy, needs, ...facts }, at),
       ...facts,

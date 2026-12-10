@@ -98,6 +98,8 @@ export interface Helper {
   archivedWithMain?: boolean;
   /** A fork of a chat: `of` the chat's name; `how` "copy" (the agent forked its own session) or "summary" (a written summary of the chat). */
   fork?: { of: string; how: 'copy' | 'summary' | ''; /** the written summary, sent as the first message when the session could not be copied */ digest?: string };
+  /** Messages the main agent sent while this helper's job was landing: kept in the record, delivered when the landing is done (survives a restart). */
+  waitingMessages?: { text: string; at: number }[];
   merge: null | {
     tipBefore: string;
     landed: string;
@@ -173,8 +175,18 @@ export interface Landing {
   told?: string;
   /** When a landing that waited for the user's files was last let go to try again. */
   retriedAt?: number;
+  /** The job this entry lands (a chat helper: its report count; a subagent: its finish). One entry per (item, job, what): landing_queue.ts enqueueEntry. */
+  job?: number;
+  /** The main agent or the user asked for this landing (work_land, merge_helper, Land, Undo): the only way a job that did not end naturally lands (I4b). */
+  explicit?: boolean;
+  /** The deadline passed while the entry was queued (design 2.3): not-landed. It is tried again every RETRY_NOT_LANDED_S while the reason may pass. */
+  notLandedAt?: number;
+  /** The distro went away while this landing ran (design 3.4): its journal is recovered in the distro when it is back. */
+  wslLost?: boolean;
   /** The last time a try was logged while the parent was busy (seconds): one line a minute, with the try count. */
   triedAt?: number;
+  /** The last try (seconds): a not-landed entry is tried again a minute after it. */
+  tryAt?: number;
 }
 
 interface Doc {

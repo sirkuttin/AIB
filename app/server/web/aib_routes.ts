@@ -15,7 +15,7 @@ import { pyInt } from '../transcripts/pycompat.ts';
 import { findPrompts } from '../transcripts/prompts.ts';
 import { branchOf, changesFolder, changesResponse, type ChatHost } from '../worktrees/chat_folders.ts';
 import * as merge from '../worktrees/merge.ts';
-import * as mergeQueue from '../worktrees/merge_queue.ts';
+import * as mergeQueue from '../worktrees/landing_queue.ts';
 import { ArtifactError, FROM_DOC_RESOLVED, MAX_BODY_BYTES, type RequestLike, WSL_FILE_RESOLVED } from '../artifacts/artifacts.ts';
 import { BLOCKED_MESSAGE, isBlocked } from '../remote/path_guard.ts';
 import { wslPublishFile, WslReadError } from '../wsl/artifact_read.ts';

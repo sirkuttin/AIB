@@ -22,7 +22,7 @@ import { RpcError } from '../../app/server/wsl/helper/rpc.ts';
 import { setWslHostResolver } from '../../app/server/wsl/access.ts';
 import { WslHelperError } from '../../app/server/wsl/contract.ts';
 import * as wh from '../../app/server/wsl/helpers.ts';
-import { conflicts, type Env, leadFollowUp, listedAndFork, startAndLand, stopAndUnlandedWork, twoHelpersOneFolder } from './_wsl_helpers_scenarios.ts';
+import { commitIn, conflicts, type Env, leadFollowUp, listedAndFork, startAndLand, SwarmLab, stopAndUnlandedWork, twoHelpersOneFolder } from './_wsl_helpers_scenarios.ts';
 
 type Json = Record<string, unknown>;
 const T = { sanitizeResources: false, sanitizeOps: false, ignore: !HAVE_GIT };
@@ -148,6 +148,41 @@ Deno.test({
   name: 'wsl helpers (fakes): two helpers of one folder land one after the other; Undo and Merge again',
   ...T,
   fn: () => withDistro(twoHelpersOneFolder),
+});
+
+// design 3.4 (R11, S2 scenario (g)): the distro goes away while a landing runs. The entry stays `landing` with its reason, it is never
+// retried in the middle, and when the distro is back the journal is recovered (inside the distro) and the work lands exactly once.
+Deno.test({
+  name: 'wsl helpers (fakes): a distro that goes away mid-landing: the entry stays landing; when it is back the journal finishes once',
+  ...T,
+  fn: () =>
+    withDistro(async (env) => {
+      const repo = await env.newRepo();
+      const lab = new SwarmLab(env, repo);
+      try {
+        const { id, linux, chat } = await lab.start();
+        await commitIn(env, linux, 'test/login/a.test.txt', 'fixed\n', 'fix the login tests');
+        const tip = await env.git(repo, 'rev-parse', 'main');
+        // the journal says the landing was running (stage built, nothing moved yet) when the distro went away
+        await lab.swarm.registry.update(id, (h) =>
+          h
+            ? { ...h, state: 'done', landing: { what: 'merge', by: 'tool', job: 0, queuedAt: Date.now() / 1000, tries: 0, lastRefusal: '', waitsFor: '', stage: 'built', lockId: '', stashSha: '', stashName: '', stashFolder: '', landed: 'f'.repeat(40), tipBefore: tip, toldTries: false, toldWait: false } }
+            : null);
+        lab.chats.get(chat)!.attention = { state: 'idle', turnEndedAt: '' };
+        setWslHostResolver(() => null); // the distro is gone
+        for (let i = 0; i < 3; i++) await lab.swarm.poll();
+        const held = lab.swarm.registry.get(id)!;
+        assertEquals([held.landing?.stage, held.landing?.wslLost, held.landing?.lastRefusal], ['built', true, 'WSL went away mid-landing']);
+        assertEquals(await env.git(repo, 'rev-parse', 'main'), tip, 'nothing landed, nothing was retried in the middle');
+        setWslHostResolver((d) => (d === 'ubuntu' ? env.host : null)); // the distro is back
+        for (let i = 0; i < 6 && lab.swarm.registry.get(id)?.state !== 'merged'; i++) await lab.swarm.poll();
+        assertEquals(lab.swarm.registry.get(id)?.state, 'merged');
+        assertEquals(await env.git(repo, 'show', 'main:test/login/a.test.txt'), 'fixed');
+        assertEquals((await env.git(repo, 'log', '--format=%s', 'main')).split('\n').filter((l) => l.includes('Login tests') || l.includes('helper')).length <= 1, true, 'landed once');
+      } finally {
+        await lab.dispose();
+      }
+    }),
 });
 
 // ---- the distro's helper methods, natively ---------------------------------------------------------------------------------------

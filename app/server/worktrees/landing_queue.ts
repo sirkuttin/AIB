@@ -1,11 +1,16 @@
 /**
- * Build plan 1b, 2.3: an Own-copy chat's merge waits behind the chats that work in the project folder. merge_into_project, called
- * while one of them works, is queued instead of refused: it runs when the copy chat's turn has ended and every folder chat is idle
- * (Merge itself then holds their landing lock, merge.ts holdFolderChats), as a folder chat's helper landing waits for its parent
- * (swarm/service.ts). The queue is also the journal (SF 3): each stage is written before git changes anything, so a merge cut off by a
- * stop is finished (its branch already moved) or put back in the queue at the next start, with a stash it made put back.
+ * The landing queue (agent work lifecycle design 3.1, slice S2): every landing trigger only enqueues here, and one gate
+ * (landing_gate.ts, applied by every chat's landing lock) decides when it runs.
  *
- * One entry per copy chat in <state dir>/copy-merge-queue.json; only the web process writes it. The swarm watcher runs `poll()`.
+ *  - Helper and subagent landings, Undo and Merge again: the entry is `Helper.landing` in the registry (swarm/registry.ts), written
+ *    by the Swarm service. The rules every such entry follows live HERE, as pure functions: idempotent enqueue (`enqueueEntry`),
+ *    the 5-minute deadline that counts only while the entry is queued (`deadlineDue`), the retry rhythm of a not-landed entry
+ *    (`retryDue`), and the one-landing-per-target guard (`TargetLocks`, shared with the copy merges below, Windows and WSL alike).
+ *  - An Own-copy chat's merge_into_project (this file's `CopyMergeQueue`, folded in from merge_queue.ts): one entry per copy chat in
+ *    <state dir>/copy-merge-queue.json. It is the journal too (SF 3): each stage is written before git changes anything, so a merge
+ *    cut off by a stop is finished (its branch already moved) or put back in the queue at the next start, with a stash it made put back.
+ *
+ * Only the web process writes either. The swarm watcher runs `poll()`.
  */
 import * as merge from './merge.ts';
 import * as wt from './worktrees.ts';
@@ -14,7 +19,80 @@ import { readJsonFile, saveJson } from '../state/json.ts';
 import { isDict, pyStr, pyStrip } from '../core/py.ts';
 import { getLogger } from '../core/log.ts';
 
-const log = getLogger('merge_queue');
+const log = getLogger('landing_queue');
+
+
+// ---- the rules every queued landing follows (pure) ------------------------------------------------------------------------
+/** A job that ended naturally and still sits in the queue (stage queued) this long is not-landed (design 2.3, R11). */
+export const LAND_DEADLINE_S = 300;
+/** A not-landed entry whose reason may pass is tried again this often. */
+export const RETRY_NOT_LANDED_S = 60;
+
+/** The one entry of (item, job, what): the same key twice is one entry. */
+export const entryKey = (item: string, job: number, what: string) => `${item}#${job}#${what}`;
+
+export interface EntryFields {
+  what: string;
+  stage: string;
+  queuedAt: number;
+  job?: number;
+  notLandedAt?: number;
+  tryAt?: number;
+}
+
+/**
+ * Idempotent enqueue (design 3.1, R1): given the entry the item has now, the entry to store, or null to leave it alone. The same
+ * (job, what) twice is one entry (turn end + merge_helper, resume + work_land); an entry that already runs is never touched; a queued
+ * entry of another `what` is replaced (the user's Undo wins over an auto-land that has not started).
+ */
+export function enqueueEntry<T extends EntryFields>(cur: T | null | undefined, fresh: T): T | null {
+  if (!cur) return fresh;
+  if (cur.stage !== 'queued') return null;
+  if (cur.what === fresh.what && (cur.job ?? 0) === (fresh.job ?? 0)) return null;
+  return fresh;
+}
+
+/** Past the deadline, still queued, and not yet judged: it becomes not-landed now. */
+export function deadlineDue(e: EntryFields, nowS: number): boolean {
+  return e.stage === 'queued' && !e.notLandedAt && nowS - e.queuedAt > LAND_DEADLINE_S;
+}
+
+/** A not-landed entry is tried again once a minute; any other entry at every poll. */
+export function retryDue(e: EntryFields, nowS: number): boolean {
+  return !e.notLandedAt || nowS - (e.tryAt ?? e.notLandedAt) >= RETRY_NOT_LANDED_S;
+}
+
+/** The key a landing's target is held under: the same for a Windows folder and its WSL reference. */
+export function targetKey(folder: string): string {
+  return folder.startsWith('wsl://') ? folder.replace(/[\\/]+$/, '').toLowerCase() : folder.replace(/[\\/]+$/, '').toLowerCase();
+}
+
+/** At most one landing per target (I5). Shared by the Swarm service and the copy merges. */
+export class TargetLocks {
+  readonly #held = new Map<string, string>();
+  /** '' when taken, else who holds it. */
+  acquire(folder: string, who: string): string {
+    const key = targetKey(folder);
+    const cur = this.#held.get(key);
+    if (cur && cur !== who) return cur;
+    this.#held.set(key, who);
+    return '';
+  }
+  release(folder: string, who: string): void {
+    const key = targetKey(folder);
+    if (this.#held.get(key) === who) this.#held.delete(key);
+  }
+  holder(folder: string): string {
+    return this.#held.get(targetKey(folder)) ?? '';
+  }
+  /** How many targets are held (tests, the invariant). */
+  get size(): number {
+    return this.#held.size;
+  }
+}
+
+/** The process-wide guard. */
+export const targetLocks = new TargetLocks();
 
 export const QUEUE_FILE = merge.COPY_MERGE_QUEUE_FILE;
 /** As the helper queue (swarm/service.ts): one line after this many refusals, another after this long queued. */
@@ -121,11 +199,16 @@ export async function mergeFromToolQueued(aib: merge.MergeHost, chatId: unknown)
     const [, item] = already;
     return { ok: true, state: 'queued', message: queuedLine(item.base, item.waitsFor), target: item.base };
   }
+  // One landing per target (I5): the project folder is held for the merge; another landing there makes this one wait in the queue.
+  const record = wt.recordForPath(aib.stateDir, state.cwd);
+  const project = s(record?.project);
+  const owner = `copy:${record?.key ?? id}`;
+  const holder = project ? targetLocks.acquire(project, owner) : '';
   try {
+    if (holder) throw new merge.Refused('another landing runs in this folder', 'folder_busy', 409, { busy: holder, target: s(record?.base) });
     return await merge.mergeFromTool(aib, chatId);
   } catch (error) {
     if (!(error instanceof merge.Refused) || error.code !== 'folder_busy') throw error;
-    const record = wt.recordForPath(aib.stateDir, state.cwd);
     const key = record?.key;
     if (!key) throw error;
     const base = s(error.extra.target) || 'main';
@@ -140,6 +223,8 @@ export async function mergeFromToolQueued(aib: merge.MergeHost, chatId: unknown)
       log.exception(e, 'Could not post the queued-merge line');
     }
     return { ok: true, state: 'queued', message: queuedLine(base, busy), target: base, started: error.extra.started };
+  } finally {
+    if (project && !holder) targetLocks.release(project, owner);
   }
 }
 
@@ -231,6 +316,9 @@ export class CopyMergeQueue {
 
   /** One try: the merge, as the Merge button's (the chat must be idle), with the journal; then what it did, told. */
   async #run(key: string, item: QueuedMerge, live: string): Promise<void> {
+    const project = this.#projectOf(key);
+    const owner = `copy:${key}`;
+    if (project && targetLocks.acquire(project, owner)) return; // another landing holds this folder: tried again at the next poll
     this.#running.add(key);
     let out: merge.MergeResult;
     try {
@@ -250,6 +338,7 @@ export class CopyMergeQueue {
       if (!(error instanceof merge.Refused)) log.exception(error, 'A queued merge failed');
     } finally {
       this.#running.delete(key);
+      if (project) targetLocks.release(project, owner);
     }
     await this.#after(key, item, live, out);
   }

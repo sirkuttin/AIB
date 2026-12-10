@@ -225,7 +225,7 @@ export async function landSubagentWork(
   try {
     result = await merge.landWorktree(
       aib,
-      { parent: spec.held[0] ?? spec.parent, key: spec.key, worktree: path, project: folder, start, head, landOn: target },
+      { parent: spec.parent, key: spec.key, worktree: path, project: folder, start, head, landOn: target },
       spec.title,
       {
         held: spec.held,

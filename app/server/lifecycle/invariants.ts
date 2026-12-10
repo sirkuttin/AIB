@@ -14,6 +14,7 @@
  */
 import { readSubagents } from '../subagents/service.ts';
 import { readHelpers } from '../swarm/registry.ts';
+import { LAND_DEADLINE_S, targetKey } from '../worktrees/landing_queue.ts';
 import { factsOfHelper, factsOfSubagent, stateOf, STATES, type WorkState } from './state.ts';
 
 export interface Violation {
@@ -34,7 +35,7 @@ export interface LedgerRow {
 }
 
 /** The slices whose invariants fail a test today. S1 (lead chats take more jobs) is in flight: its rows are `pending` until it lands. */
-export const ENFORCED_SLICES: ReadonlySet<string> = new Set(['S0']);
+export const ENFORCED_SLICES: ReadonlySet<string> = new Set(['S0', 'S2']);
 
 export const LEDGER: readonly LedgerRow[] = [
   { id: 'STATE', since: 'S0', check: true, what: 'every record maps to exactly one of the nine states' },
@@ -51,12 +52,17 @@ export const LEDGER: readonly LedgerRow[] = [
     check: true,
     what: 'every git spawn goes through gitCommand/wt.git (grep; two read-only exceptions are listed)',
   },
-  { id: 'I3', since: 'S0', check: true, what: 'a landing entry belongs to an item that can land (never a discarded one)' },
+  {
+    id: 'I3',
+    since: 'S0',
+    check: true,
+    what: 'a landing entry belongs to an item that can land (never a discarded one) and names its job',
+  },
   { id: 'I1', since: 'S1', check: false, what: 'an open chat never refuses a message for a lifecycle reason' },
   { id: 'I7', since: 'S1', check: true, what: 'a listed item is never closed by AIB (its chat is not ended)' },
-  { id: 'I4b', since: 'S1', check: false, what: 'a job that did not end naturally never lands except through work_land or Land' },
-  { id: 'I5', since: 'S2', check: false, what: 'one landing per target; none while a chat in the target has an open edit or shell call' },
-  { id: 'I5b', since: 'S2', check: false, what: 'no edit or shell call starts in a target while it lands' },
+  { id: 'I4b', since: 'S2', check: true, what: 'a job that did not end naturally never lands except through work_land or Land' },
+  { id: 'I5', since: 'S2', check: true, what: 'one landing per target (the open-call rule is the gate: landing_gate_test, one_landing_path_e2e)' },
+  { id: 'I5b', since: 'S2', check: false, what: 'no edit or shell call starts in a target while it lands (phone_approval_during_landing_e2e)' },
   {
     id: 'I6',
     since: 'S2',
@@ -66,8 +72,8 @@ export const LEDGER: readonly LedgerRow[] = [
   {
     id: 'I4',
     since: 'S2',
-    check: false,
-    what: 'a job that ended naturally with changes is landed, discarded or not-landed within 5 minutes',
+    check: true,
+    what: 'a job that ended naturally with changes is landed, discarded or not-landed within 5 minutes (queued entries only)',
   },
   { id: 'I12', since: 'S2', check: false, what: 'a job already in the target by content becomes landed (by hand) within 2 minutes' },
   { id: 'I2', since: 'S4', check: false, what: 'nothing runs with its subagent control off (per control type)' },
@@ -121,6 +127,7 @@ export function checkInvariants(stateDir: string, live: LiveList | null = null, 
     (strict || ENFORCED_SLICES.has(sinceOf(v.id)) ? report.violations : report.pending).push(v);
   };
   const helpers = readHelpers(stateDir);
+  const running = new Map<string, string>();
   const liveIds = new Set((live?.connections ?? []).filter((c) => !c.closed).map((c) => String(c.id)));
 
   // chat id (live or lasting) -> helper id, for the parent chains
@@ -154,6 +161,23 @@ export function checkInvariants(stateDir: string, live: LiveList | null = null, 
     }
     // I3: a landing entry on an item that cannot land
     if (h.landing && h.state === 'discarded') add({ id: 'I3', item: id, message: 'a discarded item still has a landing entry' });
+    if (h.landing) {
+      if (typeof h.landing.job !== 'number') add({ id: 'I3', item: id, message: 'its landing entry names no job' });
+      // I4: queued past the deadline and nobody judged it
+      if (h.landing.stage === 'queued' && !h.landing.notLandedAt && now - h.landing.queuedAt > LAND_DEADLINE_S + 90) {
+        add({ id: 'I4', item: id, message: `its landing has been queued ${Math.round(now - h.landing.queuedAt)} s and is not marked not-landed` });
+      }
+      // I4b: a job that did not end naturally lands only when someone asked
+      if ((h.state === 'stopped' || h.state === 'failed') && !h.landing.explicit) {
+        add({ id: 'I4b', item: id, message: `a ${h.state} item has a landing entry nobody asked for` });
+      }
+      if (h.landing.stage !== 'queued') {
+        const key = targetKey(h.sub?.folder || h.project);
+        const other = running.get(key);
+        if (other) add({ id: 'I5', item: id, message: `${other} and ${id} both land in ${key}` });
+        else running.set(key, id);
+      }
+    }
     // I7: AIB ended a listed item's chat
     if (h.listed && h.ended) add({ id: 'I7', item: id, message: `AIB ended the chat of a listed item (${h.ended.why})` });
     // I8: stale state
