@@ -567,6 +567,7 @@ export const turnMethods = {
     if (isModelsOption(this.settings, configId)) { // an agent's models list: session/set_model (unstable_setSessionModel)
       await this.request('session/set_model', { sessionId: this.sessionId, modelId: value });
       this.$modelSet(value);
+      this.onSettingsChanged?.(this);
       return;
     }
     const result = await this.request('session/set_config_option', {
@@ -583,6 +584,7 @@ export const turnMethods = {
       if (option && (option.category === 'model' || option.id === 'model') && isStr(value)) this.$serverCurrent = value;
       this.$withModels(this.settings);
     }
+    this.onSettingsChanged?.(this);
   },
 
   /** withModelsOption, then (model-server chat) the server's models in place of the adapter's. */
@@ -607,6 +609,7 @@ export const turnMethods = {
       modeId,
     });
     this.$modes().currentModeId = modeId;
+    this.onSettingsChanged?.(this);
   },
 
   /**

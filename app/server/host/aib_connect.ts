@@ -33,6 +33,7 @@ import { type ConnectOptions, OWN_CONTEXT } from './aib_options.ts';
 import { NO_GIT_BASH, SUBAGENTS_OFF_NO_BASH, recheckSubagentHooks, offHooks } from './aib_helpers.ts';
 import { type ConnectCtx, effectiveHookOf } from './aib_connect_hooks.ts';
 import type { Aib } from './aib.ts';
+import { type PickKind, picksOf } from '../state/chat_picks.ts';
 
 export const connectMethods = {
   // ---- connect ------------------------------------------------------------------------------------------------------------
@@ -241,6 +242,8 @@ export const connectMethods = {
       if (startsLate) c.startProcess();
       c.sessionId = resume || null;
       if (!resume && options.picks) c.startPicks = { ...options.picks };
+      // a saved chat started again (update restart, Continue, reopened, history): its own saved picks go in again (state/chat_picks.ts)
+      else if (resume) c.startPicks = this.chatPicks.get(provider, resume);
       if (!resume && options.forkFrom) c.forkFrom = options.forkFrom;
       c.recovery = this.recovery as never;
       this.connections.set(c.id, c);
@@ -294,6 +297,13 @@ export const connectMethods = {
             c.sessionLease = newLease;
           }
           if (c.closed) throw new Error('The agent disconnected while opening the conversation');
+          // a saved pick the agent no longer offers (or refused) is said in the chat, never a silent fall back to its default
+          for (const r of resume ? c.pickResults : []) {
+            if (r.ok === false) {
+              c.recordedEvent('studio_note', { message: `Could not put this chat's ${r.kind} (${r.value}) back: ${String(r.message ?? 'the agent did not take it').replace(/\.$/, '')}. It runs on ${picksOf(c.settings)[r.kind as PickKind] ?? "the agent's own setting"} now.`, sessionId: c.sessionId });
+            }
+          }
+          this.rememberPicks(c, !!resume); // a new chat's picks are saved now; a reopened one keeps its record (one that had none gets what it runs)
           this.rememberOptions(c);
           void this.limits.refresh(c); // chat opened: Codex / Vibe limits (at most once a minute per account)
           if (this.recovery) this.recovery.connectionReady(c);
@@ -343,6 +353,7 @@ export const connectMethods = {
     c.promptFallback = (text) => this.addPromptContext(c, text, INSTRUCTIONS_MARK); // agents with no system prompt: one path, for all of them
     c.toolsServed = (since) => (this.$toolsAnsweredAt.get(c.id) ?? 0) >= since;
     c.beforeQueuedSend = () => this.restartIfStale(c, 'before-send');
+    c.onSettingsChanged = (conn) => this.rememberPicks(conn); // the chat's own model / mode / effort, saved for its next start
     if (this.allow) {
       c.allowGate = this.allow;
       // a helper's test command from its brief (the allow rules answer it; read when asked, the registry lists the helper by then)

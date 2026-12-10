@@ -355,6 +355,8 @@ export class Connection {
     return this.busy && !this.autonomous && this.turnByUser;
   }
   forkHow: 'copy' | 'summary' | '' = '';
+  /** The chat's model, mode or effort changed (the person, or the agent itself): the host saves them as the chat's own picks. */
+  onSettingsChanged: ((c: Connection) => void) | null = null;
   /** What happened to each start pick: {kind, value, ok, message?}. Sent to the page in public(). */
   pickResults: Json[] = [];
   /** The session/new reply's settings before any pick was applied (the agent's defaults); null for a reopened chat. */

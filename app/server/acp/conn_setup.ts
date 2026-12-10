@@ -453,6 +453,11 @@ export const setupMethods = {
       await this.applyStartPicks();
       await this.applyModelQuirk();
       this.$checkSetupAbort();
+    } else if (this.startPicks) {
+      // A saved chat started again (an update's restart, Continue, a reopened or history chat): the agent answers with ITS defaults,
+      // so the chat's own saved picks go in again before it is ready. A pick the agent no longer offers is told (pickResults).
+      await this.applyStartPicks();
+      this.$checkSetupAbort();
     }
     await this.$awaitToolsServed();
     this.$markReady();

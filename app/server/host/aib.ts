@@ -30,6 +30,7 @@ import { checkModelServer, serverHealth, type ModelServer, type ServerCheck, typ
 import { withServerModels } from '../acp/breadth.ts';
 import { BetaSigner } from '../agents/beta_signin.ts';
 import { AgentOptionsCache } from '../state/agent_options.ts';
+import { ChatPicks, picksOf } from '../state/chat_picks.ts';
 import { UsageLimitsStore } from '../state/usage_limits.ts';
 import { LimitsFeed, REFRESH_SECONDS } from './usage_limits_feed.ts';
 import { AgentTitles } from './agent_titles.ts';
@@ -184,6 +185,8 @@ export class Aib {
   readonly ready: Promise<void>;
   /** The model / mode / effort lists each agent reported (state/agent_options.ts). */
   readonly agentOptions: AgentOptionsCache;
+  /** Each chat's own model / mode / effort, sent again whenever its agent is started again (state/chat_picks.ts). */
+  readonly chatPicks: ChatPicks;
   /** Subscription usage limits per agent account, for the Limits chip (host/usage_limits_feed.ts). */
   limits: LimitsFeed;
   /** Chat names given in AIB, given to the agent's own session too (host/agent_titles.ts). */
@@ -273,6 +276,7 @@ export class Aib {
     this.readState = stores.readState ?? new ReadState(dir);
     this.settings = stores.settings ?? new SettingsStore(dir);
     this.agentOptions = new AgentOptionsCache(dir);
+    this.chatPicks = new ChatPicks(dir);
     this.limits = new LimitsFeed(new UsageLimitsStore(dir));
     this.agentTitles = new AgentTitles({
       live: (provider, sessionId) =>
@@ -679,6 +683,19 @@ export class Aib {
       this.agentOptions.record(c.provider, folder, c.settings, false);
     } catch (error) {
       log.exception(error, 'Remembering the model lists failed');
+    }
+  }
+
+  /**
+   * Save what this open chat is set to now (model, mode, effort) as the chat's own picks. `onlyIfMissing`: a chat that has a saved
+   * record keeps it (a chat opened again keeps what it had; one that never had a record gets what it runs now). Never throws.
+   */
+  rememberPicks(c: Connection, onlyIfMissing = false): void {
+    if (c.replaying || !c.ready || c.closed || !c.sessionId) return;
+    try {
+      this.chatPicks.set(c.provider, c.sessionId, picksOf(c.settings), onlyIfMissing);
+    } catch (error) {
+      log.exception(error, 'Remembering the chat picks failed');
     }
   }
 

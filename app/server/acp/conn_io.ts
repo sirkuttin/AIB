@@ -373,9 +373,11 @@ export const ioMethods = {
       if (own && get(update, 'sessionUpdate') === 'config_option_update') {
         this.settings.configOptions = get(update, 'configOptions', []);
         this.$withModels(this.settings); // an agent's models list stays offered as the model option
+        this.onSettingsChanged?.(this);
       }
       if (own && get(update, 'sessionUpdate') === 'current_mode_update') {
         this.$modes().currentModeId = get(update, 'currentModeId');
+        this.onSettingsChanged?.(this);
       }
       this.writes.observe(params);
       const done = this.writes.finished(params);

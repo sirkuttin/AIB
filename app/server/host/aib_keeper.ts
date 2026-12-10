@@ -551,6 +551,14 @@ export const keeperMethods = {
         log.warning('keeper: no session lease for %s: %s', label, errorText(error));
       }
       timer.mark('lease');
+      // the chat's own model / mode / effort (state/chat_picks.ts): a rebuilt record that shows another one (a keeper record that was
+      // lost or cut) gets them back while the chat is idle; a chat with no saved record gets what it runs now
+      const savedPicks = this.chatPicks.get(provider, c.sessionId);
+      if (savedPicks && !c.busy) {
+        c.startPicks = savedPicks;
+        await c.applyStartPicks().catch((error) => log.warning('keeper: putting back the picks of %s failed: %s', label, errorText(error)));
+      }
+      this.rememberPicks(c, true);
       if (this.recovery) {
         this.recovery.connectionReady(c);
         const saved = this.recovery.queues?.get(provider, c.sessionId) ?? [];
