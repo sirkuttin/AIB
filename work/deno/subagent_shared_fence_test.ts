@@ -6,6 +6,7 @@
  *   a write to the main folder outside aib-shared/, `..` out of aib-shared/ and a second link inside it that leads out are refused.
  * The WSL form (the distro's helper runs the same fences) is in wsl_subagent_hooks_test.ts.
  */
+import { gitCommand } from '../../tools/git_env.ts';
 import { assert, assertEquals } from './_assert.ts';
 import { codexHook, namesFolder, patchInside } from '../../app/server/subagents/codex.ts';
 import { qwenHook } from '../../app/server/subagents/qwen.ts';
@@ -21,7 +22,7 @@ type Json = Record<string, unknown>;
 const fwd = (p: string) => p.replaceAll('\\', '/');
 
 function git(cwd: string, ...args: string[]): string {
-  const out = new Deno.Command('git', {
+  const out = gitCommand({
     args: ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', ...args],
     cwd,
     stdout: 'piped',

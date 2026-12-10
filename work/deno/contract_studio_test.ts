@@ -8,6 +8,7 @@
  * The worktree tool route's key checks are also in page_access_test.ts ("the merge tool route: a chat's key reaches the merge for its
  * own chat only"); resume-sync's lock is shared with the host's live sync (worktrees/sync.ts), checked here through the route.
  */
+import { gitCommand } from '../../tools/git_env.ts';
 import { assert, assertEquals } from './_assert.ts';
 import { ContractServer, generateFixture } from './_contract_server.ts';
 import { pauseInfo, setPaused, syncFlagLock } from '../../app/server/worktrees/sync.ts';
@@ -18,7 +19,7 @@ const q = encodeURIComponent;
 const err = (reply: { status: number; json: { error?: string; code?: string } }) => [reply.status, reply.json.code ?? reply.json.error];
 
 function git(repo: string, ...args: string[]) {
-  const out = new Deno.Command('git', {
+  const out = gitCommand({
     args: ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', ...args],
     cwd: repo,
     stdout: 'null',

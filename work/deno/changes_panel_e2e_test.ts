@@ -16,6 +16,7 @@
  *
  * Run (from app): deno test -A ../../work/deno/changes_panel_e2e_test.ts   (ignored without Chrome or Edge)
  */
+import { gitCommand } from '../../tools/git_env.ts';
 import { assert, assertEquals } from './_assert.ts';
 import { browserPath, type Chat, Lab, ownerProblems, type Page, settle, shown } from './_scroll_lab.ts';
 
@@ -40,7 +41,7 @@ function changesTest(name: string, fn: (lab: Lab) => Promise<void>) {
 }
 
 function git(cwd: string, ...args: string[]) {
-  const o = new Deno.Command('git', { args: ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], cwd, stdout: 'null', stderr: 'piped' })
+  const o = gitCommand({ args: ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], cwd, stdout: 'null', stderr: 'piped' })
     .outputSync();
   if (!o.success) throw new Error(`git ${args.join(' ')}: ${new TextDecoder().decode(o.stderr)}`);
 }

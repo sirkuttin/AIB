@@ -4,6 +4,7 @@
  * unlanded work): the project's Changes never waits for git beyond its small budget, verdicts are kept (on disk too), one listing is
  * ONE ref read, and the liveness check shares one process snapshot. Margins are generous: the targets are 1 s, the asserts 3 s.
  */
+import { gitCommand } from '../../tools/git_env.ts';
 import { assert, assertEquals } from './_assert.ts';
 import { flushLeftCache, landedChecked, projectChanges, settleChecks, useLeftCache } from '../../app/server/worktrees/project_changes.ts';
 import { flushLandedMemo, landedReads, useLandedMemo } from '../../app/server/worktrees/landed.ts';
@@ -13,7 +14,7 @@ import type { SubagentRecord } from '../../app/server/subagents/service.ts';
 const N = 90;
 
 function git(cwd: string, ...args: string[]): string {
-  const o = new Deno.Command('git', {
+  const o = gitCommand({
     args: ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', ...args],
     cwd,
     stdout: 'piped',

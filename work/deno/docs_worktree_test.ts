@@ -3,6 +3,7 @@
  * item 13), whether the chat is named by its live connection id or by its lasting provider:session id; and every row shows the
  * doc's title (the slug only when there is none).
  */
+import { gitCommand } from '../../tools/git_env.ts';
 import { assert, assertEquals } from './_assert.ts';
 import { docsRoutes, docsTool } from '../../app/server/web/docs_routes.ts';
 import { makeContext } from '../../app/server/web/server.ts';
@@ -15,7 +16,7 @@ const sep = Deno.build.os === 'windows' ? '\\' : '/';
 const exists = (path: string) => Deno.stat(path).then(() => true, () => false);
 
 async function git(cwd: string, ...args: string[]) {
-  const out = await new Deno.Command('git', { args: ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], cwd, stdout: 'null', stderr: 'piped' }).output();
+  const out = await gitCommand({ args: ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], cwd, stdout: 'null', stderr: 'piped' }).output();
   if (!out.success) throw new Error(new TextDecoder().decode(out.stderr));
 }
 

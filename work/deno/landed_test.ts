@@ -2,11 +2,12 @@
  * Is a builder branch's work already in main (worktrees/landed.ts branchLanded)? Real git repositories in a temp folder.
  * Every builder branch starts with an "AIB snapshot" commit that never lands, so ancestry cannot say; content can.
  */
+import { gitCommand } from '../../tools/git_env.ts';
 import { assertEquals } from './_assert.ts';
 import { branchLanded } from '../../app/server/worktrees/landed.ts';
 
 function git(cwd: string, ...args: string[]): string {
-  const o = new Deno.Command('git', { args: ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', ...args], cwd, stdout: 'piped', stderr: 'piped' })
+  const o = gitCommand({ args: ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', ...args], cwd, stdout: 'piped', stderr: 'piped' })
     .outputSync();
   if (!o.success) throw new Error(`git ${args.join(' ')}: ${new TextDecoder().decode(o.stderr)}`);
   return new TextDecoder().decode(o.stdout).trim();

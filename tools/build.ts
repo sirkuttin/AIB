@@ -29,6 +29,7 @@
  * from APP_VERSION, desktop.app name and identifier, nodeModulesDir none), so a stray package.json or node_modules in a parent folder
  * cannot be pulled in. Every asset over SIZE_LIMIT fails the build. Updates (server/desktop/updater.ts) pick assets by these names.
  */
+import { gitCommand } from './git_env.ts';
 import { createHash } from 'node:crypto';
 import { APP_VERSION } from '../app/server/core/app.ts';
 import { PROTOCOL_VERSION } from '../app/server/host/host_client.ts';
@@ -1031,7 +1032,7 @@ export function previousFeedCommit(dir: string, version: string): string {
 
 function git(args: string[]): string | null {
   try {
-    const out = new Deno.Command('git', { args: ['-C', REPO, ...args], stdout: 'piped', stderr: 'null' }).outputSync();
+    const out = gitCommand({ args: ['-C', REPO, ...args], stdout: 'piped', stderr: 'null' }).outputSync();
     return out.success ? new TextDecoder().decode(out.stdout) : null;
   } catch {
     return null;

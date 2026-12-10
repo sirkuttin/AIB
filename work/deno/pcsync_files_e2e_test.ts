@@ -6,6 +6,7 @@
  * secrets, links that are never followed or written through, a PC that was offline catching up, a frame for an unknown project, no
  * absolute path in any frame, and an idle folder costing nothing.
  */
+import { gitCommand } from '../../tools/git_env.ts';
 import process from 'node:process';
 import { assert, assertEquals } from './_assert.ts';
 import { pc, tempDir } from './_remote_fixture.ts';
@@ -46,7 +47,7 @@ Deno.test('rules: conflict names follow Syncthing, secret names are recognised, 
 
 // ---- helpers -------------------------------------------------------------------------------------------------------------------
 async function git(cwd: string, ...args: string[]) {
-  const out = await new Deno.Command('git', { args, cwd, stdout: 'piped', stderr: 'piped' }).output();
+  const out = await gitCommand({ args, cwd, stdout: 'piped', stderr: 'piped' }).output();
   if (!out.success) throw new Error(`git ${args.join(' ')}: ${new TextDecoder().decode(out.stderr)}`);
 }
 async function repo(parent: string, name: string, remote: string): Promise<string> {

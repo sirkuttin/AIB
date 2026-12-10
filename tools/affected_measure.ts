@@ -9,6 +9,7 @@
  * It uses the map of the current tree for every commit, so a file that no longer exists is skipped. The seconds come from the newest
  * full-run logs (tools/test.ts timingsFromLogs; --slow-from names another .test-logs folder).
  */
+import { gitCommand } from './git_env.ts';
 import { affected, allFiles, suites } from './affected.ts';
 import { timingsFromLogs } from './test.ts';
 
@@ -17,7 +18,7 @@ const args = Deno.args.filter((a) => !a.startsWith('--'));
 const commitsWanted = Number(args[0]) || 300;
 const extraDirs = Deno.args.includes('--slow-from') ? [Deno.args[Deno.args.indexOf('--slow-from') + 1]] : [];
 
-const git = (a: string[]) => new TextDecoder().decode(new Deno.Command('git', { args: ['-C', ROOT, ...a], stdout: 'piped' }).outputSync().stdout);
+const git = (a: string[]) => new TextDecoder().decode(gitCommand({ args: ['-C', ROOT, ...a], stdout: 'piped' }).outputSync().stdout);
 const files = allFiles();
 const all = suites(files);
 const tests = new Set(all.flatMap((s) => s.tests));

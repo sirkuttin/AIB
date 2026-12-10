@@ -3,6 +3,7 @@
  * Temp folders only; the real %LOCALAPPDATA%\AgentStudio is never named. A "process holding the folder" is a real child process this
  * test starts (its command line names the temp folder) and ends itself.
  */
+import { gitCommand } from '../../tools/git_env.ts';
 import { assert, assertEquals } from "./_assert.ts";
 import {
   type Deps,
@@ -63,7 +64,7 @@ const exists = (p: string) => {
   }
 };
 const git = async (cwd: string, ...args: string[]) => {
-  const r = await new Deno.Command("git", {
+  const r = await gitCommand({
     args: ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", ...args],
     stdout: "piped",
     stderr: "piped",

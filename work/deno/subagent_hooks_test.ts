@@ -8,6 +8,7 @@
  *        with nothing prepared; the cap; a chat that is not open gets 503 (the forwarder fails closed); a UNC adoption hint is
  *        never touched; spares and unused prepared worktrees go at chat close, a bound one never
  */
+import { gitCommand } from '../../tools/git_env.ts';
 import { assert, assertEquals } from './_assert.ts';
 import { checkHookKey, configure, hookProof, issue, issueHookKey } from '../../app/server/artifacts/keys.ts';
 import {
@@ -26,7 +27,7 @@ import { subagentEnd } from '../../app/server/acp/connection.ts';
 import { join } from '../../app/server/platform/path.ts';
 
 function git(cwd: string, ...args: string[]): string {
-  const out = new Deno.Command('git', { args: ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', ...args], cwd, stdout: 'piped', stderr: 'piped' })
+  const out = gitCommand({ args: ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', ...args], cwd, stdout: 'piped', stderr: 'piped' })
     .outputSync();
   if (!out.success) throw new Error(`git ${args.join(' ')}: ${new TextDecoder().decode(out.stderr)}`);
   return new TextDecoder().decode(out.stdout);

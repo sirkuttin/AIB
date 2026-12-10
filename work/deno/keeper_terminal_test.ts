@@ -5,6 +5,7 @@
  * keeper's channel. With a keeper too old for terminals (the released keeper 1.1.0 of beta.4, built from git) the shell runs inside
  * AIB as before and the reason is kept. Real keeper and cmd.exe on ConPTY (Windows; headless, no window), temp folders.
  */
+import { gitCommand } from '../../tools/git_env.ts';
 import { assert, assertEquals } from './_assert.ts';
 import { pause, until } from './_connection.ts';
 import { TerminalSessions } from '../../app/server/terminal/sessions.ts';
@@ -197,7 +198,7 @@ async function releasedKeeper(dir: string): Promise<string> {
   const root = keeperSourceDir()! + SEP + '..';
   const src = dir + SEP + 'old-src';
   const git = async (...args: string[]) => {
-    const out = await new Deno.Command('git', { args, cwd: root, stdout: 'piped', stderr: 'piped' }).output();
+    const out = await gitCommand({ args, cwd: root, stdout: 'piped', stderr: 'piped' }).output();
     if (!out.success) throw new Error(`git ${args.join(' ')}: ${new TextDecoder().decode(out.stderr)}`);
     return out.stdout;
   };

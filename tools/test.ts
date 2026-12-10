@@ -10,6 +10,8 @@
  * processes and sockets and can miss a deadline when every core is busy; such a file passing alone is listed as
  * "timing-sensitive" in the summary (look at it, it is a latent race), and a file failing alone too fails the run.
  */
+import { gitCommand, isGitEnvVar } from './git_env.ts';
+import { repoChanges, restoreHelp, snapshotRepo } from './repo_guard.ts';
 import { ensureHiddenConsole } from '../app/server/platform/console.ts';
 import { TestRoot, tempEnvFor } from './test_root.ts';
 import { type Affected, affected, buildGraph, changedFiles, defaultBase, ROOT, why } from './affected.ts';
@@ -420,7 +422,7 @@ export function sweepOrphanKeepers(sinceMs: number, rootTmp = ''): number {
 
 function gitText(args: string[]): string {
   try {
-    const r = new Deno.Command('git', {
+    const r = gitCommand({
       args: ['-C', ROOT, ...args],
       stdout: 'piped',
       stderr: 'null',
@@ -1071,7 +1073,7 @@ async function mainAffected(options: Options): Promise<number> {
   return ok ? 0 : 1;
 }
 
-async function main(): Promise<number> {
+async function mainInner(): Promise<number> {
   const options = parseArgs(Deno.args);
   if (options.help) {
     console.log(HELP);
@@ -1207,6 +1209,23 @@ async function mainPrerelease(options: Options): Promise<number> {
 ${summary}`);
   log.close(summary);
   return ok ? 0 : 1;
+}
+
+/**
+ * Strips every GIT_* variable from this process (so every child, test and app process starts clean), snapshots the real repo's shared
+ * config and worktrees, runs, and fails loudly if the run changed them (2026-12-07 incident).
+ */
+async function main(): Promise<number> {
+  for (const k of Object.keys(Deno.env.toObject())) if (isGitEnvVar(k)) Deno.env.delete(k);
+  const before = snapshotRepo(ROOT);
+  const code = await mainInner();
+  const after = before && snapshotRepo(ROOT);
+  const problems = before && after ? repoChanges(before, after) : [];
+  if (before && problems.length) {
+    console.error('\n' + restoreHelp(problems, before));
+    return code || 1;
+  }
+  return code;
 }
 
 if (import.meta.main) Deno.exit(await main());

@@ -3,11 +3,12 @@
  * "Waiting for a main chat to pick it up"). worktrees/project_changes.ts leftVerdict: only a positive "not in main" is 'unlanded';
  * unknown, errored, timed-out and missing-branch cases are 'unknown' (not listed). Real git repositories in a temp folder.
  */
+import { gitCommand } from '../../tools/git_env.ts';
 import { assertEquals } from './_assert.ts';
 import { leftVerdict, projectChanges, settleChecks, type Target } from '../../app/server/worktrees/project_changes.ts';
 
 function git(cwd: string, ...args: string[]): string {
-  const o = new Deno.Command('git', { args: ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', ...args], cwd, stdout: 'piped', stderr: 'piped' })
+  const o = gitCommand({ args: ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', ...args], cwd, stdout: 'piped', stderr: 'piped' })
     .outputSync();
   if (!o.success) throw new Error(`git ${args.join(' ')}: ${new TextDecoder().decode(o.stderr)}`);
   return new TextDecoder().decode(o.stdout).trim();

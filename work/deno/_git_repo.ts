@@ -1,4 +1,5 @@
 /** Temp git repositories for the changes / chat_folders tests (work/test_changes.py make_repo). Needs git on PATH. */
+import { gitCommand } from '../../tools/git_env.ts';
 import { which } from '../../app/server/platform/pypath.ts';
 import * as osp from '../../app/server/platform/ospath.ts';
 
@@ -6,7 +7,7 @@ export const HAVE_GIT = which('git') !== null;
 
 /** Run git in `repo` with a fixed identity; throws on failure. Returns stdout. */
 export function git(repo: string, ...args: string[]): string {
-  const out = new Deno.Command('git', {
+  const out = gitCommand({
     args: ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', ...args],
     cwd: repo,
     stdout: 'piped',

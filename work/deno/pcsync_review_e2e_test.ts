@@ -6,6 +6,7 @@
  * git awareness (S2: a merge in progress, another branch, autostash), the mass-delete guard on a tiny and on a staggered wipe (S3),
  * Keep files surviving a restart (S4), the bin's size cap and Restore (S6), and the listener's body cap and per-source rate limit (S8).
  */
+import { gitCommand } from '../../tools/git_env.ts';
 import { assert, assertEquals } from './_assert.ts';
 import { LOGIN, pc, tempDir } from './_remote_fixture.ts';
 import { UserClient } from './_docs.ts';
@@ -21,7 +22,7 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // ---- helpers -------------------------------------------------------------------------------------------------------------------
 async function git(cwd: string, ...args: string[]) {
-  const out = await new Deno.Command('git', { args, cwd, stdout: 'piped', stderr: 'piped' }).output();
+  const out = await gitCommand({ args, cwd, stdout: 'piped', stderr: 'piped' }).output();
   if (!out.success) throw new Error(`git ${args.join(' ')}: ${new TextDecoder().decode(out.stderr)}`);
   return new TextDecoder().decode(out.stdout).trim();
 }
@@ -416,7 +417,7 @@ Deno.test({
       // B does not track aib-docs: nothing is touched there
       const other = await setDocs(t.b, t.sync, true);
       assertEquals(other.autoStash, []);
-      const [, , code] = await new Deno.Command('git', { args: ['config', '--local', '--get', 'merge.autoStash'], cwd: t.bRepo, stdout: 'null', stderr: 'null' })
+      const [, , code] = await gitCommand({ args: ['config', '--local', '--get', 'merge.autoStash'], cwd: t.bRepo, stdout: 'null', stderr: 'null' })
         .output().then((o) => [0, 0, o.code]);
       assertEquals(code, 1, 'no setting in B’s repo');
       assertEquals((await projectsOf(t.b)).links[0].autoStash, []);

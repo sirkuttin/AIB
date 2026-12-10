@@ -2,6 +2,7 @@
  * Temp git repos and a fake studio for the worktree tests (work/deno/worktrees_test.ts, worktree_merge*_test.ts, worktree_sync*_test.ts), as
  * work/test_worktree_chat.py builds them: a repo with tracked.txt and a .gitignore, a temp state folder. Only temp folders.
  */
+import { gitCommand } from '../../tools/git_env.ts';
 import { pathOf } from '../../app/server/state/paths.ts';
 import { dirname } from '../../app/server/platform/ospath.ts';
 import type { MergeHost } from '../../app/server/worktrees/merge.ts';
@@ -20,7 +21,7 @@ export function setFixedDates(on: boolean): void {
 
 /** run_git as the old tests did: identity t, autocrlf off; throws on failure; stdout with universal newlines. */
 export function runGit(cwd: string, ...args: string[]): string {
-  const done = new Deno.Command('git', {
+  const done = gitCommand({
     args: ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', ...args],
     cwd,
     stdin: 'null',
@@ -36,7 +37,7 @@ export function runGit(cwd: string, ...args: string[]): string {
 
 /** The same without failing: [code, stdout]. */
 export function tryGit(cwd: string, ...args: string[]): [number, string] {
-  const done = new Deno.Command('git', {
+  const done = gitCommand({
     args: ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args],
     cwd,
     stdin: 'null',

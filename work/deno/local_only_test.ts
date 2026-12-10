@@ -1,4 +1,5 @@
 /** Local-only folders: AIB's block in .git/info/exclude (read, write, escape, refuse, Undo), the default /aib-shared, and the Q3 move. */
+import { gitCommand } from '../../tools/git_env.ts';
 import { assert, assertEquals } from './_assert.ts';
 import { git, HAVE_GIT, write } from './_git_repo.ts';
 import * as osp from '../../app/server/platform/ospath.ts';
@@ -29,7 +30,7 @@ function tempRepo(): { root: string; repo: string; p: (...parts: string[]) => st
 }
 
 const ignored = (repo: string, rel: string) =>
-  new Deno.Command('git', { args: ['check-ignore', '-q', '--no-index', '--', rel], cwd: repo, stdout: 'null', stderr: 'null' }).outputSync().code === 0;
+  gitCommand({ args: ['check-ignore', '-q', '--no-index', '--', rel], cwd: repo, stdout: 'null', stderr: 'null' }).outputSync().code === 0;
 
 const opts = { ignore: !HAVE_GIT, sanitizeResources: false, sanitizeOps: false };
 

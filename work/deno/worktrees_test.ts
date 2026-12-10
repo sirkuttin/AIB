@@ -9,6 +9,7 @@
  * HOME isolation and state_paths checks. Their worktrees.py parts (plan, create, remove, retry_pending, is_removed, has_changes,
  * ensure, find, ProjectResolver) are covered here directly.
  */
+import { gitCommand } from '../../tools/git_env.ts';
 import { assert, assertEquals, assertRejects } from './_assert.ts';
 import { createHash } from 'node:crypto';
 import { Frozen } from './_frozen.ts';
@@ -539,7 +540,7 @@ Deno.test('autocrlf gives no false touched files; a CRLF blob matches its checke
   assert(await wt.fileMatchesBlob(path, 'nope.txt', ''));
   Deno.removeSync(pathOf(path, 'tracked.txt'));
   assertEquals((await wt.touchedPaths(path, base)).sort(), ['f.txt', 'tracked.txt']);
-  const hashed = new Deno.Command('git', {
+  const hashed = gitCommand({
     args: ['-c', 'core.autocrlf=false', 'hash-object', '-w', '--no-filters', '--stdin'],
     cwd: path,
     stdin: 'piped',

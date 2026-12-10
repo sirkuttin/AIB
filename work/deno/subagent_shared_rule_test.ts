@@ -7,6 +7,7 @@
  *   - an older forwarder (hook 5) is never asked for it
  *   - Codex, Qwen and Antigravity need no rule: their fences allow the write through the link (shared_fence.ts)
  */
+import { gitCommand } from '../../tools/git_env.ts';
 import { assert, assertEquals } from './_assert.ts';
 import { hookForwarderAppendsSharedRule, hookForwarderOf } from '../../app/server/keeper/client.ts';
 import { SHARED_RULE_SUFFIX, SUBAGENT_PROMPT } from '../../app/server/subagents/claude_config.ts';
@@ -16,7 +17,7 @@ import { join } from '../../app/server/platform/path.ts';
 const WIN = Deno.build.os === 'windows';
 
 function git(cwd: string, ...args: string[]): void {
-  const out = new Deno.Command('git', { args: ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', ...args], cwd, stdout: 'piped', stderr: 'piped' })
+  const out = gitCommand({ args: ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', ...args], cwd, stdout: 'piped', stderr: 'piped' })
     .outputSync();
   if (!out.success) throw new Error(`git ${args.join(' ')}: ${new TextDecoder().decode(out.stderr)}`);
 }

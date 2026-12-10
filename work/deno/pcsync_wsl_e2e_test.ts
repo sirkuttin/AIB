@@ -8,6 +8,7 @@
  * started (and catches up when it runs), and no absolute path in any frame or helper call. The real distro run is
  * pcsync_wsl_real_e2e_test.ts (AIB_WSL_E2E).
  */
+import { gitCommand } from '../../tools/git_env.ts';
 import { assert, assertEquals } from './_assert.ts';
 import { pc, tempDir } from './_remote_fixture.ts';
 import { UserClient } from './_docs.ts';
@@ -29,7 +30,7 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // ---- helpers -------------------------------------------------------------------------------------------------------------------
 async function git(cwd: string, ...args: string[]) {
-  const out = await new Deno.Command('git', { args, cwd, stdout: 'piped', stderr: 'piped' }).output();
+  const out = await gitCommand({ args, cwd, stdout: 'piped', stderr: 'piped' }).output();
   if (!out.success) throw new Error(`git ${args.join(' ')}: ${new TextDecoder().decode(out.stderr)}`);
 }
 async function repo(parent: string, name: string, remote: string): Promise<string> {

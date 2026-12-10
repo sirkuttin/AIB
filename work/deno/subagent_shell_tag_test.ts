@@ -10,6 +10,7 @@
  *   Codex: the cookie stands in front of the cd, and a hook 1 chat gets the plain cd
  *   the prefix is stripped where a command is matched or shown (the allow reader, the transcript); only the exact prefix
  */
+import { gitCommand } from '../../tools/git_env.ts';
 import { assert, assertEquals } from './_assert.ts';
 import { configure, issueHookKey } from '../../app/server/artifacts/keys.ts';
 import { ArtifactMcpHttp } from '../../app/server/artifacts/mcp_http.ts';
@@ -44,7 +45,7 @@ const T = { sanitizeResources: false, sanitizeOps: false };
 const DEC = new TextDecoder();
 
 function git(cwd: string, ...args: string[]): void {
-  const out = new Deno.Command('git', {
+  const out = gitCommand({
     args: ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', ...args],
     cwd,
     stdout: 'piped',

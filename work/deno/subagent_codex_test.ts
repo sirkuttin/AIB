@@ -12,6 +12,7 @@
  *        has no worktree for is denied; SubagentStop makes it done (P2 lands it)
  *   the chat's own subagent folder (.cx-<chat>, a writable root of its sandbox): its worktrees there are AIB's own paths
  */
+import { gitCommand } from '../../tools/git_env.ts';
 import { assert, assertEquals } from './_assert.ts';
 import {
   codexHook,
@@ -34,7 +35,7 @@ import { join } from '../../app/server/platform/path.ts';
 const WIN = Deno.build.os === 'windows';
 
 function git(cwd: string, ...args: string[]): string {
-  const out = new Deno.Command('git', {
+  const out = gitCommand({
     args: ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', ...args],
     cwd,
     stdout: 'piped',

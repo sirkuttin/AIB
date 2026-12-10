@@ -10,6 +10,7 @@
  * Two runs that need the same build at once: the first takes <key>.lock (create-new), builds into a temp folder and renames it into
  * place; the other waits for the folder (up to 20 minutes) and takes over a lock left by a run that died (older than 20 minutes).
  */
+import { gitCommand } from '../../tools/git_env.ts';
 import { createHash } from 'node:crypto';
 import { REPO_ROOT } from '../../app/server/core/app.ts';
 import { osTemp } from '../../tools/test_root.ts';
@@ -25,7 +26,7 @@ const LOCK_STALE_MS = 20 * 60_000;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function sourceKey(version: string): string {
-  const r = new Deno.Command('git', {
+  const r = gitCommand({
     args: ['-C', REPO_ROOT, 'ls-files', '-co', '--exclude-standard', '--', 'app', 'keeper', 'tools'],
     stdout: 'piped',
     stderr: 'piped',

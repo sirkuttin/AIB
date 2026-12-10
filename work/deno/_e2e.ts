@@ -6,6 +6,7 @@
  * Which server: AIB_SERVER=deno-split (default: the Deno web server and the Deno agent host) or deno (--in-process: the tests
  * that stop or replace the host are skipped). Everything goes through the HTTP API with the page token, as the page does.
  */
+import { gitCommand } from '../../tools/git_env.ts';
 import { assert, assertEquals } from './_assert.ts';
 import { FAKE_HOST, Fixture, httpJson, Json, SEP, sleep, until, Web } from './_host_fixture.ts';
 import { WORK } from './_work.ts';
@@ -57,7 +58,7 @@ export function quote(value: unknown): string {
 }
 
 export function runGit(cwd: string, ...args: string[]): string {
-  const done = new Deno.Command('git', {
+  const done = gitCommand({
     args: ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', ...args],
     cwd,
     stdin: 'null',

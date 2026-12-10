@@ -11,6 +11,7 @@
  *   cap       only live subagents count: finished-but-unlanded and stopped ones never block a new one
  * Landing (scratch files, names on the commit, restart landing): work/deno/subagent_landing_test.ts.
  */
+import { gitCommand } from '../../tools/git_env.ts';
 import { assert, assertEquals } from './_assert.ts';
 import {
   claudeSubagentEnd,
@@ -25,7 +26,7 @@ import {
 import { join } from '../../app/server/platform/path.ts';
 
 function git(cwd: string, ...args: string[]): string {
-  const out = new Deno.Command('git', { args: ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', ...args], cwd, stdout: 'piped', stderr: 'piped' })
+  const out = gitCommand({ args: ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', ...args], cwd, stdout: 'piped', stderr: 'piped' })
     .outputSync();
   if (!out.success) throw new Error(`git ${args.join(' ')}: ${new TextDecoder().decode(out.stderr)}`);
   return new TextDecoder().decode(out.stdout);

@@ -6,6 +6,7 @@
  * switches survive a restart, no absolute path is ever in a frame (every text frame sent is captured), and a WSL project's remote
  * is read through the (fake) WSL helper without starting a stopped distro.
  */
+import { gitCommand } from '../../tools/git_env.ts';
 import { assert, assertEquals } from './_assert.ts';
 import { pc, tempDir } from './_remote_fixture.ts';
 import { FakeWslHost } from './_wsl_fake.ts';
@@ -44,7 +45,7 @@ Deno.test('normalizeRemote: ssh, https and .git forms are the same remote; local
 });
 
 async function git(cwd: string, ...args: string[]) {
-  const out = await new Deno.Command('git', { args, cwd, stdout: 'piped', stderr: 'piped' }).output();
+  const out = await gitCommand({ args, cwd, stdout: 'piped', stderr: 'piped' }).output();
   if (!out.success) throw new Error(`git ${args.join(' ')}: ${new TextDecoder().decode(out.stderr)}`);
 }
 

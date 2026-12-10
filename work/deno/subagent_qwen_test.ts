@@ -10,6 +10,7 @@
  *        only inside it; its shell only there; MCP tools only AIB's; forks and nesting refused; Explore (no worktree) reads only;
  *        SubagentStop makes it done
  */
+import { gitCommand } from '../../tools/git_env.ts';
 import { assert, assertEquals } from './_assert.ts';
 import { codexHookCommand } from '../../app/server/subagents/codex.ts';
 import { hookCommand } from '../../app/server/subagents/gemini.ts';
@@ -37,7 +38,7 @@ const WIN = Deno.build.os === 'windows';
 type Json = Record<string, unknown>;
 
 function git(cwd: string, ...args: string[]): string {
-  const out = new Deno.Command('git', {
+  const out = gitCommand({
     args: ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', ...args],
     cwd,
     stdout: 'piped',

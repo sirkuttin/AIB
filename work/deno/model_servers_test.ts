@@ -11,6 +11,7 @@
  *   - a WSL launch gets the same env (fake helper: no real distro)
  * A fake Anthropic-compatible server (GET /v1/models) and the fake ACP agent; temp folders only. Never the owner's real server.
  */
+import { gitCommand } from '../../tools/git_env.ts';
 import { assert, assertEquals, assertRejects } from './_assert.ts';
 import { fake } from './_connection.ts';
 import { FakeWslHost } from './_wsl_fake.ts';
@@ -153,7 +154,7 @@ Deno.test('the family is Claude where AIB keys behaviour on it: the allow matche
     const project = dir + SEP + 'proj';
     Deno.mkdirSync(project, { recursive: true });
     const git = (...args: string[]) =>
-      new Deno.Command('git', { args: ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], cwd: project, stdout: 'null', stderr: 'null' }).outputSync();
+      gitCommand({ args: ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], cwd: project, stdout: 'null', stderr: 'null' }).outputSync();
     git('init', '-q', '-b', 'main');
     Deno.writeTextFileSync(project + SEP + 'a.txt', 'one\n');
     git('add', '-A');

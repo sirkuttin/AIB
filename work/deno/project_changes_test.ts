@@ -2,6 +2,7 @@
  * Which worktrees the project's Changes lists (worktrees/project_changes.ts worktreeTargets), and the numbers of a folded section
  * (changes.ts getCounts). Pure: records and helpers are plain objects, no repository except for getCounts.
  */
+import { gitCommand } from '../../tools/git_env.ts';
 import { assertEquals } from './_assert.ts';
 import { worktreeTargets } from '../../app/server/worktrees/project_changes.ts';
 import { getCounts } from '../../app/server/worktrees/changes.ts';
@@ -60,7 +61,7 @@ Deno.test('worktreeTargets: helpers of the project: working ones are active, a m
 });
 
 function git(cwd: string, ...args: string[]) {
-  const o = new Deno.Command('git', { args: ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], cwd, stdout: 'null', stderr: 'piped' }).outputSync();
+  const o = gitCommand({ args: ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], cwd, stdout: 'null', stderr: 'piped' }).outputSync();
   if (!o.success) throw new Error(`git ${args.join(' ')}: ${new TextDecoder().decode(o.stderr)}`);
 }
 
@@ -78,7 +79,7 @@ Deno.test('getCounts: the numbers of a folded section without a file list; new f
     // against a snapshot commit: what came after it only
     git(dir, 'add', '-A');
     git(dir, 'commit', '-q', '-m', 'S');
-    const s = new TextDecoder().decode(new Deno.Command('git', { args: ['rev-parse', 'HEAD'], cwd: dir, stdout: 'piped' }).outputSync().stdout).trim();
+    const s = new TextDecoder().decode(gitCommand({ args: ['rev-parse', 'HEAD'], cwd: dir, stdout: 'piped' }).outputSync().stdout).trim();
     Deno.writeTextFileSync(`${dir}/later.txt`, 'l\n');
     assertEquals(await getCounts(dir, s), { git: true, files: 1, added: 1, removed: 0 });
     assertEquals(await getCounts(dir, 'not-a-commit'), { git: true, files: 1, added: 1, removed: 0 }, 'an unknown base falls back to HEAD');

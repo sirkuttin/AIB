@@ -166,7 +166,9 @@ function compare(beforeByFile, afterByFile) {
 
 // ---------------------------------------------------------------- inputs
 
-const git = (args) => execFileSync('git', ['-C', REPO, ...args], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+// no inherited GIT_* (GIT_DIR / GIT_INDEX_FILE would aim git at another repo)
+const CLEAN_ENV = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.toUpperCase().startsWith('GIT_')));
+const git = (args) => execFileSync('git', ['-C', REPO, ...args], { env: CLEAN_ENV, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
 const gitShow = (file, commit = BASE_COMMIT) => git(['show', `${commit}:app/${file}`]).toString('utf8');
 
 function baseAvailable() {

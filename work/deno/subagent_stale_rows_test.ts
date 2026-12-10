@@ -6,12 +6,13 @@
  *           parent's turn end; a recent one is left alone
  * The page half: work/test_subagents_ui.js.
  */
+import { gitCommand } from '../../tools/git_env.ts';
 import { assert, assertEquals } from './_assert.ts';
 import { readSubagents, type SubagentChat, STALE_RUNNING_S, SubagentWorktrees, unlandedOf } from '../../app/server/subagents/service.ts';
 import { join } from '../../app/server/platform/path.ts';
 
 function git(cwd: string, ...args: string[]): string {
-  const out = new Deno.Command('git', { args: ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', ...args], cwd, stdout: 'piped', stderr: 'piped' })
+  const out = gitCommand({ args: ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', ...args], cwd, stdout: 'piped', stderr: 'piped' })
     .outputSync();
   if (!out.success) throw new Error(`git ${args.join(' ')}: ${new TextDecoder().decode(out.stderr)}`);
   return new TextDecoder().decode(out.stdout);

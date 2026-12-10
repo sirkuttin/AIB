@@ -17,6 +17,7 @@
  * Real AIB server (own data folder, free ports), headless Chrome/Edge, the fake agent, a fake desktop-window list (K4) behind the
  * real route (web/windows_route.ts). Nothing is shown on screen. Gives up after 15 minutes.
  */
+import { gitCommand } from '../../tools/git_env.ts';
 import { projectKey } from '../../app/server/desktop/project_delete.ts';
 import { WindowsRoute } from '../../app/server/web/windows_route.ts';
 import { assert, assertEquals } from './_assert.ts';
@@ -75,7 +76,7 @@ async function typeAndSend(p: Page, text: string): Promise<void> {
 }
 
 const gitInit = async (dir: string) => {
-  const r = await new Deno.Command('git', { args: ['init', '-q', dir], stdout: 'null', stderr: 'null' }).output();
+  const r = await gitCommand({ args: ['init', '-q', dir], stdout: 'null', stderr: 'null' }).output();
   assert(r.success, 'git init');
 };
 

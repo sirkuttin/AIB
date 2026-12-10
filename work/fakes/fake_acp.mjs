@@ -418,7 +418,9 @@ print("hello")
     } else if (promptText.startsWith('commit:')) {
       // the repository's own line-ending setting applies, as for a real agent
       const git = ['-c', 'user.name=fake-agent', '-c', 'user.email=t@t'];
-      const opts = { cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true };
+      // no inherited GIT_* (GIT_DIR / GIT_INDEX_FILE would aim this git at another repo)
+      const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.toUpperCase().startsWith('GIT_')));
+      const opts = { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true };
       execFileSync('git', [...git, 'add', '-A'], opts);
       execFileSync('git', [...git, 'commit', '-m', promptText.slice(7)], opts);
       let head = '';

@@ -6,6 +6,7 @@
  * through the store's merge without losing its unsaved typing, a doc.aibdoc that does not parse is never written, a doc deleted on one
  * PC while edited on the other stays, a plain delete closes the other PC's open doc, and the Docs switch off on one side stops it all.
  */
+import { gitCommand } from '../../tools/git_env.ts';
 import { assert, assertEquals } from './_assert.ts';
 import { pc, tempDir } from './_remote_fixture.ts';
 import { UserClient } from './_docs.ts';
@@ -18,7 +19,7 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // ---- helpers -------------------------------------------------------------------------------------------------------------------
 async function git(cwd: string, ...args: string[]) {
-  const out = await new Deno.Command('git', { args, cwd, stdout: 'piped', stderr: 'piped' }).output();
+  const out = await gitCommand({ args, cwd, stdout: 'piped', stderr: 'piped' }).output();
   if (!out.success) throw new Error(`git ${args.join(' ')}: ${new TextDecoder().decode(out.stderr)}`);
 }
 async function repo(parent: string, name: string, remote: string): Promise<string> {

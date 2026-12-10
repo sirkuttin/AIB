@@ -10,6 +10,7 @@
  *   a stopped subagent never lands by itself; merge_helper with its id lands it
  *   ownSubagentPath (security review SF 9): only <root>\<repo hash>\sub-*, never the hash folder, never outside the root
  */
+import { gitCommand } from '../../tools/git_env.ts';
 import { assert, assertEquals } from './_assert.ts';
 import { FAKE, FAKE_UNIQUE, pause, NODE, until } from './_connection.ts';
 import { makeRepo, read, runGit, write } from './_worktree_fixtures.ts';
@@ -106,7 +107,7 @@ class Box {
   snapshotOfFolder(): string {
     const index = pathOf(this.dir, `snapshot-index-${++this.n}`);
     const run = (...args: string[]) => {
-      const done = new Deno.Command('git', {
+      const done = gitCommand({
         args: ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args],
         cwd: this.project,
         env: { GIT_INDEX_FILE: index },

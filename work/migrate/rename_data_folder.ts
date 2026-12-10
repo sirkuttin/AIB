@@ -42,6 +42,7 @@
  * holds the old and new names; default %LOCALAPPDATA% / the XDG state folder; tests use it), --wsl-root <linux path> (tests).
  * Exit code 0 = done (or plan printed), 1 = refused or failed (nothing changed unless the output says so).
  */
+import { gitCommand } from '../../tools/git_env.ts';
 import { dataDirName } from "../../app/server/wsl/install.ts";
 import {
   hasDataMarker,
@@ -360,7 +361,7 @@ async function repairWorktrees(root: string, lines: string[]): Promise<void> {
   let ok = 0;
   for (const wt of wts) {
     try {
-      const r = await new Deno.Command("git", {
+      const r = await gitCommand({
         args: ["-C", wt, "worktree", "repair", wt],
         stdout: "piped",
         stderr: "piped",

@@ -1,3 +1,4 @@
+import { gitCommand } from './git_env.ts';
 /**
  * Which tests cover which files: the map behind `deno task test:affected`. It is generated from the code on every run (a second or
  * two), so it never goes stale; the only hand-kept parts are EXTRA_EDGES and the UI fallback below.
@@ -32,7 +33,7 @@ export interface Graph {
 }
 
 function git(args: string[]): string {
-  const r = new Deno.Command('git', { args: ['-C', ROOT, ...args], stdout: 'piped', stderr: 'piped' }).outputSync();
+  const r = gitCommand({ args: ['-C', ROOT, ...args], stdout: 'piped', stderr: 'piped' }).outputSync();
   if (!r.success) throw new Error(`git ${args.join(' ')}: ${new TextDecoder().decode(r.stderr)}`);
   return new TextDecoder().decode(r.stdout);
 }

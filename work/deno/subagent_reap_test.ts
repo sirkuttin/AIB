@@ -11,6 +11,7 @@
  *   WSL (real distro, AIB_WSL_E2E=<distro>; skipped without it): hook 2 tags the subagent's call through the Linux keeper, the helper's reaper
  *     shuts its processes down over /proc, AIB posts the line once; another subagent's cookie is left alone
  */
+import { gitCommand } from '../../tools/git_env.ts';
 import { assert, assertEquals } from './_assert.ts';
 import { configure, issueHookKey } from '../../app/server/artifacts/keys.ts';
 import { ArtifactMcpHttp } from '../../app/server/artifacts/mcp_http.ts';
@@ -80,7 +81,7 @@ function alive(pid: number, started: number): boolean {
 }
 
 function git(cwd: string, ...args: string[]): void {
-  const out = new Deno.Command('git', {
+  const out = gitCommand({
     args: ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', ...args],
     cwd,
     stdout: 'piped',

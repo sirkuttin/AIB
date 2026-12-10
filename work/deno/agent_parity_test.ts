@@ -15,6 +15,7 @@
  * steering, the systemPrompt capability, their real permission shapes and mode ids.
  * Windows and Linux hosts: a WSL chat is judged by what AIB can do for the agent in a distro (the WSL detection cell).
  */
+import { gitCommand } from '../../tools/git_env.ts';
 import { assert, assertEquals } from "./_assert.ts";
 import { FAKE, NODE, until } from "./_connection.ts";
 import { Connection } from "../../app/server/acp/connection.ts";
@@ -175,7 +176,7 @@ interface Facts {
 }
 
 function sh(args: string[], cwd: string) {
-  const r = new Deno.Command("git", {
+  const r = gitCommand({
     args,
     cwd,
     stdout: "null",

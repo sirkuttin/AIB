@@ -7,6 +7,7 @@
  *     a click opens Settings > Sync at the project, a focus change never changes the mark, a conflict file in Files shows the pill and
  *     the three icons, and Compare, Keep this and Keep other work from those icons.
  */
+import { gitCommand } from '../../tools/git_env.ts';
 import process from 'node:process';
 import { assert, assertEquals } from './_assert.ts';
 import { pc, tempDir } from './_remote_fixture.ts';
@@ -25,7 +26,7 @@ void WATCH_ONLY;
 
 // ---- helpers -------------------------------------------------------------------------------------------------------------------
 async function git(cwd: string, ...args: string[]) {
-  const out = await new Deno.Command('git', { args, cwd, stdout: 'piped', stderr: 'piped' }).output();
+  const out = await gitCommand({ args, cwd, stdout: 'piped', stderr: 'piped' }).output();
   if (!out.success) throw new Error(`git ${args.join(' ')}: ${new TextDecoder().decode(out.stderr)}`);
 }
 async function repo(parent: string, name: string, remote: string): Promise<string> {

@@ -14,6 +14,7 @@
  * Run (from app): deno test -A ../../work/deno/works_in_e2e_test.ts   (ignored without Chrome or Edge)
  * AIB_WORKS_IN_SHOTS=<folder> saves a screenshot of each state there.
  */
+import { gitCommand } from '../../tools/git_env.ts';
 import { assert, assertEquals } from './_assert.ts';
 import { browserPath, type Chat, Lab, ownerProblems, type Page, settle } from './_scroll_lab.ts';
 
@@ -88,7 +89,7 @@ const screen = (page: Page) =>
 worksInTest('20: New chat has no Works in chip or note, the folder line is "<folder> · main", connect sends no ownCopy', async (lab) => {
   const page = lab.page;
   // with Git, so the folder line names a branch (the line the chip once changed)
-  const git = (...args: string[]) => new Deno.Command('git', { args, cwd: lab.fx.workspace, stdout: 'null', stderr: 'null' }).outputSync();
+  const git = (...args: string[]) => gitCommand({ args, cwd: lab.fx.workspace, stdout: 'null', stderr: 'null' }).outputSync();
   git('init', '-q', '-b', 'main');
   git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'base');
   await newChat(page);

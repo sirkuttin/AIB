@@ -3,6 +3,7 @@
  * what git is doing in a folder (S2: merge, rebase, cherry-pick, stash lock, branch, detached HEAD, a linked worktree), and the
  * autostash setting (only on a repo that tracks aib-docs, never over a value the owner set).
  */
+import { gitCommand } from '../../tools/git_env.ts';
 import { assert, assertEquals } from './_assert.ts';
 import { isSecretPath } from '../../app/server/pcsync/rules.ts';
 import { parseFrame } from '../../app/server/pcsync/frames.ts';
@@ -12,7 +13,7 @@ import { DocStore } from '../../app/server/docs/store.ts';
 
 const sep = Deno.build.os === 'windows' ? '\\' : '/';
 async function git(cwd: string, ...args: string[]) {
-  const out = await new Deno.Command('git', { args, cwd, stdout: 'piped', stderr: 'piped' }).output();
+  const out = await gitCommand({ args, cwd, stdout: 'piped', stderr: 'piped' }).output();
   if (!out.success) throw new Error(`git ${args.join(' ')}: ${new TextDecoder().decode(out.stderr)}`);
   return new TextDecoder().decode(out.stdout).trim();
 }

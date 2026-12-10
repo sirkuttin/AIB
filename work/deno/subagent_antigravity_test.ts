@@ -9,6 +9,7 @@
  *        only AIB's; nesting refused; Stop makes it done (an error stops it); a woken subagent runs again
  *   the record: removal after landing takes agy's worktree and branch (and only theirs)
  */
+import { gitCommand } from '../../tools/git_env.ts';
 import { assert, assertEquals } from './_assert.ts';
 import { fake, until } from './_connection.ts';
 import { withEnv } from './_agents.ts';
@@ -47,7 +48,7 @@ const sep = WIN ? '\\' : '/';
 type Json = Record<string, unknown>;
 
 function git(cwd: string, ...args: string[]): string {
-  const out = new Deno.Command('git', {
+  const out = gitCommand({
     args: ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', ...args],
     cwd,
     stdout: 'piped',

@@ -1,3 +1,4 @@
+import { gitCommand } from '../../tools/git_env.ts';
 /**
  * One-time rewrite for the move outputs/agent-studio -> app/ (page files -> app/page/, host/studio.ts -> host/aib.ts,
  * web/studio_routes.ts -> web/aib_routes.ts). Already applied (2026-11-24); kept as the record of what changed.
@@ -9,7 +10,7 @@
  */
 const apply = Deno.args.includes('--apply');
 const run = async (args: string[]) =>
-  new TextDecoder().decode((await new Deno.Command('git', { args, stdout: 'piped' }).output()).stdout);
+  new TextDecoder().decode((await gitCommand({ args, stdout: 'piped' }).output()).stdout);
 
 const pageNames = (await run(['ls-files', 'app/page'])).split('\n').filter(Boolean).map((p) => p.slice('app/page/'.length));
 const escaped = pageNames.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));

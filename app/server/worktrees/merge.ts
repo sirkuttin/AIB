@@ -1322,8 +1322,28 @@ async function saveLocalVersions(chat: Chat, lo: LocalOnly, version: string, pat
   return `Local-only files are never merged, so these were left out and the main folder's copies were kept: ${parts.join('; ')}`;
 }
 
+/**
+ * Why nothing can land in `project` (and its checked-out `folder`), or '': a repo marked bare (core.bare=true) or a target folder that
+ * is not a work tree takes a new branch tip without updating any files, so the folder would look like the whole change was reverted.
+ */
+export async function landTargetProblem(project: string, folder: string | null): Promise<string> {
+  const bare = strip((await git(['config', '--bool', '--get', 'core.bare'], project, { check: false })).stdout);
+  if (bare === 'true') {
+    return `The repository at ${project} is marked bare (core.bare=true), so landing would move the branch without updating any files. ` +
+      'Nothing was landed. Set core.bare back to false for this repository, then try again';
+  }
+  const where = folder ?? project;
+  const inside = strip((await git(['rev-parse', '--is-inside-work-tree'], where, { check: false })).stdout);
+  if (inside !== 'true') {
+    return `${where} is not a work tree (no files are checked out there), so landing would move the branch without updating any files. Nothing was landed`;
+  }
+  return '';
+}
+
 async function land(chat: Chat, tip: string, title: unknown): Promise<MergeResult> {
   const folder = await baseCheckout(chat.project, chat.base);
+  const bad = await landTargetProblem(chat.project, folder);
+  if (bad) throw new Refused(bad, 'not_a_work_tree');
   if (folder) {
     // a builder's landing waits for the busy folder silently (owner 2026-11-25: no "Couldn't land yet" lines for a passing lock)
     const why = chat.options.builder ? await waitForFolder(folder) : await folderState(folder);
