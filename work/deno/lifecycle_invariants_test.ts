@@ -187,7 +187,7 @@ Deno.test('I14 and I15: app/server/ has no `git worktree remove` call and no git
       `${dir}/worktrees/bad.ts`,
       [
         "await git(['worktree', 'remove', '--force', path], project);",
-        "const p = new Deno.Command('git', { args: ['status'] });",
+        "const p = new Deno.Command(" + "'git', { args: ['status'] });",
         "// await git(['worktree', 'remove', path]) in a comment is fine",
         "const deny = 'git worktree remove';",
       ].join('\n'),
