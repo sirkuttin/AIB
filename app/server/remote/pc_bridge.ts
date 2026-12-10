@@ -45,6 +45,7 @@ import { readWslBytes } from '../wsl/artifact_read.ts';
 import { WslHelperError } from '../wsl/contract.ts';
 import { isBlocked } from './path_guard.ts';
 import { MAX_TOTAL_ATTACHMENT_BYTES } from '../acp/attachments.ts';
+import { HostUnavailable } from '../host/host_client.ts';
 import { answeredElsewhere, answerOf, answersOf } from '../attention/answers.ts';
 
 export const DEVICE_HEADER = 'X-AIB-Device';
@@ -67,13 +68,20 @@ export const REFUSED_HEADERS: readonly string[] = [
 
 /**
  * Rate limit per device (design v2 section 7). Phase 1b tuned it to the computer page: its first load and opening a chat send a
- * burst of page requests at once (about 40 for a first load with one chat open, after remote-auth.js shares in-flight reads and
- * keeps slow-changing ones for 1.5 s; two windows or a split pane double that), then it polls 2-4 a second. A burst of 100 (the
- * first load takes under half, so a second window or a reload mid-load still fits), 20 per second sustained: a page never waits, a
- * runaway tab still cannot starve AIB (it is out of tokens after about 5 s above the sustained rate).
+ * burst of page requests at once. remote-auth.js shares in-flight reads, keeps slow-changing ones for 1.5 s and sends the reads
+ * of one moment as ONE batch request (POST /api/remote/pc/batch, a token per 4 reads), so a first load with one chat open
+ * makes about 17 requests and a chat switch about 6 (work/deno/remote_pc_page_e2e_test.ts asserts both); two windows or a split
+ * pane double that, then it polls 1-2 a second. A burst of 60 (a first load takes under a third, so a second window or a reload
+ * mid-load still fits), 20 per second sustained: a page never waits, a runaway tab still cannot starve AIB (it is out of tokens
+ * after about 3 s above the sustained rate).
  */
-export const RATE_BURST = 100;
+export const RATE_BURST = 60;
 export const RATE_PER_SECOND = 20;
+export const BATCH_ROUTE = '/api/remote/pc/batch';
+/** The most page reads one batch carries (POST /api/remote/pc/batch). */
+export const BATCH_MAX = 24;
+/** Reads outside /api/live/ a batch may carry (the page's own reads of AIB's lists and saved chats). */
+const BATCH_OTHER = new Set(['/api/sessions', '/api/agents', '/api/commands', '/api/transcript']);
 export class RateLimit {
   #buckets = new Map<string, { tokens: number; at: number }>();
   constructor(
@@ -191,6 +199,77 @@ export class PcBridge {
       await drain(request);
       return device;
     }
+    return await this.#serve(request, url, method, device);
+  }
+
+  /**
+   * POST /api/remote/pc/batch { paths: ["/api/live/list?...", ...] }: up to BATCH_MAX page reads in one request, so a first load
+   * costs a few rate-limit tokens (one per 4 reads) and one round trip instead of twenty. Each read is judged exactly as if it came alone (the same
+   * route table, scope and path rules); only GETs of the page's own reads are taken, and each answer carries its own status.
+   */
+  async batch(request: Request, url: URL): Promise<Response> {
+    const bad = PcBridge.refusedHeader(request.headers);
+    if (bad) {
+      await drain(request);
+      return this.host.json(403, { error: 'Page credentials are not accepted here', code: 'page_credential' });
+    }
+    const device = this.#computer(request.headers.get(DEVICE_HEADER), request.headers);
+    if (device instanceof Response) {
+      await drain(request);
+      return device;
+    }
+    if (request.method.toUpperCase() !== 'POST') {
+      await drain(request);
+      return this.host.json(404, { error: 'Not found' });
+    }
+    const read = await readJson(request, 64 * 1024);
+    if (read === 'too_big') return this.host.json(413, { error: 'Invalid request size' });
+    const paths = read === null ? null : read.paths;
+    if (!Array.isArray(paths) || !paths.length || paths.length > BATCH_MAX || paths.some((p) => typeof p !== 'string' || p.length > 4000)) {
+      return this.host.json(400, { error: 'Invalid request' });
+    }
+    // one request, but not free: every 4 reads cost one more token, so a runaway page cannot read 24 times a token
+    for (let i = 1; i < Math.ceil(paths.length / 4); i++) {
+      if (!this.limit.take(device.id)) {
+        return this.host.json(429, { error: 'Too many requests from this computer. Try again in a moment.', code: 'rate_limited' }, { 'Retry-After': '1' });
+      }
+    }
+    const items = await Promise.all((paths as string[]).map(async (p) => {
+      let one: URL;
+      try {
+        one = new URL(p, url);
+      } catch {
+        return { path: p, status: 400, type: '', body: '' };
+      }
+      if (one.origin !== url.origin || !one.pathname.startsWith('/api/live/') && !BATCH_OTHER.has(one.pathname) || PC_OWN_ROUTES.has(`GET ${one.pathname}`)) {
+        return { path: p, status: 404, type: '', body: '' };
+      }
+      const entry = entryFor('GET', one.pathname);
+      if (!entry || entry.kind === 'socket') return { path: p, status: 404, type: '', body: '' };
+      const headers = new Headers(request.headers);
+      headers.delete('Content-Type');
+      headers.delete('Content-Length');
+      try {
+        const answer = await this.#serve(new Request(one, { method: 'GET', headers }), one, 'GET', device);
+        return {
+          path: p,
+          status: answer.status,
+          type: answer.headers.get('Content-Type') ?? '',
+          etag: answer.headers.get('ETag') ?? '',
+          body: await answer.text(),
+        };
+      } catch (error) {
+        const busy = error instanceof HostUnavailable;
+        return { path: p, status: busy ? 503 : 500, type: 'application/json', body: JSON.stringify({ error: busy ? 'AIB is starting its agents. Try again in a moment.' : 'Internal error' }) };
+      }
+    }));
+    return this.host.json(200, { items });
+  }
+
+  /** One request of a computer that is known and within its limit: the route table, the scope check, then AIB's own handler. */
+  async #serve(request: Request, url: URL, method: string, device: Device): Promise<Response> {
+    const { ctx } = this.host;
+    const path = url.pathname;
     const own = PC_OWN_ROUTES.get(`${method} ${path}`);
     if (own) {
       await drain(request);

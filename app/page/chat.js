@@ -6109,6 +6109,7 @@
     const key = aliasKey(c),
       a = paneActEntry(key),
       now = Date.now();
+    let cmdsRead = null;
     if (c.live && !c.live.closed) {
       /* One read stream per chat: a split pane's mirror (tickMirrors) and the main list read this chat on their own timers; this
          timer runs at the same pace but drifts against them, so it takes any read made within one poll period instead of its own
@@ -6123,14 +6124,20 @@
     } else if (isPseudoKey(c.key)) a.rows = [];
     else if (!a.histAt || now - a.histAt > 5000) {
       a.histAt = now;
+      /* a saved chat's commands are asked together with its history and helpers (not after them): they do not depend on either, and
+         a computer's page sends the three reads as one request */
+      if (!/^(live|agent|recovered|store):/.test(c.key) && (!a.cmdAt || now - a.cmdAt > 4000)) {
+        cmdsRead = get('/api/commands', { session: c.key });
+        cmdsRead.catch(() => {});
+      }
       const [w, roster] = await Promise.all([pollHistory(c.key), get('/api/agents', { session: c.key })]);
       a.rows = sortAgents(withLaunched(roster.agents, w.events, c.key));
     }
     if (/^(live|agent|recovered|store):/.test(c.key) || isPseudoKey(c.key)) a.commands = [];
-    else if (!a.cmdAt || now - a.cmdAt > 4000) {
+    else if (!a.cmdAt || now - a.cmdAt > 4000 || cmdsRead) {
       a.cmdAt = now;
       try {
-        const r = await get('/api/commands', { session: c.key });
+        const r = await (cmdsRead || get('/api/commands', { session: c.key }));
         if (r.pending) {
           a.cmdAt = 0; // still being read the first time: ask again at the next poll
           a.commands ||= [];

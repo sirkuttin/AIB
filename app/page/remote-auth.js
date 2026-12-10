@@ -251,6 +251,125 @@
   const SOON = /^\/api\/(live\/(branch|swarm|ownership|list|read-state|conversation-state|project-prefs|folders\/(gone|kinds)|docs\/list|project\/artifacts|terminal\/list)|sessions|agents|commands|remote\/pc\/(settings|wsl-status))$/;
   const SOON_MS = 1500;
   const soon = new Map(); // address -> { at, status, statusText, headers, bytes }
+  /* Reads the page starts within a moment of each other go to the PC as one request (POST /api/remote/pc/batch: one rate-limit
+     token and one round trip for up to 24 reads; the PC judges each as if it came alone). Not the long state poll, nothing that
+     carries If-None-Match, nothing the PC's older version does not know (a 404 turns batching off for this page). */
+  const BATCHED = /^\/api\/(live\/(branch|swarm|ownership|list|read-state|conversation-state|project-prefs|folders\/(gone|kinds)|docs\/list|project\/(artifacts|changes)|inbox|events|terminal\/list)|sessions|agents|commands|transcript)$/;
+  /* The first seconds of a load start their reads in waves a few dozen ms apart (the lists, then what each list names): they wait
+     longer to go as one. Later reads (a chat switch) wait just long enough to share. */
+  const STARTED = Date.now();
+  const starting = () => Date.now() - STARTED < 5000;
+  const batchWait = () => (starting() ? 150 : 60);
+  const BATCH_MAX = 24;
+  let batchOff = false;
+  let queue = [];
+  let queueTimer = 0;
+  function batchRead(address, options) {
+    const path = address.split('?')[0];
+    const h = options.headers;
+    if (batchOff || !BATCHED.test(path) || (h && h.has('If-None-Match'))) return realFetch(address, options);
+    return new Promise((resolve, reject) => {
+      queue.push({ address, options, resolve, reject });
+      if (queue.length >= BATCH_MAX) sendQueue();
+      else if (!queueTimer) queueTimer = root.setTimeout(sendQueue, batchWait());
+    });
+  }
+  async function sendQueue() {
+    root.clearTimeout(queueTimer);
+    queueTimer = 0;
+    const mine = queue;
+    queue = [];
+    if (!mine.length) return;
+    const each = () => mine.forEach((q) => realFetch(q.address, q.options).then(q.resolve, q.reject));
+    if (mine.length === 1) return each();
+    let r;
+    try {
+      r = await realFetch('/api/remote/pc/batch', {
+        method: 'POST',
+        headers: { 'X-AIB-Device': S.token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ paths: mine.map((q) => q.address) }),
+        cache: 'no-store',
+        credentials: 'same-origin',
+      });
+    } catch (error) {
+      mine.forEach((q) => q.reject(error));
+      return;
+    }
+    if (r.status === 404 || r.status === 405) {
+      batchOff = true; // a PC that is not this version yet: one request each, as before
+      return each();
+    }
+    let items = null;
+    if (r.ok) {
+      try {
+        items = (await r.json()).items;
+      } catch {
+        items = null;
+      }
+    }
+    if (!Array.isArray(items) || items.length !== mine.length) {
+      // the whole batch was refused (401 session ended, 429 limit, Serve's own 502): every read gets that answer
+      const bytes = await r.arrayBuffer().catch(() => new ArrayBuffer(0));
+      const headers = Array.from(r.headers.entries());
+      mine.forEach((q) => q.resolve(new Response(bytes.slice(0), { status: r.ok ? 502 : r.status, headers })));
+      return;
+    }
+    mine.forEach((q, i) => {
+      const it = items[i] || {};
+      const headers = {};
+      if (it.type) headers['Content-Type'] = it.type;
+      if (it.etag) headers.ETag = it.etag;
+      const status = Number(it.status) || 502;
+      q.resolve(new Response(status === 204 || status === 304 ? null : String(it.body || ''), { status, headers }));
+    });
+  }
+  /* The page's own layout and presence posts (a few per load and per chat switch, each saying where things are now) wait a moment and
+     go as one: the newest presence, the layout keys of all of them together (the PC keeps the newest of each key by batch number).
+     Every caller gets the one answer. A post that leaves (keepalive: the page is closing) sends what waits first and goes at once. */
+  const heldWait = () => (starting() ? 700 : 250);
+  const held = new Map(); // address -> { body, waiters, timer, init }
+  let releasing = false;
+  const mergePrefs = (a, b) => ({ ...a, ...b, set: { ...(a.set || {}), ...(b.set || {}) } });
+  function release(address) {
+    const h = held.get(address);
+    if (!h) return;
+    held.delete(address);
+    root.clearTimeout(h.timer);
+    let p;
+    releasing = true;
+    try {
+      p = remoteFetch(address, Object.assign({}, h.init, { body: JSON.stringify(h.body) }));
+    } finally {
+      releasing = false;
+    }
+    p.then(
+      (r) => h.waiters.forEach((w, i) => w.resolve(i ? r.clone() : r)),
+      (e) => h.waiters.forEach((w) => w.reject(e)),
+    );
+  }
+  function holdWrite(address, options) {
+    let body = null;
+    try {
+      body = typeof options.body === 'string' ? JSON.parse(options.body) : null;
+    } catch {
+      body = null;
+    }
+    if (!body || typeof body !== 'object' || options.keepalive) {
+      release(address);
+      return null;
+    }
+    const prefs = address === '/api/remote/pc/view-prefs';
+    return new Promise((resolve, reject) => {
+      const h = held.get(address);
+      if (h) {
+        h.body = prefs ? mergePrefs(h.body, body) : body;
+        h.waiters.push({ resolve, reject });
+        return;
+      }
+      const init = Object.assign({}, options, { signal: undefined });
+      held.set(address, { body, waiters: [{ resolve, reject }], init, timer: root.setTimeout(() => release(address), heldWait()) });
+    });
+  }
   async function remoteFetch(input, init) {
     const req = input instanceof Request ? input : null;
     let url;
@@ -276,6 +395,10 @@
     if (!options.method) options.method = method;
     // keepalive bodies are capped at 64 KB in all; a bigger one goes without
     if (options.keepalive && !(typeof options.body === 'string' && options.body.length < 32000)) delete options.keepalive;
+    if (method === 'POST' && !releasing && !req && (url.pathname === '/api/remote/pc/view-prefs' || url.pathname === '/api/remote/pc/presence')) {
+      const waits = holdWrite(url.pathname, options);
+      if (waits) return waits;
+    }
     // the same read asked twice at once (two scripts wanting the same list) goes to the PC once
     if (method !== 'GET' && method !== 'HEAD' && !/^\/api\/(live\/presence|remote\/pc\/(presence|view-prefs))$/.test(url.pathname) && !/^\/api\/live\/view-prefs$/.test(url.pathname)) soon.clear();
     const keep = method === 'GET' && !req && SOON.test(url.pathname) ? url.pathname + url.search : '';
@@ -301,7 +424,7 @@
     let response;
     try {
       if (share) {
-        const one = realFetch(url.pathname + url.search, Object.assign({}, options, { signal: undefined }));
+        const one = batchRead(url.pathname + url.search, Object.assign({}, options, { signal: undefined }));
         reads.set(flightKey, one);
         const done = () => reads.delete(flightKey);
         one.then(done, done);

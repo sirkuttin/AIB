@@ -11,7 +11,7 @@ import { assert, assertEquals } from './_assert.ts';
 import { ROUTE_LIST } from '../../app/server/web/routes.ts';
 import { readRemotePort } from '../../app/server/remote/port.ts';
 import { entryFor, PC_ROUTES, SAFE_MODES } from '../../app/server/remote/pc_routes.ts';
-import { DEVICE_HEADER, DEVICE_PROTOCOL_PREFIX, RateLimit, REFUSED_HEADERS } from '../../app/server/remote/pc_bridge.ts';
+import { BATCH_MAX, BATCH_ROUTE, DEVICE_HEADER, DEVICE_PROTOCOL_PREFIX, RateLimit, REFUSED_HEADERS } from '../../app/server/remote/pc_bridge.ts';
 import {
   guardNewProject,
   insideProjects,
@@ -620,4 +620,46 @@ Deno.test('safe modes are the approval-keeping ones only', () => {
   for (const m of ['bypassPermissions', 'acceptEdits', 'dontAsk', 'yolo', 'full-access', 'auto']) {
     assert(!SAFE_MODES.has(m.toLowerCase()), m);
   }
+});
+
+Deno.test({
+  ...OPTS,
+  name: 'batch of page reads: a token per 4 reads, each read judged alone (scope, route table, never routes), at most 24, GETs of the page only',
+  async fn() {
+    const s = await remoteOn();
+    try {
+      const a = await pairPhone(s, 'Laptop', undefined, 'computer');
+      const server = s.ctx.phone.server!;
+      // a bucket of 3: the batch of 7 reads takes 2 tokens (one, and one more per 4 reads; a request each would run it dry)
+      (server.bridge as unknown as { limit: RateLimit }).limit = new RateLimit(3, 0.001);
+      const paths = ['/api/live/list', '/api/sessions', '/api/live/swarm', '/api/live/bootstrap', '/api/live/prompt', '/api/remote/pc/settings', '/nope'];
+      const one = await call(s, a.token, 'POST', BATCH_ROUTE, { paths });
+      assertEquals(one.status, 200, one.text);
+      const items = one.json.items as { path: string; status: number; body: string }[];
+      assertEquals(items.map((i) => i.path), paths);
+      // the same answers as the single requests (taken with a fresh bucket)
+      (server.bridge as unknown as { limit: RateLimit }).limit = new RateLimit(1e6, 1e6);
+      for (const i of items.slice(0, 3)) {
+        const alone = await call(s, a.token, 'GET', i.path);
+        assertEquals(i.status, alone.status, i.path);
+        assertEquals({ ...JSON.parse(i.body), now: 0 }, { ...alone.json, now: 0 }, i.path);
+      }
+      assertEquals(items[3].status, 403, 'a never route is refused inside a batch');
+      assertEquals(items[4].status, 404, 'a POST route is no GET read');
+      assertEquals(items[5].status, 404, 'only the page reads (/api/live/ and the lists), never the computer routes');
+      assertEquals(items[6].status, 404);
+      const many = await call(s, a.token, 'POST', BATCH_ROUTE, { paths: Array.from({ length: BATCH_MAX + 1 }, () => '/api/live/list') });
+      assertEquals(many.status, 400);
+      assertEquals((await call(s, a.token, 'POST', BATCH_ROUTE, { paths: 'x' })).status, 400);
+      const away = 'https://evil.example/api/live/list';
+      assertEquals((await call(s, a.token, 'POST', BATCH_ROUTE, { paths: [away] })).json.items, [{ path: away, status: 404, type: '', body: '' }]);
+      // a phone and a page credential are refused like on any bridged route
+      const phone = await pairPhone(s, 'Pixel 9');
+      assertEquals((await call(s, phone.token, 'POST', BATCH_ROUTE, { paths: ['/api/live/list'] })).status, 403);
+      assertEquals((await call(s, a.token, 'POST', BATCH_ROUTE, { paths: ['/api/live/list'] }, { 'X-Studio-Token': 'x' })).json.code, 'page_credential');
+      assertEquals((await call(s, 'not-a-token', 'POST', BATCH_ROUTE, { paths: ['/api/live/list'] })).status, 401);
+    } finally {
+      await s.close();
+    }
+  },
 });

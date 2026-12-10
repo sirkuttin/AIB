@@ -54,7 +54,7 @@ import type { ToastCodes } from '../desktop/toast.ts';
 import { onceOptions } from '../desktop/toast.ts';
 import { pushActs, rowSig, scopeOfAct } from './push_acts.ts';
 import { getLogger } from '../core/log.ts';
-import { PC_OWN_ROUTES, PcBridge } from './pc_bridge.ts';
+import { BATCH_ROUTE, PC_OWN_ROUTES, PcBridge } from './pc_bridge.ts';
 import { answeredElsewhere, answerOf, answersOf } from '../attention/answers.ts';
 import type { DeviceSockets } from './pc_sockets.ts';
 import { entryFor } from './pc_routes.ts';
@@ -568,6 +568,7 @@ export class RemoteServer {
     const path = url.pathname;
     const method = request.method.toUpperCase() === 'HEAD' ? 'GET' : request.method.toUpperCase();
     const auth = ROUTE_AUTH.get(`${method} ${path}`);
+    if (method === 'POST' && path === BATCH_ROUTE && request.headers.has(DEVICE_HEADER)) return await this.#batch(request, url, method, path);
     const bridged = auth ? null : this.#forBridge(method, path, request.headers);
     if (bridged) return await this.#bridge(request, url, method, path, bridged);
     if (request.headers.get('Upgrade') !== null) {
@@ -631,6 +632,22 @@ export class RemoteServer {
       return this.json(500, { error: 'Internal error' });
     }
     return this.json(404, { error: 'Not found' });
+  }
+
+  /** A computer's batch of page reads (remote/pc_bridge.ts batch): this port's gate, then each read as if it came alone. */
+  async #batch(request: Request, url: URL, method: string, path: string): Promise<Response> {
+    const refused = this.gate.check({ method, path, headers: request.headers }, 'api');
+    if (refused) {
+      await drain(request);
+      const [status, message] = REMOTE_REASONS[refused];
+      return this.json(status, { error: message, code: refused });
+    }
+    try {
+      return await this.bridge.batch(request, url);
+    } catch (error) {
+      plog.exception(error, 'Computer batch failed');
+      return this.json(500, { error: 'Internal error' });
+    }
   }
 
   /** Phase 1a: a computer's page-route request or socket, after this port's gate (PcBridge does the rest). */

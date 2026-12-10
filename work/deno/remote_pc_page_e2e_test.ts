@@ -456,7 +456,7 @@ async function serveAll(
         });}
       if (url.pathname.startsWith('/api/')) {
         seen.requests++;
-        if (Deno.env.get('REQ_LOG')) console.log('REQ', method, url.pathname);
+        if (Deno.env.get('REQ_LOG')) console.log('REQ', Math.round(performance.now()) % 100000, method, url.pathname + url.search);
       }
       if (
         url.pathname.startsWith('/api/live/') ||
@@ -512,9 +512,11 @@ async function serveAll(
   });
 }
 
-// request budgets: a first load with a chat open takes under half of the bridge's burst (RATE_BURST = 100), a chat switch a fraction
-const LOAD_BUDGET = 48;
-const SWITCH_BUDGET = 22; // measured 12-17 (a second of pollers included)
+// request budgets (the page's batch of reads counts as one request): a first load with a chat open is under a third of the bridge's
+// burst (RATE_BURST = 60), a chat switch a tenth. Measured 17 and 5-6 (a second of pollers included); before batching 31 and 9.
+const LOAD_BUDGET = 20;
+const SWITCH_BUDGET = 6;
+const SCENARIO_BUDGET = 30; // three chat switches, a message and the Activity pane, after the load
 
 Deno.test({
   ...OPTS,
@@ -523,6 +525,7 @@ Deno.test({
   async fn() {
     const s = await remoteOn();
     const browser = await Browser.launch();
+    browser.pollScale = 1; // the app's own poll pace: request counts below are what a real page makes
     try {
       s.chats.push({
         id: 'c1',
@@ -557,6 +560,19 @@ Deno.test({
         attention: { state: 'idle', needs: 0, turnEndedAt: null, busySince: null },
         subagents: {},
         events: [{ seq: 1, kind: 'user', time: Date.now() / 1000 - 30, data: { text: 'Second chat here' } }],
+        permissions: [],
+        elicitations: [],
+      });
+      s.chats.push({
+        id: 'c3',
+        provider: 'claude',
+        sessionId: 's3',
+        cwd: s.project,
+        busy: false,
+        closed: false,
+        attention: { state: 'idle', needs: 0, turnEndedAt: null, busySince: null },
+        subagents: {},
+        events: [{ seq: 1, kind: 'user', time: Date.now() / 1000 - 20, data: { text: 'Third chat here' } }],
         permissions: [],
         elicitations: [],
       });
@@ -631,6 +647,7 @@ Deno.test({
       })`);
       seen.requests = 0;
       seen.bridged.length = 0;
+      if (Deno.env.get('REQ_LOG')) console.log('MARK first load');
       await page.goto(`https://${NAME}/`);
       await page.waitFor(
         'location.pathname === "/pc.html"',
@@ -667,6 +684,7 @@ Deno.test({
       const loadRequests = seen.requests;
       // switching to another chat: its events and state, and what its panels read
       const beforeSwitch = seen.requests;
+      if (Deno.env.get('REQ_LOG')) console.log('MARK switch');
       await page.eval(
         `document.querySelectorAll('#connections [data-key]')[1].click()`,
       );
@@ -681,9 +699,34 @@ Deno.test({
           t.filter((x) => x >= t[i] && x < t[i] + 1000).length,
         );
       }
-      // the request budget (the burst is 100 per computer): a first load and one chat switch each use well under half of it
+      // the request budget (the burst is 60 per computer, RATE_BURST)
       assert(loadRequests <= LOAD_BUDGET, `first load made ${loadRequests} API requests (budget ${LOAD_BUDGET})`);
       assert(switchRequests <= SWITCH_BUDGET, `a chat switch made ${switchRequests} API requests (budget ${SWITCH_BUDGET})`);
+      // owner scenario: switch between three chats, send a message, open Activity: nothing rate limited, the same content, a budget
+      const scenarioFrom = seen.requests;
+      const showing = (text: string) => `document.getElementById('messages').textContent.includes(${JSON.stringify(text)})`;
+      for (const [index, text] of [[0, 'Fix the menu'], [2, 'Third chat here'], [1, 'Second chat here'], [0, 'Fix the menu']] as const) {
+        await page.eval(`document.querySelectorAll('#connections [data-key]')[${index}].click()`);
+        await page.waitFor(showing(text), 10000, `chat ${index} shows "${text}"`);
+        assert(!(await page.eval<boolean>(showing('Nothing here'))), 'no other content');
+      }
+      // the agent host takes the prompt and records it as the chat's next event
+      s.answerLive((name, body) => {
+        const chat = s.chats.find((x) => x.id === body.id);
+        if (name === 'prompt' && chat) {
+          chat.events.push({ seq: (Number(chat.events.at(-1)?.seq) || 0) + 1, kind: 'user', time: Date.now() / 1000, data: { text: String(body.text) } });
+          return [200, { accepted: true, duplicate: false, turnState: 'done' }];
+        }
+        return [200, { ok: true }];
+      });
+      await page.eval(`(() => { const p = document.getElementById('prompt'); p.value = 'Scenario hello'; p.dispatchEvent(new Event('input', { bubbles: true })); document.getElementById('promptForm').requestSubmit(); })()`);
+      await page.waitFor(showing('Scenario hello'), 10000, 'the sent message shows');
+      await page.eval(`document.getElementById('activityStrip').click()`);
+      await new Promise((r) => setTimeout(r, 1200));
+      const scenarioRequests = seen.requests - scenarioFrom;
+      console.log(`scenario (3 switches, a message, Activity): ${scenarioRequests} API requests`);
+      assert(scenarioRequests <= SCENARIO_BUDGET, `the scenario made ${scenarioRequests} API requests (budget ${SCENARIO_BUDGET})`);
+      assertEquals(seen.limited, [], 'nothing rate limited in the scenario');
       console.log(
         `first load: ${loadRequests} to load with a chat open, ${switchRequests} for a chat switch; ${seen.requests} API requests, ${t.length} bridged, busiest second ${busiest}`,
       );
