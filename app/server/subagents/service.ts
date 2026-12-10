@@ -1697,13 +1697,13 @@ export class SubagentWorktrees {
     const entries = Object.values(readHelpers(this.stateDir)).filter((h) => h.kind === 'subagent' && h.parent?.live === chatId);
     for (const h of entries) {
       const id = h.sub?.agentId;
-      if (id) out[id] = { where: OWN_WORKTREE, landing: landingWords(h), ended: endedAtOf(h) };
+      if (id) out[id] = { where: OWN_WORKTREE, landing: landingWords(h), ended: endedAtOf(h), ...unlandedOf(h) };
     }
     for (const r of this.ofChat(chatId)) {
       if (!r.agentId || (out[r.agentId] && r.state !== 'running')) continue;
       const where = r.userHook && r.adopted && !r.adopted.verified ? `Not isolated: ${r.stoppedWhy || 'its worktree is not this project\'s'}` : OWN_WORKTREE;
       if (r.state === 'running' || r.state === 'done' || (r.state === 'user-hook' && r.adopted?.verified)) {
-        out[r.agentId] = { where, landing: LANDS_AT_TURN_END, ...(r.state === 'done' && (r.continuedAt ?? 0) <= (r.doneAt ?? 0) ? { ended: r.doneAt ?? 1 } : {}) };
+        out[r.agentId] = { where, landing: LANDS_AT_TURN_END, ...(r.state === 'done' && (r.continuedAt ?? 0) <= (r.doneAt ?? 0) ? { ended: r.doneAt ?? 1, unlanded: 'waiting' as const } : {}) };
       } else if (r.state === 'stopped') out[r.agentId] = { where, landing: STOPPED_WORDS, ...((r.continuedAt ?? 0) > (r.stoppedAt ?? r.doneAt ?? 0) ? {} : { ended: r.stoppedAt ?? r.doneAt ?? 1 }) };
     }
     this.#activity.set(chatId, { at: t, value: out });
@@ -1849,6 +1849,12 @@ export interface SubagentActivity {
    * finished, never "running", whatever files its worktree keeps.
    */
   ended?: number;
+  /**
+   * Set while a finished subagent's work has not landed (and was not discarded): 'waiting' (done, landing queued or retried) or
+   * 'failed' (landing failed, it is in the unlanded-work list). Gone once it lands or is discarded. The page keeps such a row
+   * above the "N finished" fold with "Waiting to land" / "Not landed".
+   */
+  unlanded?: 'waiting' | 'failed';
 }
 export const OWN_WORKTREE = 'Own worktree';
 export const LANDS_AT_TURN_END = 'Lands when the turn ends';
@@ -1857,6 +1863,14 @@ export const STOPPED_WORDS = 'Stopped — ask the agent to merge it';
 /** When a swarm subagent entry's subagent ended (entries are only made for ended records): its end second, 1 when not known. */
 export function endedAtOf(h: { sub?: { doneAt?: number }; endedAt?: number; updatedAt?: number }): number {
   return h.sub?.doneAt ?? h.endedAt ?? 1;
+}
+
+/** The unlanded flag of one swarm subagent entry: done or queued = waiting, failed to land = failed, merged/discarded/stopped = none. */
+export function unlandedOf(h: { state: string; landing?: { waitsFor?: string } | null }): { unlanded?: 'waiting' | 'failed' } {
+  if (h.state === 'merged' || h.state === 'discarded' || h.state === 'stopped') return {};
+  if (h.state === 'failed' || h.landing?.waitsFor === 'touched-dirty') return { unlanded: 'failed' };
+  if (h.state === 'done' || h.landing) return { unlanded: 'waiting' };
+  return {};
 }
 
 /** The landing words of one swarm subagent entry. */

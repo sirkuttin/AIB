@@ -44,6 +44,11 @@
       runs = Math.max(0, Number(a.runningCommands) || 0);
     if (runs && c.group === 'finished' && (c.kind === 'completed' || c.kind === 'idle'))
       return { group: 'working', kind: 'waiting-runs', label: 'Waiting on ' + runs + ' background run' + (runs === 1 ? '' : 's') };
+    /* finished but its work has not landed (and was not discarded): above the fold until it lands, "Waiting to land" (landing failed
+       and it is in the unlanded list: "Not landed"). Completed or idle only: a failed or stopped row keeps its own word. */
+    const u = a.worktree && a.worktree.unlanded;
+    if (c.group === 'finished' && (c.kind === 'completed' || c.kind === 'idle') && (u === 'waiting' || u === 'failed'))
+      return { group: 'finished', kind: 'unlanded', label: u === 'failed' ? 'Not landed' : 'Waiting to land' };
     return c;
   }
   /* AIB's own record says this subagent ended (the worktree info's `ended`, a unix second): authoritative over the stream's last
@@ -417,7 +422,12 @@
   function worktreeWords(a, iso, info, now) {
     if (!iso || typeof iso !== 'object') return null;
     if (info && typeof info === 'object' && str(info.where))
-      return { where: str(info.where), landing: str(info.landing), ...(Number(info.ended) > 0 ? { ended: Number(info.ended) } : {}) };
+      return {
+        where: str(info.where),
+        landing: str(info.landing),
+        ...(Number(info.ended) > 0 ? { ended: Number(info.ended) } : {}),
+        ...(info.unlanded === 'waiting' || info.unlanded === 'failed' ? { unlanded: info.unlanded } : {}),
+      };
     const type = str(a && a.agentType);
     if (type && Array.isArray(iso.readOnly) && iso.readOnly.includes(type)) return { where: READ_ONLY_WHERE, landing: '' };
     if (!iso.on) return { where: 'Not isolated: ' + (str(iso.reason) || 'hooks are off'), landing: '' };
@@ -475,7 +485,7 @@
         activity = c.group === 'working' ? doing(a) : '',
         /* went on in the background after a steer (Claude Code): its card says so; no Stop, it runs inside the agent's process */
         background = c.group === 'working' && a.background === true,
-        outcome = c.group === 'finished' ? (c.kind === 'stopped' ? c.label : OUTCOME[c.kind] || '') : '';
+        outcome = c.group === 'finished' ? (c.kind === 'stopped' || c.kind === 'unlanded' ? c.label : OUTCOME[c.kind] || '') : '';
       const when =
         c.group === 'working'
           ? start
@@ -540,7 +550,7 @@
     /* top = working then failed (the always-visible list); done = the other finished rows (collapsed by default). */
     /* A failure of an idle chat with nothing left to land (no changes, merged...) is not news: it folds with the finished rows,
        keeping its red dot and "Failed". While the chat works a fresh failure stays above the fold so it is noticed. */
-    const above = (i) => i.kind === 'failed' && !(idle && !unlanded(i));
+    const above = (i) => i.kind === 'unlanded' || (i.kind === 'failed' && !(idle && !unlanded(i)));
     const top = nest(
       items
         .filter((i) => i.group === 'working')
@@ -554,7 +564,7 @@
       top,
       done,
       working,
-      finished: failedRows.concat(done),
+      finished: top.filter((i) => i.group === 'finished').concat(done),
       failed: failedRows.length,
       cmds: items.reduce((n, i) => n + i.cmds, 0),
     };

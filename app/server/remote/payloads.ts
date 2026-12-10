@@ -60,6 +60,8 @@ export interface Helper {
   stopReason?: string;
   where?: string;
   landing?: string;
+  /** Finished, work not landed yet ('waiting') or landing failed ('failed'): the row stays above the fold. */
+  unlanded?: 'waiting' | 'failed';
   /** The model it runs, as the agent names it ("sonnet", "Opus 5.5"), and when it started and ended (seconds). Row line 2. */
   model?: string;
   startedAt?: number;
@@ -396,6 +398,7 @@ export function helpersOf(subagents: unknown, worktrees?: unknown): { helpers: H
       h.where = str(w.where, 200);
       const landing = str(w.landing, 200);
       if (landing) h.landing = landing;
+      if (w.unlanded === 'waiting' || w.unlanded === 'failed') h.unlanded = w.unlanded;
     }
     all.push(h);
   }

@@ -139,3 +139,36 @@ test("AIB's own end record wins over a stream that still says running (merged + 
   // worktreeWords passes the end second through
   assert.equal(U.worktreeWords({ live: true }, { on: true }, { where: 'Own worktree', landing: 'No changes', ended: 4000 }, 0).ended, 4000);
 });
+
+test('a finished subagent whose work has not landed stays above the fold: "Waiting to land" / "Not landed", folds once landed', () => {
+  const base = (key, wt, extra = {}) => ({
+    key,
+    live: true,
+    state: 'idle',
+    created: 1000,
+    since: 2000,
+    worktree: { where: 'Own worktree', ended: 5000, ...wt },
+    ...extra,
+  });
+  const rows = [
+    base('w', { landing: 'Lands when the turn ends', unlanded: 'waiting' }),
+    base('f', { landing: "Didn't land: it conflicts", unlanded: 'failed' }),
+    base('l', { landing: 'Merged · 2 files' }),
+    base('o', { landing: 'No changes' }),
+  ];
+  const m = U.model(rows, 9000, '', true);
+  const top = Object.fromEntries(m.top.map((i) => [i.key, i.outcome]));
+  assert.deepEqual(top, { w: 'Waiting to land', f: 'Not landed' });
+  assert.deepEqual(m.done.map((i) => i.key).sort(), ['l', 'o']);
+  assert.equal(m.top.find((i) => i.key === 'w').group, 'finished');
+  assert.equal(m.finished.length, 4);
+  // landed: the flag is gone, so it folds like any finished row
+  const landed = U.model([base('w', { landing: 'Merged · 2 files' })], 9000, '', true);
+  assert.equal(landed.top.length, 0);
+  assert.equal(landed.done.length, 1);
+  // a failed row keeps its own word
+  assert.equal(U.classify(base('x', { landing: 'x', unlanded: 'waiting' }, { failed: true })).kind, 'failed');
+  // worktreeWords passes the flag through (the phone shares it)
+  assert.equal(U.worktreeWords({ live: true }, { on: true }, { where: 'Own worktree', landing: '', unlanded: 'waiting' }, 0).unlanded, 'waiting');
+  assert.equal(U.worktreeWords({ live: true }, { on: true }, { where: 'Own worktree', landing: '', unlanded: 'bogus' }, 0).unlanded, undefined);
+});

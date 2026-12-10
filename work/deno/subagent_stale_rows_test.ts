@@ -7,7 +7,7 @@
  * The page half: work/test_subagents_ui.js.
  */
 import { assert, assertEquals } from './_assert.ts';
-import { readSubagents, type SubagentChat, STALE_RUNNING_S, SubagentWorktrees } from '../../app/server/subagents/service.ts';
+import { readSubagents, type SubagentChat, STALE_RUNNING_S, SubagentWorktrees, unlandedOf } from '../../app/server/subagents/service.ts';
 import { join } from '../../app/server/platform/path.ts';
 
 function git(cwd: string, ...args: string[]): string {
@@ -61,11 +61,24 @@ Deno.test('activity: ended records say so; a running one does not', async () => 
     assertEquals(words.agRun.ended, undefined, 'a running subagent is not ended');
     assert((words.agDone.ended ?? 0) > 0, 'a done one is');
     assert((words.agStop.ended ?? 0) > 0, 'a stopped one is');
+    assertEquals(words.agRun.unlanded, undefined, 'a running one has nothing waiting to land');
+    assertEquals(words.agDone.unlanded, 'waiting', 'a done one whose work has not landed waits to land');
+    assertEquals(words.agStop.unlanded, undefined, 'a stopped one keeps its own word');
   } finally {
     await new Promise((r) => setTimeout(r, 300));
     cleanup(project, state);
     Deno.removeSync(dir, { recursive: true });
   }
+});
+
+Deno.test('unlandedOf: done or queued = waiting, failed to land = failed, merged or discarded = cleared', () => {
+  assertEquals(unlandedOf({ state: 'done' }), { unlanded: 'waiting' });
+  assertEquals(unlandedOf({ state: 'done', landing: {} }), { unlanded: 'waiting' });
+  assertEquals(unlandedOf({ state: 'done', landing: { waitsFor: 'touched-dirty' } }), { unlanded: 'failed' });
+  assertEquals(unlandedOf({ state: 'failed' }), { unlanded: 'failed' });
+  assertEquals(unlandedOf({ state: 'merged' }), {});
+  assertEquals(unlandedOf({ state: 'discarded' }), {});
+  assertEquals(unlandedOf({ state: 'working' }), {});
 });
 
 Deno.test('stale: a running record whose stop was lost and whose transcript is long quiet is closed at the turn end; a recent one is not', async () => {

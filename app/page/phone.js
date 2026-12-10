@@ -1085,7 +1085,7 @@
       }
       let wt = '',
         exc = '';
-      const info = str(h.where) ? { where: str(h.where), landing: str(h.landing) } : null;
+      const info = str(h.where) ? { where: str(h.where), landing: str(h.landing), unlanded: h.unlanded } : null;
       if (iso && U.worktreeWords) {
         const w = U.worktreeWords(Object.assign({}, a, { agentType: n.type }), iso, info, 0);
         if (w) {
