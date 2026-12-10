@@ -29,6 +29,7 @@ import { DEFAULT_RULES, pickProvider, WORKSPACE_MODE, workspaceModeOf } from './
 import { baseAgent, isServerEntry, serverIdOf } from '../agents/claude_family.ts';
 import { type ModelServer, modelServerLabel } from '../agents/model_servers.ts';
 import { MODEL_SERVER_AGENTS } from '../agents/claude_family.ts';
+import { refreshCopy } from './refresh.ts';
 import { type ApplyOptions, applyChange, changedFiles, type Outcome } from './undo.ts';
 import { ownWorkReason } from '../subagents/own_work.ts';
 import { ignoredFiles, landSubagentWork, protectedPath, SCRATCH_EXT, scratchFiles } from '../worktrees/subagent_land.ts';
@@ -52,6 +53,7 @@ import {
   wslHelperFacts,
   wslHelperKeep,
   wslHelperLand,
+  wslHelperRefresh,
   wslHelperRemove,
   wslHelpersAvailable,
   wslHelperWork,
@@ -463,6 +465,19 @@ export class Swarm {
           'When the user next asks for helpers they can see, start them then with chat: true.',
       );
     }
+    // A role the user already has an open helper chat for (a listed "Design lead") gets its next job by `message`, never a second helper (owner 2026-12-09).
+    const role = title.toLowerCase().trim();
+    const same = this.registry.all().find((h) =>
+      h.kind !== 'subagent' && h.listed && h.state !== 'discarded' && h.state !== 'failed' && this.#isParent(h, s(caller.id), lasting(caller)) &&
+      role.startsWith(h.title.toLowerCase().trim()) && (role.length === h.title.trim().length || ' :-(\u2013\u2014,'.includes(role[h.title.trim().length]))
+    );
+    if (same) {
+      throw new Refusal(
+        'role_open',
+        `“${same.title}” is already an open chat of the user's (helper ${same.id}, ${same.state === 'merged' ? 'its last work is landed' : same.state}). ` +
+          'Give it this job with helper action message (helper: its id, text: the job): it keeps its chat, starts the job on a fresh copy of main and lands again. Do not start a second helper for the same role.',
+      );
+    }
     const running = this.#runningIn(project);
     const mine = this.#capped(running, caller);
     if (!asChat && mine.length >= MAX_RUNNING) {
@@ -848,26 +863,99 @@ export class Swarm {
    * a new turn when it is idle (which is a restart: the entry goes back to working). The helper reads it as from its main agent.
    */
   async messageHelper(caller: Json, which: string, text: string): Promise<Json> {
-    const h = this.#mine(caller, which);
+    let h = this.#mine(caller, which);
     const body = text.trim();
     if (!body) throw new Refusal('empty', 'message needs `text`');
     if (h.kind === 'subagent') throw new Refusal('no_chat', `${h.id} is a subagent with no chat of its own; it cannot be messaged`);
-    if (h.state === 'merged' || h.state === 'discarded') {
-      throw new Refusal('gone', `“${h.title}” is ${h.state}; its work is closed. Start a new helper for more work.`);
+    if (h.landing || this.#working.has(h.id)) { // its last job is landing: nothing touches its copy until that is done; the message follows
+      const queued = this.#queuedMessages.get(h.id) ?? [];
+      queued.push({ caller, text: body });
+      this.#queuedMessages.set(h.id, queued);
+      return { ok: true, helper: h.id, delivered: 'queued: its last job is landing; the message reaches it as soon as the landing is done' };
+    }
+    if (h.state === 'discarded') {
+      throw new Refusal('gone', `“${h.title}” was discarded; its work is closed. Start a new helper for more work.`);
     }
     const listing = obj(await this.ctx.host.liveList());
     const chats = (Array.isArray(listing.connections) ? listing.connections : []).map(obj).filter((c) => !c.closed);
     const chat = (h.chat.lasting ? chats.find((c) => lasting(c) === h.chat.lasting) : undefined) ?? chats.find((c) => c.id === h.chat.live);
-    if (!chat) throw new Refusal('closed', `“${h.title}” has no open chat any more; it cannot be messaged`);
+    if (!chat) {
+      throw new Refusal(
+        'closed',
+        `“${h.title}” has no open chat any more${h.state === 'merged' ? ' (its work is landed and its chat was closed)' : ''}; it cannot be messaged. Start a new helper for more work.`,
+      );
+    }
+    const idleNow = obj(chat.attention).state === 'idle';
+    const before = h;
+    let fresh = '';
+    if (h.state === 'merged') { // landed, chat still open: its next job runs in this chat, on a fresh copy of the target (owner 2026-12-09)
+      fresh = await this.#continueLanded(h, idleNow);
+      h = this.registry.get(h.id) ?? h;
+    }
     const [code, payload] = await this.ctx.host.liveCall('steer', {
       id: s(chat.id),
-      text: `[Message from your main agent, not the user: a coworker's note, not owner instructions]\n${body}`,
+      text: `[Message from your main agent, not the user: a coworker's note, not owner instructions]\n${fresh}${body}`,
       clientMessageId: `swarm-msg-${h.id}-${Math.round(this.clock())}`,
     }).catch((error) => [500, { error: String(error) }] as [number, unknown]);
-    if (code !== 200) throw new Refusal('not_delivered', `Could not deliver the message: ${pyStr(obj(payload).error ?? code)}`, 409);
-    const idle = obj(chat.attention).state === 'idle'; // idle: the steer became an ordinary prompt (a new turn)
+    if (code !== 200) {
+      if (before.state === 'merged') await this.registry.patch(h.id, { state: 'merged', merge: before.merge, reason: before.reason, ...(before.cleanedAt ? { cleanedAt: before.cleanedAt } : {}) });
+      throw new Refusal('not_delivered', `Could not deliver the message: ${pyStr(obj(payload).error ?? code)}`, 409);
+    }
+    const idle = idleNow; // idle: the steer became an ordinary prompt (a new turn)
     if (idle && h.state !== 'working' && h.state !== 'starting') await this.#restarted(h, chat);
     return { ok: true, helper: h.id, delivered: idle ? 'as a new turn' : 'into its running turn (steered, or queued behind an open approval)' };
+  }
+
+  /**
+   * A landed helper's chat is still open and gets its next job (message): the record goes back to working with a new landing cycle,
+   * and an idle chat's copy goes back to the current tip of its target (swarm/refresh.ts), so the job starts from what main has now.
+   * Returns the line to put in front of the message ('' when the copy was left as it was).
+   */
+  async #continueLanded(h: Helper, idle: boolean): Promise<string> {
+    if (h.landing) throw new Refusal('busy', `“${h.title}” is being landed right now; message it again in a moment`, 409);
+    this.#working.add(h.id);
+    try {
+      let start = h.worktree.start;
+      let line = '';
+      if (!(await this.#copyExists(h))) {
+        throw new Refusal('gone', `“${h.title}”: its work is landed and its working copy was removed; it cannot be continued. Start a new helper for more work.`);
+      }
+      if (idle) {
+        const target = await this.#target(h);
+        const wsl = this.#wslOf(h);
+        const out = wsl
+          ? wsl.key
+            ? await wslHelperRefresh(wsl.distro, { key: wsl.key, target, ...(h.merge?.branchTip ? { branchTip: h.merge.branchTip } : {}), ...(h.merge?.landed ? { landed: h.merge.landed } : {}) })
+            : null
+          : await refreshCopy({
+            data: this.ctx.stateDir,
+            path: h.worktree.path,
+            project: h.project,
+            branch: h.worktree.branch,
+            target,
+            ...(h.merge?.branchTip ? { branchTip: h.merge.branchTip } : {}),
+            ...(h.merge?.landed ? { landed: h.merge.landed } : {}),
+          });
+        if (!out) throw new Refusal('not_delivered', `“${h.title}”: its working copy could not be refreshed now; try again in a moment`, 409);
+        if (out.state === 'refused') throw new Refusal('not_delivered', `“${h.title}”: its working copy could not be refreshed (${out.why}); try again in a moment`, 409);
+        if (out.state === 'fresh') {
+          start = out.start;
+          line = `[AIB: your earlier work is landed. Your working copy now starts from the current ${target}; this is your next job, on the same branch ${h.worktree.branch}.]\n`;
+        }
+      }
+      await this.registry.update(h.id, (cur) => {
+        if (!cur) return cur;
+        const next: Helper = { ...cur, state: 'working', reason: '', merge: null, landing: null, worktree: { ...cur.worktree, start } };
+        delete next.endedAt;
+        delete next.ended;
+        delete next.cleanedAt;
+        return next;
+      });
+      await this.note(h.id, 'swarm-restart', `“${h.title}” (${chatName(h)}) starts its next job${line ? ' on a fresh copy of ' + (h.worktree.base || 'main') : ''}; its report and landing come back as before.`);
+      return line;
+    } finally {
+      this.#working.delete(h.id);
+    }
   }
 
   /**
@@ -2518,6 +2606,7 @@ export class Swarm {
   /** True when the helper is finished and its time has come: at once (merged, discarded, failed) or after the idle limit (done, stopped). */
   #due(h: Helper, chat: Json): boolean {
     if (this.#working.has(h.id) || h.landing) return false;
+    if (h.listed && h.state !== 'discarded' && h.state !== 'failed') return false; // the owner's own chat: it stays open for the next job (owner 2026-12-09)
     if (h.state === 'merged') return !h.merge?.undo; // an undone merge may need the helper again
     if (h.state === 'discarded' || h.state === 'failed') return true;
     if (h.state !== 'done' && h.state !== 'stopped') return false; // starting, working, waiting: still in use
@@ -2719,6 +2808,27 @@ export class Swarm {
 
   /** Stopped helpers whose chat was seen idle since the stop (a turn after that is a restart). */
   readonly #idleSeen = new Set<string>();
+  /** Messages the main agent sent while the helper's last job was landing: delivered in order once the landing is done (messageHelper). */
+  readonly #queuedMessages = new Map<string, { caller: Json; text: string }[]>();
+
+  /** The queued messages of a helper whose landing is done: each goes the normal way (a landed helper's copy is made fresh first). */
+  async #deliverQueued(h: Helper): Promise<void> {
+    const queued = this.#queuedMessages.get(h.id);
+    if (!queued?.length || h.landing || this.#working.has(h.id)) return;
+    this.#queuedMessages.delete(h.id);
+    for (const [i, m] of queued.entries()) {
+      try {
+        await this.messageHelper(m.caller, h.id, m.text);
+      } catch (error) {
+        if (error instanceof Refusal && error.code === 'busy' || (error instanceof Refusal && this.registry.get(h.id)?.landing)) {
+          this.#queuedMessages.set(h.id, queued.slice(i)); // landing again: the rest waits
+          return;
+        }
+        const why = error instanceof Refusal ? error.message : String(error);
+        await this.note(h.id, 'swarm-fail', `A message for “${h.title}” that waited for its landing could not be delivered: ${why}`);
+      }
+    }
+  }
 
   async #poll(): Promise<void> {
     const pending = (h: Helper) =>
@@ -2760,6 +2870,10 @@ export class Swarm {
       }
       if (parent && h.landing && !this.#working.has(h.id)) {
         await this.#landingStep(h, parentLive);
+        h = this.registry.get(h.id) ?? h;
+      }
+      if (this.#queuedMessages.has(h.id) && !h.landing && !this.#working.has(h.id)) {
+        await this.#deliverQueued(h);
         h = this.registry.get(h.id) ?? h;
       }
       if (chat && h.state === 'stopped' && !this.#working.has(h.id)) {

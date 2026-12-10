@@ -27,7 +27,8 @@ export const COMMANDS_RULE =
  * the user never saw them. In the prompt of every chat with AIB's tools and in the `helper` tool's description.
  */
 export const HELPER_RULE = 'If you have the `helper` tool and the user asks for helpers, leads, team members or agents they can see or talk to, ' +
-  'start them with `helper` (action start) and `chat: true`: they appear under this chat in the user\'s chat list. ' +
+  'start them with `helper` (action start) and `chat: true`. ' +
+  'A helper that reported or landed stays open: give it each next job with `message`, never a new helper for that role. ' +
   'Use your own built-in subagents only for internal side jobs the user did not ask to see. ' +
   'Unlanded subagent or helper work is yours to handle, not the user\'s (`helper` work_list, work_land, work_diff, work_discard).';
 

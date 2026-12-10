@@ -123,7 +123,7 @@ Deno.test({
     assertEquals(hiddenFromLists(h), false, 'a listed helper is not left out of the lists');
     assert(stub.lines().some((l) => l.startsWith('Started helper “Login tests”') && l.endsWith(' · in your chat list')), stub.lines().join(' | '));
     // without chat, the same turn: Activity only, the line says nothing of a list
-    const plain = await stub.start();
+    const plain = await stub.start({ title: 'Plain helper' });
     const p = stub.swarm.registry.get(String(plain.helper))!;
     assertEquals([!!p.listed, !!p.byUser, hiddenFromLists(p)], [false, false, true]);
     assert(!stub.lines().at(-1)!.includes('chat list'), stub.lines().at(-1));
@@ -146,7 +146,7 @@ Deno.test({
     stub.userTurn(true);
     const asked = await stub.start({ chat: true });
     assertEquals(asked.ok, true, JSON.stringify(asked));
-    const askedToo = await stub.start({ chat: true });
+    const askedToo = await stub.start({ chat: true, title: 'Another lead' });
     assertEquals(askedToo.ok, true, JSON.stringify(askedToo));
     const caps = ((await stub.swarm.tool('main-1', 'helper_providers', {}))[1] as { caps: Json }).caps;
     assertEquals([caps.running, caps.max], [5, 5], 'the asked-for ones are not counted');

@@ -10,6 +10,7 @@
  *   helper.work     unlanded work (worktrees/subagent_work.ts): status, a patch, or the work kept on studio/discarded/<name>
  *   helper.branch   drop a helper's branch (or its `-landable` branch) once its work is in the target
  *   helper.apply    Undo / Merge again (swarm/undo.ts applyChange)
+ *   helper.refresh  a landed helper's copy goes back to the target's tip for its next job (swarm/refresh.ts)
  *
  * An open helper's own landing is `merge.run` with `held`/`builder` (helper/merge.ts). Every call names the worktree by its registry
  * key (the record AIB's own manager made: its branch must be a studio/helper- one) or the project's Linux path; nothing from the channel
@@ -22,6 +23,7 @@ import * as merge from '../../worktrees/merge.ts';
 import { landSubagentWork } from '../../worktrees/subagent_land.ts';
 import { keepWork, workDiff, workStatus } from '../../worktrees/subagent_work.ts';
 import { applyChange } from '../../swarm/undo.ts';
+import { refreshCopy } from '../../swarm/refresh.ts';
 import { isDict } from '../../core/py.ts';
 import { BAD_PARAMS, type Handlers, RpcError, str } from './rpc.ts';
 import { onWindowsDrive } from './worktrees.ts';
@@ -242,6 +244,17 @@ export function helperMethods(data: string): Handlers {
       if (!wt.lexists(project)) return { dropped: false };
       const done = await wt.git(['branch', '-D', branch], project, { check: false });
       return { dropped: done.returncode === 0 };
+    },
+
+    /** A landed helper that is still open as a chat gets its next job: its copy is reset to the target's tip (swarm/refresh.ts). */
+    'helper.refresh': async (p) => {
+      const r = recordOf(p);
+      if (!r) return { state: 'refused', start: '', why: 'its worktree record is gone' };
+      const target = str(p, 'target');
+      if (!TARGET.test(target) || target.startsWith('-')) throw new RpcError('target must be a branch name', BAD_PARAMS);
+      const branchTip = typeof p.branchTip === 'string' && REV.test(p.branchTip) ? p.branchTip : '';
+      const landed = typeof p.landed === 'string' && REV.test(p.landed) ? p.landed : '';
+      return await refreshCopy({ data, key: r.key, path: r.path, project: r.project, branch: r.branch, target, branchTip, landed });
     },
 
     /** Undo / Merge again of a helper's merge: one commit on the target (swarm/undo.ts), built and moved under the repository lock. */

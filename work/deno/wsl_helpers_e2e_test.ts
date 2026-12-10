@@ -9,7 +9,7 @@
 import { assert, assertEquals } from './_assert.ts';
 import { cleanRoot, inDistro, KEY, newAib, ROOT, T } from './_wsl_e2e.ts';
 import { wslHelpersAvailable } from '../../app/server/wsl/helpers.ts';
-import { conflicts, type Env, listedAndFork, startAndLand, stopAndUnlandedWork, SwarmLab, twoHelpersOneFolder } from './_wsl_helpers_scenarios.ts';
+import { conflicts, type Env, leadFollowUp, listedAndFork, startAndLand, stopAndUnlandedWork, SwarmLab, twoHelpersOneFolder } from './_wsl_helpers_scenarios.ts';
 
 /** The distro as a scenario sees it: repos under ROOT, files and git by `wsl --exec`, nothing else. */
 class RealDistro implements Env {
@@ -72,6 +72,11 @@ async function inRealDistro(flow: (env: Env) => Promise<void>): Promise<void> {
   }
 }
 
+Deno.test({
+  name: 'wsl e2e helpers: a landed lead keeps its chat; message gives it the next job on a fresh copy of main (real distro)',
+  ...T,
+  fn: () => inRealDistro(leadFollowUp),
+});
 Deno.test({
   name: 'wsl e2e helpers: start, status, report, land on end, and the copy removed once its chat closed (real distro)',
   ...T,

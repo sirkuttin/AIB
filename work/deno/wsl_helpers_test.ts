@@ -22,7 +22,7 @@ import { RpcError } from '../../app/server/wsl/helper/rpc.ts';
 import { setWslHostResolver } from '../../app/server/wsl/access.ts';
 import { WslHelperError } from '../../app/server/wsl/contract.ts';
 import * as wh from '../../app/server/wsl/helpers.ts';
-import { conflicts, type Env, listedAndFork, startAndLand, stopAndUnlandedWork, twoHelpersOneFolder } from './_wsl_helpers_scenarios.ts';
+import { conflicts, type Env, leadFollowUp, listedAndFork, startAndLand, stopAndUnlandedWork, twoHelpersOneFolder } from './_wsl_helpers_scenarios.ts';
 
 type Json = Record<string, unknown>;
 const T = { sanitizeResources: false, sanitizeOps: false, ignore: !HAVE_GIT };
@@ -75,6 +75,7 @@ class FakeDistro implements Env {
     h['helper.facts'] = (p) =>
       this.helper['helper.facts']({ ...p, ...(p.project ? { project: win(p.project) } : {}), ...(p.path ? { path: win(p.path) } : {}) });
     h['helper.work'] = (p) => this.helper['helper.work'](p);
+    h['helper.refresh'] = (p) => this.helper['helper.refresh'](p);
     h['helper.branch'] = (p) => this.helper['helper.branch']({ ...p, project: win(p.project) });
     h['helper.apply'] = (p) => this.helper['helper.apply']({ ...p, project: win(p.project), states: states(p.states) });
     setWslHostResolver((d) => (d === 'ubuntu' ? this.host : null));
@@ -122,6 +123,11 @@ Deno.test({
   name: 'wsl helpers (fakes): start, status, report, land on end, and the copy removed once its chat closed',
   ...T,
   fn: () => withDistro(startAndLand),
+});
+Deno.test({
+  name: 'wsl helpers (fakes): a landed lead keeps its chat; message gives it the next job on a fresh copy of main, three times',
+  ...T,
+  fn: () => withDistro(leadFollowUp),
 });
 Deno.test({
   name: 'wsl helpers (fakes): conflicts, the helper resolves while open; a closed helper leaves a landable branch',

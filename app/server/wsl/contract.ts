@@ -290,6 +290,11 @@ export interface HelperMethods {
     result: { files: string[]; landed: boolean; target: string; landable?: string; stat?: string; patch?: string; truncated?: boolean; patchFile?: string; branch?: string };
   };
   'helper.branch': { params: { project: string; branch: string }; result: { dropped: boolean } };
+  /** A landed helper's copy goes back to the target's tip for its next job (swarm/refresh.ts). */
+  'helper.refresh': {
+    params: { key: string; target: string; branchTip?: string; landed?: string };
+    result: { state: 'fresh' | 'kept' | 'refused'; start: string; why: string };
+  };
   'helper.apply': {
     params: { project: string; branch: string; from: string; to: string; message?: string; noStash?: boolean; held?: string[]; states?: Record<string, unknown>; title?: string };
     result: { outcome: Record<string, unknown>; actions: WslMergeAnswer['actions'] };

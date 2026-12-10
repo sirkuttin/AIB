@@ -172,3 +172,16 @@ test('a finished subagent whose work has not landed stays above the fold: "Waiti
   assert.equal(U.worktreeWords({ live: true }, { on: true }, { where: 'Own worktree', landing: '', unlanded: 'waiting' }, 0).unlanded, 'waiting');
   assert.equal(U.worktreeWords({ live: true }, { on: true }, { where: 'Own worktree', landing: '', unlanded: 'bogus' }, 0).unlanded, undefined);
 });
+
+test('a listed helper working again shows under its own name with no "Add to chat list"; an unlisted one offers it', () => {
+  const row = (listed) => ({
+    key: 'helper:h_1', live: true, helper: true, helperId: 'h_1', listed, state: 'working', name: 'Design lead', title: 'Design lead',
+    fullName: 'Design lead (Codex)', agentType: 'Codex', created: NOW - 60, since: 0,
+  });
+  const m = (listed) => U.model([row(listed)], NOW, '');
+  const listedRows = m(true).working;
+  assert.equal(listedRows.length, 1, 'one row, never a second for the same helper');
+  assert.equal(listedRows[0].title, 'Design lead');
+  assert.equal(listedRows[0].canList, false, 'listed: no "Add to chat list"');
+  assert.equal(m(false).working[0].canList, true, 'not listed: the button is offered');
+});

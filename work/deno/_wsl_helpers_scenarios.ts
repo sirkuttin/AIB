@@ -213,7 +213,7 @@ export async function listedAndFork(env: Env): Promise<void> {
     assert(a.worktree.path.startsWith('wsl://'), 'its copy is in the distro: ' + a.worktree.path);
     // an Activity-only helper, added to the chat list from Activity and moved back
     lab.parent.turnByUser = false;
-    const plain = await lab.start({ owns: ['test/plain/**'] });
+    const plain = await lab.start({ title: 'Plain helper', owns: ['test/plain/**'] });
     assertEquals(hiddenFromLists(lab.swarm.registry.get(plain.id)), true);
     assertEquals((await lab.swarm.setListed(plain.id, true))[0], 200);
     assertEquals(hiddenFromLists(lab.swarm.registry.get(plain.id)), false);
@@ -256,6 +256,52 @@ export async function listedAndFork(env: Env): Promise<void> {
     // forks and asked-for chats are not agent-started helpers: only the plain one holds a place of the cap
     const caps = ((await lab.swarm.tool(PARENT, 'helper_providers', {}))[1] as { caps: Json }).caps;
     assertEquals(caps.running, 1);
+  });
+}
+
+/**
+ * A lead the user asked for as a chat (listed) keeps its chat after its work landed (owner 2026-12-09): `message` gives it the next
+ * job in the same chat, on a fresh copy of main made in the distro (helper.refresh), and it lands again; a second helper for the same
+ * role is refused with what to do. Three jobs in a row, a discarded lead refused.
+ */
+export async function leadFollowUp(env: Env): Promise<void> {
+  await withLab(env, async (lab, repo) => {
+    lab.parent.turnByUser = true;
+    const lead = await lab.start({ chat: true, title: 'Design lead', owns: ['design/**'] });
+    const landedCount = async (n: number) => {
+      await lab.swarm.poll();
+      await until(`landing ${n}`, async () => {
+        await lab.swarm.poll();
+        const h = lab.swarm.registry.get(lead.id)!;
+        return h.state === 'merged' && h.reports.length >= n && !h.landing;
+      });
+    };
+    await commitIn(env, lead.linux, 'design/job1.txt', 'one\n', 'job 1');
+    lab.endTurn(lead.chat);
+    await landedCount(1);
+    assertEquals(await env.git(repo, 'show', 'main:design/job1.txt'), 'one');
+    for (const n of [2, 3]) {
+      const before = lab.swarm.registry.get(lead.id)!;
+      // another helper's work reached main meanwhile: the next job starts from it
+      await commitIn(env, repo, `other/n${n}.txt`, 'x\n', `main moves ${n}`);
+      const sent = await lab.swarm.tool(PARENT, 'message_helper', { helper: lead.id, text: `job ${n}` });
+      assertEquals(sent[0], 200, JSON.stringify(sent[1]));
+      const now = lab.swarm.registry.get(lead.id)!;
+      assertEquals([now.state, now.merge, now.chat.live, now.worktree.branch], ['working', null, before.chat.live, before.worktree.branch]);
+      assertEquals(await env.git(lead.linux, 'rev-parse', 'HEAD'), await env.git(repo, 'rev-parse', 'main'), 'a fresh copy of main, in the distro');
+      assertEquals(await env.exists(`${lead.linux}/other/n${n}.txt`), true);
+      assertEquals(hiddenFromLists(now), false);
+      await commitIn(env, lead.linux, `design/job${n}.txt`, `${n}\n`, `job ${n}`);
+      lab.endTurn(lead.chat);
+      await landedCount(n);
+      assertEquals(await env.git(repo, 'show', `main:design/job${n}.txt`), String(n));
+    }
+    assertEquals(Object.values(readHelpers(lab.dir)).filter((h) => h.kind !== 'subagent').length, 1, 'one helper record for the role');
+    const dup = await lab.swarm.tool(PARENT, 'start_helper', { ...BRIEF, title: 'Design lead: more', owns: ['design2/**'] });
+    assert(dup[0] >= 400 && String((dup[1] as Json).error).includes('Do not start a second helper'), JSON.stringify(dup[1]));
+    await lab.swarm.registry.patch(lead.id, { state: 'discarded' });
+    const gone = await lab.swarm.tool(PARENT, 'message_helper', { helper: lead.id, text: 'again' });
+    assert(gone[0] >= 400 && String((gone[1] as Json).error).includes('discarded'), JSON.stringify(gone[1]));
   });
 }
 

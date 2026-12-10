@@ -170,3 +170,16 @@ export async function wslHelperApply(
     };
   }
 }
+
+/** A landed helper's copy goes back to the target's tip in its distro (helper.refresh); null when the distro cannot do it now. */
+export async function wslHelperRefresh(
+  distro: string,
+  params: HelperMethods['helper.refresh']['params'],
+): Promise<HelperMethods['helper.refresh']['result'] | null> {
+  try {
+    return await call(distro, 'helper.refresh', params, LAND_MS);
+  } catch (error) {
+    if (!missing(error)) log.warning('wsl: a helper copy was not refreshed: %s', why(error));
+    return null;
+  }
+}

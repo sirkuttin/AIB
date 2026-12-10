@@ -202,11 +202,15 @@ Deno.test({
     const other = await box.aib.connect('claude', box.project, null, {});
     const foreign = await box.swarm.tool(other.id, 'message_helper', { helper: id, text: 'x' });
     assertEquals(foreign[0], 403);
-    for (const state of ['merged', 'discarded']) {
-      await box.swarm.registry.patch(id, { state: state as 'merged' });
-      const r = await box.swarm.tool(main.id, 'message_helper', { helper: id, text: 'x' });
-      assert(r[0] >= 400, state);
-      assert(String((r[1] as Json).error).includes(state), JSON.stringify(r[1]));
-    }
+    // landed with its chat still open: the next job runs in the same chat (helper_leads_scenario_test.ts has the whole flow)
+    await box.swarm.registry.patch(id, { state: 'merged' });
+    const landed = await box.swarm.tool(main.id, 'message_helper', { helper: id, text: 'next job' });
+    assertEquals(landed[0], 200, JSON.stringify(landed[1]));
+    assertEquals(box.swarm.registry.get(id)!.state, 'working');
+    // discarded: closed for good
+    await box.swarm.registry.patch(id, { state: 'discarded' });
+    const r = await box.swarm.tool(main.id, 'message_helper', { helper: id, text: 'x' });
+    assert(r[0] >= 400, 'discarded');
+    assert(String((r[1] as Json).error).includes('discarded'), JSON.stringify(r[1]));
   },
 });
