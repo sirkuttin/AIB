@@ -6,6 +6,7 @@
  * The server refuses a phone's new chat with an agent that cannot.
  */
 import { AGENT_LIST, MODEL_SERVER_AGENTS } from './agent_table.ts';
+import { type Tier, tierRow } from './tiers.ts';
 
 type Json = Record<string, unknown>;
 
@@ -31,6 +32,10 @@ export interface Eligible {
   group?: string;
   /** for Not answering: the line that says which server and where ("strata is not answering at 127.0.0.1:8080") */
   detail?: string;
+  /** agents/tiers.ts: 'full', or 'limited' ("Beta, limited"); tierLabel and tierLimits are '' for full */
+  tier: Tier;
+  tierLabel: string;
+  tierLimits: string;
 }
 
 const needsSignIn = (row: Json): boolean => {
@@ -56,9 +61,11 @@ export function verdict(row: Json): { ok: boolean; reason: Reason } {
 const nameOf = (row: Json, id: string): string => String(row.name == null ? '' : row.name).trim().slice(0, 40) || id;
 
 /** The agents in New chat's order: built-ins, the ones you added, then Beta. */
+type Row = Omit<Eligible, 'tier' | 'tierLabel' | 'tierLimits'>;
+
 export function eligibleAgents(rows: unknown): Eligible[] {
-  const all: Eligible[] = BUILTIN_AGENTS.map((a) => ({ ...a, beta: false, ok: true, reason: '' as Reason }));
-  const beta: Eligible[] = [];
+  const all: Row[] = BUILTIN_AGENTS.map((a) => ({ ...a, beta: false, ok: true, reason: '' as Reason }));
+  const beta: Row[] = [];
   for (const raw of Array.isArray(rows) ? rows : []) {
     if (!raw || typeof raw !== 'object' || typeof (raw as Json).id !== 'string') continue;
     const row = raw as Json;
@@ -74,14 +81,14 @@ export function eligibleAgents(rows: unknown): Eligible[] {
       continue;
     }
     if (!CUSTOM_ID.test(id) || id.length > 48) continue;
-    const entry: Eligible = { id, name: nameOf(row, id), beta: false, ...verdict(row) };
+    const entry: Row = { id, name: nameOf(row, id), beta: false, ...verdict(row) };
     if (row.modelServer === true) {
       entry.group = MODEL_SERVERS_GROUP;
       if (entry.reason === 'Not answering') entry.detail = String(row.down).slice(0, 200);
     }
     all.push(entry);
   }
-  return [...all, ...beta];
+  return [...all, ...beta].map((a) => ({ ...a, ...tierRow(a.id) }));
 }
 
 /** The group label New chat lists model-server entries under (PC menu and phone). */

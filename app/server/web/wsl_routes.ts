@@ -69,6 +69,7 @@ import { wslCodexLimits } from '../host/usage_limits_feed.ts';
 import { wslHostsInUse } from '../wsl/hosts.ts';
 import { removeAib, realSteps } from '../wsl/remove.ts';
 import { clearDistroRemoved, isDistroRemoved } from '../wsl/removed.ts';
+import { tierRow } from '../agents/tiers.ts';
 
 type Reply = [number, unknown];
 type Handler = (ctx: WebContext, url: URL, body: unknown, request: Request, principal?: Principal) => Promise<Reply>;
@@ -284,6 +285,7 @@ export function wslRoutes(): Map<string, Handler> {
     ]);
     const agents = found.agents.map((a) => ({
       id: a.id,
+      ...tierRow(a.id),
       ...(WSL_BETA_IDS.includes(a.id) ? { name: betaAgent(a.id)?.name ?? a.id, beta: true } : {}),
       found: !!a.found,
       ...(a.version ? { version: a.version } : {}),

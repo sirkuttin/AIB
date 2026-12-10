@@ -455,7 +455,7 @@ test('the New chat agent menu and the composer agent chip list Beta agents last,
     'only turned-on agents, Beta ones after the tested ones',
   );
   const items = AC.menuItems(AC.AGENTS);
-  assert.deepEqual(plain(items.map((i) => i.group)), ['', '', 'Beta', 'Beta']);
+  assert.deepEqual(plain(items.map((i) => i.group)), ['', '', 'Beta, limited', 'Beta, limited']);
   const box = shell.document.createElement('div');
   shell.body.append(box);
   ctx.AgentComposerChips.render(
@@ -476,7 +476,7 @@ test('the New chat agent menu and the composer agent chip list Beta agents last,
   const seq = list.children.map((n) =>
     n._class.has('chip-menu-group') ? '[' + n.textContent + ']' : n.querySelector('.chip-menu-name').textContent,
   );
-  assert.deepEqual(plain(seq), ['Claude Code', 'Codex', '[Beta]', 'Gemini CLI', 'Cursor CLI']);
+  assert.deepEqual(plain(seq), ['Claude Code', 'Codex', '[Beta, limited]', 'Gemini CLI', 'Cursor CLI']);
   assert.equal(menu.querySelectorAll('.chip-menu-tag').length, 0, 'no per-agent tag in the menu either');
 });
 

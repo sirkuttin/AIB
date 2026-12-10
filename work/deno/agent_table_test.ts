@@ -32,6 +32,7 @@ const here = (name: string) => new URL(name, import.meta.url);
 const FIELDS = [
   "id",
   "kind",
+  "tier",
   "helperLevels",
   "parentLevels",
   "workspaceModes",

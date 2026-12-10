@@ -3003,8 +3003,12 @@
         b.setAttribute('aria-pressed', nc.agent === a.id ? 'true' : 'false');
         const tt = el('span', 'ph-pt');
         const name = el('b', '', a.name);
-        if (a.beta) name.append(el('span', 'ph-tag', 'Beta'));
+        // Beta, limited (words from the PC: server/agents/tiers.ts): the label by the name, the limits under it. Full tier: nothing.
+        const limited = a.tier === 'limited' && a.tierLabel;
+        if (limited) name.append(el('span', 'ph-tag', a.tierLabel));
+        else if (a.beta && !a.tier) name.append(el('span', 'ph-tag', 'Beta'));
         tt.append(name, el('span', '', !a.ok ? a.why || a.reason : a.id === project.agent ? 'Default for ' + project.name : ''));
+        if (limited && a.tierLimits) tt.append(el('span', 'ph-limits', a.tierLimits));
         b.append(tt);
         if (nc.agent === a.id) b.append(el('span', 'ph-mark', '✓ Picked'));
         body.append(b);

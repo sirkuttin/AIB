@@ -11,7 +11,8 @@
   // The Beta agents (server/agents/beta_catalog.ts): known to AIB, untested by us, off until turned on in Settings. They are listed after
   // the tested agents (and the ones you added), under a "Beta" group label in the agent menus.
   const BETA_IDS = ['copilot', 'opencode', 'gemini', 'qwen', 'cursor', 'goose', 'vibe', 'cline', 'kimi', 'kilo', 'maki', 'antigravity'];
-  const BETA_GROUP = 'Beta';
+  const BETA_GROUP = 'Beta, limited'; // the Beta agents the server marks tier "limited" (server/agents/tiers.ts)
+  const LIMITED_LABEL = 'Beta, limited';
   const SERVER_GROUP = 'Model servers'; // entries built from a model server (Settings > Model servers)
   const isBeta = (id) => BETA_IDS.includes(id);
   // AGENTS: the agents a new chat can use (enabled ones). ALL: every agent AIB knows, including ones turned off in Settings,
@@ -24,6 +25,14 @@
   // The Status column says "Needs sign-in": not offered for new chats. "Not checked" (and no status at all) stays offered.
   const needsSignIn = (row) => !!row.signin && row.signin.state === 'signin';
 
+  // The tier fields of a server row (server/agents/tiers.ts writes the words: ONE source of truth, never written here). A row without
+  // them (an older server, a test) is full for the built-ins and limited for every other agent.
+  function tierOfRow(row, builtin) {
+    const limited = row.tier === 'limited' || (row.tier !== 'full' && !builtin && row.modelServer !== true);
+    return limited
+      ? { tier: 'limited', tierLabel: LIMITED_LABEL, tierLimits: typeof row.tierLimits === 'string' && row.tierLimits ? row.tierLimits : LIMITED_LABEL + '.' }
+      : { tier: 'full', tierLabel: '', tierLimits: '' };
+  }
   // Merge the server's agent list ([{id, name, builtin, enabled, ...}]) over the built-ins. Pure.
   // Built-ins are never dropped (a list that omits them still shows them, on); unknown or malformed rows are skipped.
   function mergeRegistry(serverAgents) {
@@ -40,7 +49,9 @@
           String(row.name == null ? '' : row.name)
             .trim()
             .slice(0, 40) || row.id;
+        const tf = tierOfRow(row, false);
         beta.push({
+          ...tf,
           id: row.id,
           name,
           letter: String(row.letter || name.charAt(0) || '?')
@@ -48,7 +59,7 @@
             .toUpperCase(),
           builtin: false,
           beta: true,
-          group: BETA_GROUP,
+          group: tf.tier === 'limited' ? BETA_GROUP : '', // a full-tier agent (Gemini, OpenCode) is listed with the tested ones
           // Ready (found, signed in) is offered unless the person turned it Off; the server sends enabled false for that and for an
           // agent that is not installed.
           enabled: row.enabled !== false && row.found !== false && !needsSignIn(row),
@@ -57,13 +68,16 @@
           unavailable.push({
             id: row.id,
             name: beta[beta.length - 1].name,
-            group: BETA_GROUP,
+            group: beta[beta.length - 1].group,
+            tier: tf.tier,
+            tierLimits: tf.tierLimits,
             found: row.found !== false,
             reason: row.found === false ? 'Not installed' : needsSignIn(row) && row.enabled !== false ? 'Needs sign-in' : row.enabled === false ? 'Turned off in Settings' : 'Needs sign-in',
           });
         continue;
       }
       if (at >= 0) {
+        if (all[at].builtin) Object.assign(all[at], tierOfRow(row, true));
         if (all[at].builtin) all[at].enabled = row.enabled !== false && row.found !== false && !needsSignIn(row); // not installed or needs sign-in: listed in Settings, not offered for new chats
         continue;
       }
@@ -73,6 +87,7 @@
           .trim()
           .slice(0, 40) || row.id;
       const entry = {
+        ...tierOfRow(row, false),
         id: row.id,
         name,
         letter: String(row.letter || name.charAt(0) || '?')
@@ -103,7 +118,9 @@
     return (Array.isArray(list) ? list : []).map((a) => ({
       value: a.id,
       name: a.name,
-      group: a.group || (a.beta ? BETA_GROUP : ''),
+      group: a.group || '',
+      tier: a.tier || 'full',
+      limits: a.tierLimits || '',
     }));
   }
   // Menu order: tested agents, then the Model servers group, then Beta.
@@ -112,7 +129,7 @@
   function menuRows() {
     return menuItems(AGENTS)
       .concat(
-        UNAVAILABLE.map((a) => ({ value: a.id, name: a.name, group: a.group || BETA_GROUP, disabled: true, reason: a.reason, server: !!a.server })),
+        UNAVAILABLE.map((a) => ({ value: a.id, name: a.name, group: a.group || '', tier: a.tier || 'full', limits: a.tierLimits || '', disabled: true, reason: a.reason, server: !!a.server })),
       )
       .map((r, i) => ({ r, i }))
       .sort((x, y) => (GROUP_RANK[x.r.group] || 0) - (GROUP_RANK[y.r.group] || 0) || x.i - y.i)
@@ -429,6 +446,7 @@
     UNAVAILABLE,
     BETA_IDS,
     BETA_GROUP,
+    LIMITED_LABEL,
     isBeta,
     anyReady,
     setRegistry,

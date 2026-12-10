@@ -359,7 +359,7 @@ test('a Ready Beta agent (found, signed in, no explicit Off) is offered in New c
   assert.ok(A.AGENTS.some((a) => a.id === 'kimi'));
   assert.equal(A.isAgent('kimi'), true);
   assert.equal(A.resolveAgent('kimi'), 'kimi');
-  assert.ok(A.menuRows().some((r) => r.value === 'kimi' && !r.disabled && r.group === 'Beta'));
+  assert.ok(A.menuRows().some((r) => r.value === 'kimi' && !r.disabled && r.group === 'Beta, limited'));
   assert.equal(A.UNAVAILABLE.length, 0);
 });
 

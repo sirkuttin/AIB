@@ -338,6 +338,7 @@
     if (lim)
       chips.push({ id: 'limits', label: 'Limits', value: lim.value, tone: lim.tone, title: '', details: lim.details });
     // The Agent chip comes first and is read-only: a conversation keeps its agent (Continue with another agent is in the chat's right-click menu).
+    const limited = model.tier === 'limited' && !!model.tierLabel;
     if (model.agent)
       chips.unshift({
         id: 'agent',
@@ -345,8 +346,9 @@
         label: 'Agent',
         agentId: model.agentId || '',
         letter: String(model.agent).charAt(0).toUpperCase(),
-        value: model.agent + (model.account ? ' \u00B7 ' + model.account : ''),
-        title: model.account ? model.agent + ' account ' + model.account : model.agent,
+        // Beta, limited agents say so right in the chip, with their limits in its tooltip (words come from the server: agents/tiers.ts)
+        value: model.agent + (model.account ? ' \u00B7 ' + model.account : '') + (limited ? ' \u00B7 ' + model.tierLabel : ''),
+        title: (model.account ? model.agent + ' account ' + model.account : model.agent) + (limited ? '\n' + model.tierLimits : ''),
         agents: Array.isArray(model.agents) ? model.agents : null,
       });
     const hasPanel = !!(
@@ -635,7 +637,7 @@
     button.id = 'chip-agent';
     button.setAttribute('aria-haspopup', 'menu');
     button.setAttribute('aria-expanded', 'false');
-    button.title = 'Agent for this new chat: ' + chip.value;
+    button.title = 'Agent for this new chat: ' + chip.value + (chip.title && chip.title.includes('\n') ? chip.title.slice(chip.title.indexOf('\n')) : '');
     button.append(
       el(doc, 'span', 'Agent', 'chip-k'),
       el(doc, 'span', chip.letter, 'chip-icon'),
@@ -653,7 +655,10 @@
           name: a.name,
           group: a.group || '',
           disabled: !!a.disabled,
-          tag: a.reason || '',
+          // Beta, limited: listed under its own group label; one added by you (no group) carries the label itself. Limits under the name.
+          tag: a.reason || (a.tier === 'limited' && !a.group ? 'Beta, limited' : ''),
+          // under the "Beta, limited" group label the label itself is not repeated: just the limits, capitalised
+          description: a.tier === 'limited' ? String(a.limits || '').replace(/^Beta, limited:? ?/, '').replace(/^[a-z]/, (c) => c.toUpperCase()).replace(/^.$/, '') : '',
         })),
         extra: setupLink(doc, chip, o),
         current: chip.agentId,

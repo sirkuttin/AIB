@@ -22,6 +22,7 @@ import { keeperTakeoverProblem } from '../keeper/link.ts';
 import { packageContext, packageLabel } from '../state/paths.ts';
 import { Registry } from '../worktrees/worktrees.ts';
 import { logWorkerError } from '../core/crash_trail.ts';
+import { tierRow } from '../agents/tiers.ts';
 
 /** The command-line options these helpers read (server/core/options.ts has them all). */
 export interface AgentOptions {
@@ -424,6 +425,8 @@ export async function settingsView(
   const agents = opts.offThread
     ? await agentListOffThread(self.options, self.settings, connections, recheck)
     : await describeAgents(self.options, self.settings, connections, recheck);
+  // Tier and limits (agents/tiers.ts): the same words on the PC, the phone and WSL; nothing for the full tier.
+  for (const row of agents) Object.assign(row, tierRow(String(row.id)));
   const modelServers = await modelServersView(self, { health: opts.health, fresh: opts.fresh });
   if (opts.health) { // New chat greys the entries of a server that does not answer
     for (const row of agents) {

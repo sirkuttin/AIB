@@ -1057,6 +1057,11 @@
       }
     }
     row.append(head);
+    // Beta, limited (server/agents/tiers.ts writes the words): the label next to the name, the limits under it. Full tier: nothing.
+    if (a.tier === 'limited' && a.tierLimits) {
+      head.insertBefore(el('span', a.tierLabel || 'Beta, limited', 'st-tag st-tier'), head.children[2] || null);
+      row.append(note(a.tierLimits, 'dim st-limits'));
+    }
     const blockedBy = !a.found && !running && (E.setupOf(a) || {}).blockedBy;
     if (blockedBy) row.append(note(blockedBy, 'dim st-beta-blocked'));
     // A built-in AIB installs (Claude Code, Codex) that cannot install yet: the same "Needs first:" as a Beta card, on the card.

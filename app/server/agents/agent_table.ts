@@ -61,6 +61,11 @@ export type ShellCommandSource = 'shape' | 'rawInput.command' | 'title-backticks
 export interface AgentFacts {
   readonly id: AgentKey;
   readonly kind: 'builtin' | 'beta';
+  /**
+   * Owner decision 2026-12-09: 'full' = Claude Code, Codex, Gemini, OpenCode (tested against the real CLI); every other agent is
+   * 'limited' ("Beta, limited"): the app says so and shows its limits (agents/tiers.ts, generated from this table).
+   */
+  readonly tier: 'full' | 'limited';
   /** Helper mode table (swarm/levels.ts MODE_LEVELS); null: AIB knows no helper modes. */
   readonly helperLevels: LevelIds | null;
   /** The level of every mode a PARENT chat can be in (swarm/levels.ts PARENT_LEVELS). */
@@ -126,6 +131,7 @@ export const AGENT_TABLE = {
   claude: {
     id: 'claude',
     kind: 'builtin',
+    tier: 'full',
     helperLevels: [['plan'], ['default'], ['acceptEdits'], ['bypassPermissions']],
     parentLevels: [['plan'], ['default'], ['acceptEdits'], ['bypassPermissions']],
     workspaceModes: ['acceptEdits'], // claude-agent-acp
@@ -153,6 +159,7 @@ export const AGENT_TABLE = {
   codex: {
     id: 'codex',
     kind: 'builtin',
+    tier: 'full',
     // codex-acp 2.6+: read-only / workspace-write / agent / agent-full-access; older: read-only / auto / full-access
     helperLevels: [['read-only'], E, ['workspace-write', 'auto'], ['agent-full-access', 'full-access']],
     parentLevels: [['read-only'], E, ['workspace-write', 'auto'], ['agent-full-access', 'full-access']],
@@ -181,6 +188,7 @@ export const AGENT_TABLE = {
   copilot: {
     id: 'copilot',
     kind: 'beta',
+    tier: 'limited',
     helperLevels: null,
     // Copilot CLI 1.0.109 `--acp` (probed with a stub model, 2026-12-08): modes #agent (asks before shell, edits and paths outside the folder),
     // #plan, #autopilot (allow-all: "Autonomous mode that enables allow-all"). No mode edits without asking, so it has no helper mode.
@@ -215,6 +223,7 @@ export const AGENT_TABLE = {
   opencode: {
     id: 'opencode',
     kind: 'beta',
+    tier: 'full',
     // opencode acp: build (the default agent: its tools run by the configured permissions, so it is the edit level) / plan (read-only)
     helperLevels: [['plan'], E, ['build'], E],
     // OpenCode build: AIB's config only adds deny rules and OpenCode's default permission is allow, so build runs bash without asking
@@ -244,6 +253,7 @@ export const AGENT_TABLE = {
   gemini: {
     id: 'gemini',
     kind: 'beta',
+    tier: 'full',
     helperLevels: [['plan'], ['default'], ['autoEdit'], ['yolo']],
     parentLevels: [['plan'], ['default'], ['autoEdit'], ['yolo']],
     workspaceModes: ['autoEdit'], // gemini --experimental-acp: default / autoEdit / yolo
@@ -271,6 +281,7 @@ export const AGENT_TABLE = {
   qwen: {
     id: 'qwen',
     kind: 'beta',
+    tier: 'limited',
     helperLevels: [['plan'], ['default'], ['auto-edit'], ['yolo']],
     parentLevels: [['plan'], ['default'], ['auto-edit'], ['yolo']],
     workspaceModes: ['auto-edit'],
@@ -298,6 +309,7 @@ export const AGENT_TABLE = {
   cursor: {
     id: 'cursor',
     kind: 'beta',
+    tier: 'limited',
     helperLevels: null,
     // Cursor CLI 2026.12.04 `acp` (6910.index.js buildModesStateFromCliMode): modes agent / plan / ask. agent asks per command (approvalMode
     // "allowlist"); --yolo / --force are launch flags, not modes: no bypass mode id exists over ACP.
@@ -328,6 +340,7 @@ export const AGENT_TABLE = {
   goose: {
     id: 'goose',
     kind: 'beta',
+    tier: 'limited',
     helperLevels: null,
     // goose 1.62.0 `acp` (real session/new): modes auto (the DEFAULT: "Automatically approve tool calls"), approve, smart_approve. No
     // read-only mode, and no mode that edits without asking for shell: no helper mode.
@@ -357,6 +370,7 @@ export const AGENT_TABLE = {
   vibe: {
     id: 'vibe',
     kind: 'beta',
+    tier: 'limited',
     helperLevels: [['plan'], ['default'], ['accept-edits'], ['auto-approve']],
     parentLevels: [['plan'], ['default'], ['accept-edits'], ['auto-approve']],
     workspaceModes: ['accept-edits'],
@@ -385,6 +399,7 @@ export const AGENT_TABLE = {
   cline: {
     id: 'cline',
     kind: 'beta',
+    tier: 'limited',
     helperLevels: null,
     // Cline 3.0.74 `--acp` (apps/cli/src/acp/acpAgent.ts): modes plan / act only; act asks for every tool unless the `auto_approve`
     // config option (a boolean, not a mode) is on: no bypass mode id exists over ACP, no edit-without-asking mode.
@@ -414,6 +429,7 @@ export const AGENT_TABLE = {
   kimi: {
     id: 'kimi',
     kind: 'beta',
+    tier: 'limited',
     helperLevels: null,
     // kimi 2.5.3 `acp` (modes read from dist/main.mjs ACP_MODES): default (manual approvals), plan, auto, yolo. Its own permission names are
     // manual / yolo "Ask When Needed" (routine commands run) / auto "Never Ask": both run shell commands without a request. No mode edits
@@ -444,6 +460,7 @@ export const AGENT_TABLE = {
   kilo: {
     id: 'kilo',
     kind: 'beta',
+    tier: 'limited',
     // Kilo 7.8.27 `acp`: no session modes, one `mode` config option: code / debug / plan / ask / orchestrator (read from its source,
     // packages/opencode/src/kilocode/agent/index.ts, and the real session/new reply). code and debug edit inside the folder without asking
     // (all tools allow; bash asks except a read-only allowlist; paths outside ask); plan, ask and orchestrator cannot edit or run shell.
@@ -476,6 +493,7 @@ export const AGENT_TABLE = {
   maki: {
     id: 'maki',
     kind: 'beta',
+    tier: 'limited',
     // Maki 0.7.2 `acp`: modes build / plan only. build: file writes inside the folder run without a request, bash asks (real run with the
     // stub model, 2026-12-08; docs: Builtin Defaults). --yolo is a launch flag, not a mode: no bypass mode id exists over ACP.
     helperLevels: [['plan'], E, ['build'], E],
@@ -514,6 +532,7 @@ export const AGENT_TABLE = {
   antigravity: {
     id: 'antigravity',
     kind: 'beta',
+    tier: 'limited',
     // agy 1.5.17 `--mode`: accept-edits / auto / plan. `auto` is not in the ACP mode list; session/set_mode answers "Auto mode is not
     // available: it needs the OS terminal sandbox and may not be rolled out to you yet" (real run): the id is real, offered only where
     // rolled out, so a helper wanting it falls to accept-edits otherwise.

@@ -1673,6 +1673,9 @@
         tools: gone ? null : window.AIBToolServersUI?.chipFor(selected.projectRoot || selected.cwd, { post }, renderHeader) || null,
         agent: nameOf(selected.provider),
         agentId: selected.provider,
+        tier: AgentChoice.info(selected.provider).tier || '',
+        tierLabel: AgentChoice.info(selected.provider).tierLabel || '',
+        tierLimits: AgentChoice.info(selected.provider).tierLimits || '',
         account: selected.account || '',
         details: connected
           ? [...(window.AgentHeaderUI?.sessionDetails(snapshot) || []), ...(window.AgentChatView?.notices?.() || [])]
@@ -4038,7 +4041,12 @@
         ...items.flatMap((item) => {
           const option = document.createElement('option');
           option.value = item.value;
-          option.textContent = item.reason ? item.name + ' — ' + item.reason : item.name;
+          option.textContent = item.reason
+            ? item.name + ' — ' + item.reason
+            : item.tier === 'limited' && !item.group
+              ? item.name + ' — Beta, limited'
+              : item.name;
+          if (item.tier === 'limited' && item.limits) option.title = item.limits;
           if (item.disabled) option.disabled = true;
           if (!item.group) return [option];
           if (groups.has(item.group)) {
@@ -4078,6 +4086,10 @@
     fillSelect($('ncModel'), models, newDraft.model);
     fillSelect($('ncMode'), modes, newDraft.mode);
     for (const id of ['ncAgent', 'ncModel', 'ncMode']) $(id).disabled = startingNew;
+    // Beta, limited agent picked: its limits, in words, under the Agent / Model / Mode rows (nothing for a full-tier agent)
+    const picked = AgentChoice.info(newDraft.provider);
+    $('ncLimits').textContent = picked.tier === 'limited' ? picked.tierLimits || '' : '';
+    $('ncLimits').hidden = !$('ncLimits').textContent;
     $('ncFolder').textContent = f.cwd
       ? (window.AIBWsl ? AIBWsl.displayPath(f.cwd) : f.cwd) + (newBranch.cwd === f.cwd && newBranch.branch ? ' · ' + newBranch.branch : '')
       : f.source === 'pending'
@@ -4294,10 +4306,15 @@
         settings,
         agent: name,
         agentId: newDraft.provider,
+        tier: AgentChoice.info(newDraft.provider).tier || '',
+        tierLabel: AgentChoice.info(newDraft.provider).tierLabel || '',
+        tierLimits: AgentChoice.info(newDraft.provider).tierLimits || '',
         agents: wslAgentRows(AgentChoice.menuRows(), f.cwd).map((a) => ({
           id: a.value,
           name: a.name,
           group: a.group,
+          tier: a.tier,
+          limits: a.limits,
           disabled: !!a.disabled,
           reason: a.reason || '',
           server: !!a.server,
