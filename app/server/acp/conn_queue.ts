@@ -86,8 +86,8 @@ export const queueMethods = {
   },
 
   /** '' when this chat does not hold a landing back (the one gate: landing_gate.ts chatReason), else why. */
-  landingReason(this: Connection): string {
-    return chatReason(this.landingFacts());
+  landingReason(this: Connection, explicit = false): string {
+    return chatReason(this.landingFacts(), explicit);
   },
 
   /**
@@ -121,11 +121,11 @@ export const queueMethods = {
    * One step: if the chat is idle, set the lock and answer ''; else the reason, and nothing changes. The same id may take it again
    * (a renewal). It ends by itself after `ttlMs` without a renewal (the web process died mid-landing; its journal finishes the rest).
    */
-  landingLock(this: Connection, id: string, owner: string, title: string, ttlMs: number): string {
+  landingLock(this: Connection, id: string, owner: string, title: string, ttlMs: number, explicit = false): string {
     if (this.landing && this.landing.id !== id) return `“${this.landing.title}” is landing`;
     if (this.closed) return ''; // a closed chat changes nothing in the folder: there is nothing to hold
     if (!this.landing) {
-      const why = this.landingReason();
+      const why = this.landingReason(explicit);
       if (why) return why;
       this.landing = { id, owner, title, at: Date.now() / 1000 };
       this.queue.landing = title || 'a helper';

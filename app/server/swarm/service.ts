@@ -179,7 +179,7 @@ export const folderParent = (h: Helper) => !!h.worktree?.landOn;
 /** The tool's answer when merge_helper queues (build plan 2.2). */
 export function queuedLine(h: Helper): string {
   const what = h.kind === 'subagent' ? `Subagent “${h.title}”` : `“${h.title}” (${chatName(h)})`;
-  return `${what} lands in the project folder as soon as none of your edits or commands is running. The result comes as a message; ` +
+  return `${what} lands in the project folder now, or as soon as the edit or command of yours that is running right now ends (a background process does not hold it). The result comes as a message; ` +
     'you do not need to wait for it.';
 }
 
@@ -1113,7 +1113,7 @@ export class Swarm {
     return out ?? {
       ok: true,
       state: 'queued',
-      message: `“${h.title}” lands as soon as nothing in the project folder is editing a file or running a command. The result comes as a message.`,
+      message: `“${h.title}” lands now, or as soon as the edit or command running in the project folder right now ends (a background process does not hold it). The result comes as a message.`,
     };
   }
 
@@ -1532,7 +1532,7 @@ export class Swarm {
       ...(await folderChats(this.ctx.host, folder)).map((c) => c.id),
       ...(h.kind !== 'subagent' && h.chat.live ? [h.chat.live] : []), // its own chat too: a message waits for the landing
     ])];
-    const got = await lockChats(this.#mergeAib(), ids, h.title, who, lockId);
+    const got = await lockChats(this.#mergeAib(), ids, h.title, who, lockId, !!L.explicit);
     if (!got.held) {
       targetLocks.release(folder, who);
       await this.#landingBusy(h, parentId, got.busy[1]).catch((e) => log.exception(e, 'Telling a waiting landing failed'));

@@ -1233,3 +1233,49 @@ Deno.test({
     await until(() => log(box.project).includes('AIB: subagent sub 1'), 'landed behind a stale marker', 15);
   },
 });
+
+// 2026-12-12: the lead ran a 40-minute test suite as a background command in another folder; every builder that finished sat in
+// "Waiting to land: a background process is running", and even work_land only queued behind the same hold (landing_gate.ts chatReason).
+Deno.test({
+  ...T,
+  name: '2026-12-12: work_land passes a long background shell (still waits for an open edit); an automatic landing keeps waiting',
+  async fn() {
+    await using box = new Box();
+    const main = await box.aib.connect('claude', box.project, null, {});
+    await settle(main);
+    // a background shell the OS lists (a live process of the agent), started 30 minutes ago
+    const now = main.$now();
+    (main as unknown as { $descendants: () => { pid: number }[] }).$descendants = () => [{ pid: 4242 }];
+    main.$bgShells.set('task1', [4242]);
+    main.$shellSince.set('task1', now - 1800);
+    main.$bgTools.set('toolu_shell', { task: 'task1', state: 'running', procs: null, stoppable: false, since: now, at: now, endedAt: null } as never);
+    assertEquals(main.landingReason(), 'a background process is running');
+    assertEquals(main.landingReason(true), '', 'an explicit land passes the background shell hold');
+    const a = box.subagent(main.id, 'a.txt', 'a\n');
+    await box.swarm.poll();
+    await box.swarm.poll();
+    assertEquals(box.swarm.registry.get(a.id)?.landing?.lastRefusal, 'a background process is running');
+    assert(!log(box.project).includes('AIB: subagent sub 1'), 'an automatic landing waits behind the background shell');
+    const caller = { id: main.id, lasting: '', cwd: box.project };
+    // an explicit land still waits for an edit that is open right now
+    const release = await holdEdit(box, main);
+    const waiting = await box.swarm.unlandedWork(caller, { action: 'land', work: a.id });
+    assertEquals(waiting.state, 'queued');
+    await box.swarm.poll();
+    await box.swarm.poll();
+    assert(!log(box.project).includes('AIB: subagent sub 1'), 'the open edit holds an explicit land');
+    assertEquals(box.swarm.registry.get(a.id)?.landing?.lastRefusal, 'the agent is editing a file');
+    await release();
+    const out = await box.swarm.unlandedWork(caller, { action: 'land', work: a.id });
+    assertEquals(out.state, 'queued');
+    assert(String(out.message).includes('a background process does not hold it'), String(out.message));
+    await box.swarm.poll();
+    await until(() => log(box.project).includes('AIB: subagent sub 1'), 'work_land landed it behind the background shell', 15);
+    // the next builder finishes by itself: the background shell holds it again
+    const b = box.subagent(main.id, 'b.txt', 'b\n');
+    await box.swarm.poll();
+    await box.swarm.poll();
+    assertEquals(box.swarm.registry.get(b.id)?.landing?.lastRefusal, 'a background process is running');
+    assert(!log(box.project).includes('AIB: subagent sub 2'), 'an automatic landing still waits');
+  },
+});

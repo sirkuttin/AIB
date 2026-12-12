@@ -43,8 +43,8 @@ export interface GateFacts {
   wslDown?: boolean;
 }
 
-/** The reason one chat holds a landing back, '' when it does not. Never a reason: a turn that merely runs (with a hold path), queued messages. */
-export function chatReason(c: ChatFacts): string {
+/** The reason one chat holds a landing back, '' when it does not. `explicit`: a person or the main agent asked for this landing (it skips the background-shell hold). Never a reason: a turn that merely runs (with a hold path), queued messages. */
+export function chatReason(c: ChatFacts, explicit = false): string {
   if (c.closed) return 'the chat is not open';
   if (c.busy) {
     if (c.openCall === 'edit') return 'the agent is editing a file';
@@ -54,18 +54,19 @@ export function chatReason(c: ChatFacts): string {
     // R9: edits start without a request AIB could hold, so the whole turn holds the gate
     if (!c.holdPath && c.autoApprove && !c.waitingApproval) return 'its agent edits without asking and AIB cannot hold its calls: waiting for its turn to end';
   }
-  if (c.listedShellAges.some((age) => age <= BG_SHELL_MAX_S)) return 'a background process is running';
+  // an EXPLICIT land (the main agent's work_land / unlanded_work land, the user's Land button) passes this hold; the open call above still holds
+  if (!explicit && c.listedShellAges.some((age) => age <= BG_SHELL_MAX_S)) return 'a background process is running';
   return '';
 }
 
 /** The gate. */
-export function gate(facts: GateFacts): string {
+export function gate(facts: GateFacts, explicit = false): string {
   if (facts.otherLanding) return facts.otherLanding;
   if (facts.wslDown) return 'the WSL distro is not reachable';
   for (const chat of facts.chats) {
     // a closed chat is not in the target: only an open one can clash
     if (chat.closed) continue;
-    const why = chatReason(chat);
+    const why = chatReason(chat, explicit);
     if (why) return why;
   }
   if (facts.ownWork) return facts.ownWork;

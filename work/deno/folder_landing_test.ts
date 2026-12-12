@@ -203,7 +203,7 @@ Deno.test({
     assertEquals((queued[1] as Json).state, 'queued', JSON.stringify(queued[1]));
     assertEquals(
       (queued[1] as Json).message,
-      '“Login tests” (Codex) lands in the project folder as soon as none of your edits or commands is running. The result comes as a message; you do not need to wait for it.',
+      '“Login tests” (Codex) lands in the project folder now, or as soon as the edit or command of yours that is running right now ends (a background process does not hold it). The result comes as a message; you do not need to wait for it.',
     );
     await box.swarm.poll();
     assertEquals(runGit(box.project, 'rev-parse', 'feature-x').trim(), tipBefore, 'nothing lands while its edit call is open');
