@@ -40,19 +40,24 @@ Deno.test('helperModes: parent level x helper provider; the floor; plan parent; 
     assertEquals(first(pp, pm, 'codex'), 'agent-full-access');
     assertEquals(first(pp, pm, 'gemini'), 'yolo');
   }
-  // the edit floor: ask and edit parents (and an unknown or missing mode) give the edit ids, never ask
-  for (const [pp, pm] of [['claude', 'default'], ['claude', 'acceptEdits'], ['codex', 'auto'], ['gemini', 'default'], ['claude', 'mystery'], ['claude', null]] as const) {
-    assertEquals(helperModes(pp, pm, 'claude'), ['acceptEdits']);
-    assertEquals(helperModes(pp, pm, 'codex'), ['workspace-write', 'auto']);
-    assertEquals(helperModes(pp, pm, 'gemini'), ['autoEdit']);
+  // edit parents (and an unknown or missing mode) give the edit ids, then the lower levels
+  for (const [pp, pm] of [['claude', 'acceptEdits'], ['codex', 'auto'], ['claude', 'mystery'], ['claude', null]] as const) {
+    assertEquals(helperModes(pp, pm, 'claude').slice(0, 1), ['acceptEdits']);
+    assertEquals(helperModes(pp, pm, 'codex').slice(0, 2), ['workspace-write', 'auto']);
+    assertEquals(helperModes(pp, pm, 'gemini').slice(0, 1), ['autoEdit']);
+  }
+  // an ask parent: the helper asks too (owner 2026-12-12: exactly the parent's level)
+  for (const [pp, pm] of [['claude', 'default'], ['gemini', 'default']] as const) {
+    assertEquals(helperModes(pp, pm, 'claude')[0], 'default');
+    assertEquals(levelOf('claude', helperModes(pp, pm, 'claude')[0]), 1);
   }
   // a plan parent: read-only helpers, no edit fallback
   assertEquals(helperModes('claude', 'plan', 'codex'), ['read-only']);
   assertEquals(helperModes('codex', 'read-only', 'claude'), ['plan']);
   // the fallback list of a bypass parent ends at the edit level (a provider without full access gets edit, never broader)
-  assertEquals(helperModes('claude', 'bypassPermissions', 'codex'), ['agent-full-access', 'full-access', 'workspace-write', 'auto']);
+  assertEquals(helperModes('claude', 'bypassPermissions', 'codex').slice(0, 4), ['agent-full-access', 'full-access', 'workspace-write', 'auto']);
   assertEquals(resolveMode(['read-only', 'workspace-write', 'agent'], helperModes('claude', 'bypassPermissions', 'codex')), 'workspace-write');
-  assertEquals(resolveMode(['read-only', 'agent', 'agent-full-access'], helperModes('claude', 'acceptEdits', 'codex')), '', 'never broader');
+  assertEquals(resolveMode(['read-only', 'agent', 'agent-full-access'], helperModes('claude', 'acceptEdits', 'codex')), 'read-only', 'never broader');
   assertEquals(helperModes('claude', 'default', 'unknown'), []);
   assertEquals(helperModes('claude', 'bypassPermissions', 'codex@strata')[0], 'agent-full-access');
 });
@@ -61,12 +66,12 @@ Deno.test('opencode helpers: build is the edit level, plan the read-only one; a 
   assertEquals(levelOf('opencode', 'plan'), 0);
   assertEquals(levelOf('opencode', 'build'), 2);
   assertEquals(workspaceModesOf('opencode'), ['build']);
-  for (const [pp, pm] of [['claude', 'default'], ['claude', 'bypassPermissions'], ['codex', 'auto'], ['opencode', 'build'], ['claude', null]] as const) {
-    assertEquals(helperModes(pp, pm, 'opencode'), ['build'], `${pp} ${pm}`);
+  for (const [pp, pm] of [['claude', 'bypassPermissions'], ['codex', 'auto'], ['opencode', 'build'], ['claude', null]] as const) {
+    assertEquals(helperModes(pp, pm, 'opencode')[0], 'build', `${pp} ${pm}`);
   }
   assertEquals(helperModes('claude', 'plan', 'opencode'), ['plan']);
   assertEquals(helperModes('opencode', 'plan', 'codex'), ['read-only']);
-  assertEquals(helperModes('opencode', 'build', 'claude'), ['bypassPermissions', 'acceptEdits']);
+  assertEquals(helperModes('opencode', 'build', 'claude').slice(0, 2), ['bypassPermissions', 'acceptEdits']);
   const named = pickProvider('other', () => '', true, 'opencode', 'opencode/deepseek-v4.1-flash-free');
   assertEquals(named, { provider: 'opencode', model: 'opencode/deepseek-v4.1-flash-free', rule: '', picked_by: 'main agent', skipped: [] });
 });
@@ -81,7 +86,7 @@ Deno.test('opencode build parent: helpers start at full access (no per-command a
   assertEquals(helperModes('opencode', 'plan', 'claude'), ['plan']);
   assertEquals(helperModes('opencode', 'plan', 'codex'), ['read-only']);
   assertEquals(helperModes('qwen', 'yolo', 'claude')[0], 'bypassPermissions');
-  assertEquals(helperModes('maki', 'build', 'claude'), ['acceptEdits']); // unknown mode: the edit level
+  assertEquals(helperModes('maki', 'build', 'claude')[0], 'acceptEdits'); // unknown mode: the edit level
 });
 
 class Box {
@@ -128,7 +133,7 @@ class Box {
 
 Deno.test({
   ...T,
-  name: 'swarm: a helper started from a bypass chat gets the bypass-level mode (Codex agent-full-access); from a default chat the edit floor',
+  name: 'swarm: a helper started from a bypass chat gets the bypass-level mode (Codex agent-full-access); from a default chat the ask mode',
   async fn() {
     await using bypass = new Box();
     const a = await bypass.helperFrom('bypassPermissions');
@@ -137,7 +142,7 @@ Deno.test({
     await using plain = new Box();
     const b = await plain.helperFrom('default');
     assertEquals(b.state, 'working', b.reason);
-    assertEquals([b.recordMode, b.liveMode], ['workspace-write', 'workspace-write']);
+    assertEquals([b.recordMode, b.liveMode].map((m) => levelOf('codex', String(m))), [0, 0], 'Codex offers no ask mode: the closest lower level, never a broader one');
     await using plan = new Box();
     const c = await plan.helperFrom('plan');
     assertEquals([c.state, c.recordMode], ['working', 'read-only']);

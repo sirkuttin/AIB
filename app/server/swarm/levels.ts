@@ -4,9 +4,8 @@
  *
  *   0 plan / read-only   1 ask (default)   2 edit inside the folder   3 bypass (full access)
  *
- * A helper works in its own copy of the project, so asking per edit there protects nothing: it is never below level 2, except when
- * the starting chat is read-only (plan), whose helpers start read-only. An unknown parent mode gives the edit level (the safe default,
- * logged once so a gap gets noticed).
+ * A helper's level matches its main chat's EXACTLY (owner 2026-12-12, like a subagent): ask asks, plan is read-only, edit edits, bypass
+ * bypasses; a fork matches its source chat. An unknown parent mode gives the edit level (logged once so a gap gets noticed).
  * A helper's provider that does not offer a level gets the closest LOWER level it offers, never a broader one.
  */
 import { baseAgent } from '../agents/claude_family.ts';
@@ -58,16 +57,15 @@ export function levelOf(provider: string, modeId: string | null | undefined): Le
 
 /**
  * The mode ids a helper of `helper` may start in, best first (the connection takes the first one the agent offers): the parent's
- * level, then each lower level down to the floor. [] when AIB knows no mode for that provider (it cannot be a helper).
+ * level, then each lower level the helper's agent offers, never a broader one. [] when AIB knows no mode for that provider (it cannot be a helper).
  */
 export function helperModes(parentProvider: string, parentMode: string | null | undefined, helper: string): string[] {
   const table = MODE_LEVELS[baseAgent(helper)];
   if (!table) return [];
   const level = parentLevelOf(parentProvider, parentMode);
-  if (level === READ_ONLY) return [...table[READ_ONLY]];
-  const top = level === null || level < EDIT ? EDIT : level;
+  const top = level ?? EDIT;
   const out: string[] = [];
-  for (let l = top; l >= EDIT; l--) out.push(...table[l]);
+  for (let l = top; l >= READ_ONLY; l--) out.push(...table[l]);
   return out;
 }
 

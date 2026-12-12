@@ -97,7 +97,7 @@ export const CODEX_MCP_STARTUP_WAIT_MS = 10_000;
 
 export const WORKTREE_PROMPT =
   'In this chat you work in your own copy of the project, on the git branch {branch} (it started from {base}). ' +
-  'Helpers you start work in their own copies: when one finishes, merge its branch into yours with `git merge <branch>`. ' +
+  "Helpers you start work in their own copies: when one finishes, AIB lands its work in the project's main branch by itself (bring it into your copy with the merge_into_project tool). " +
   "When your work is done and tested (for example before a release), merge it into the project's main branch yourself with the " +
   "merge_into_project tool (action merge); you don't need to ask first. If main has moved, the tool brings main into your copy: resolve any " +
   'conflicts there, commit, and call it again.';

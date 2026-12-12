@@ -165,7 +165,7 @@ export function wrapReport(facts: {
     `[end of report #${nonce}]`,
     facts.state === 'done'
       ? facts.auto
-        ? 'AIB lands its changes in this folder by itself and tells you when it has. You can message the helper if it is not what you wanted.'
+        ? 'AIB lands its changes in the project by itself and tells you when it has. You can message the helper if it is not what you wanted.'
         : 'Merge it with merge_helper when it is what you wanted, or message the helper.'
       : '',
     facts.state === 'waiting'

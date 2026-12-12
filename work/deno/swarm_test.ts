@@ -528,7 +528,8 @@ Deno.test({
     await again.poll();
     assertEquals(again.registry.get(id)!.reports.length, 1, 'no second report for the same turn');
     const merged = await again.tool(main.id, 'merge_helper', { helper: id });
-    assertEquals((merged[1] as Json).state, 'merged', JSON.stringify(merged[1]));
+    assertEquals(merged[0], 200, JSON.stringify(merged[1])); // queued when the gate says wait (the main chat's report turn): the poll lands it
+    await until(async () => (await again.poll(), again.registry.get(id)?.state === 'merged'), 'the helper landed', 30);
   },
 });
 

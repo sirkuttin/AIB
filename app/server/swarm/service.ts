@@ -635,7 +635,7 @@ export class Swarm {
     if (why) throw new Refusal('provider_unavailable', `${providerName(provider)}: ${why}`);
     const name = (s(args.title).replace(/\s+/g, ' ').trim() || 'Chat').slice(0, 70);
     const title = `${name} (fork)`;
-    const modes = helperModes(provider, currentModeOf(src), provider); // a fork keeps the level of its source chat (never below edit)
+    const modes = helperModes(provider, currentModeOf(src), provider); // a fork keeps the level of its source chat (the same level, never a broader one)
     const mode = modes[0] ?? '';
     const entryLabel = isServerEntry(provider) ? this.#entryLabel(provider) : '';
     const id = newHelperId();
@@ -3216,9 +3216,9 @@ export class Swarm {
     return h;
   }
 
-  /** A finished helper whose work lands without merge_helper: it works beside a folder chat, ended with a report (not a question), has no landing or merge yet. */
+  /** A finished helper whose work lands without merge_helper (beside a folder chat or in its own copy): ended with a report (not a question), has no landing or merge yet. */
   #autoLands(h: Helper): boolean {
-    return this.autoLandHelpers && h.kind !== 'subagent' && folderParent(h) && h.state === 'done' && !h.brief.read_only && !h.landing && !h.merge;
+    return this.autoLandHelpers && h.kind !== 'subagent' && h.state === 'done' && !h.brief.read_only && !h.landing && !h.merge;
   }
 
   /** The helper's turn ended: build the report from AIB's own facts and the helper's reply text. True when it changed files. */
@@ -3274,7 +3274,7 @@ export class Swarm {
       outside: files.filter((f) => !owned(f, h.brief.owns)),
       doneWhen: h.brief.done_when,
       reply,
-      auto: folderParent(h) && !h.brief.read_only && files.length > 0 && !asks && natural && h.state !== 'merged',
+      auto: !h.brief.read_only && files.length > 0 && !asks && natural && h.state !== 'merged',
     });
     await this.registry.update(h.id, (cur) =>
       cur

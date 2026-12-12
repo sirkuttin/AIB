@@ -44,10 +44,10 @@ class Box {
   async main(mode: string): Promise<Connection> {
     return await this.aib.connect('claude', this.project, null, { ownCopy: true, picks: { mode } }) as Connection;
   }
-  async helperOf(main: Connection): Promise<Connection> {
+  async helperOf(main: Connection, extra: Json = {}): Promise<Connection> {
     const [code, out] = await this.swarm.tool(main.id, 'start_helper', {
       title: 'Login tests', job: 'tests', goal: 'Make the login tests pass.', owns: ['test/login/**'],
-      done_when: 'the tests pass', reply_with: 'cause', test_cmd: 'none: not needed',
+      done_when: 'the tests pass', reply_with: 'cause', test_cmd: 'none: not needed', ...extra,
     });
     assertEquals(code, 200, JSON.stringify(out));
     const id = String((out as Json).helper);
@@ -115,16 +115,15 @@ Deno.test({
 
 Deno.test({
   ...T,
-  name: 'subagent-inherits-parent-level: default main -> its helper (edit level): subagents ask as the parent would, not auto-allowed',
+  name: 'subagent-inherits-parent-level: default main -> its helper (ask level, exactly the parent level): subagents ask as the parent would',
   async fn() {
     await using box = new Box();
     const main = await box.main('default');
-    const helper = await box.helperOf(main);
-    assertEquals((helper.settings.modes as Json).currentModeId, 'workspace-write');
-    await box.subagentCalls(helper, 'codex', false);
+    const helper = await box.helperOf(main, { provider: 'claude', why: 'level test' });
+    assertEquals((helper.settings.modes as Json).currentModeId, 'default');
+    await box.subagentCalls(helper, 'claude', false);
     const asked = [...helper.permissions.values()].map((p) => JSON.stringify(p.params));
     assert(asked.some((s) => s.includes('outside-')), 'a call the parent would ask about reaches the owner');
-    assert(!asked.some((s) => s.includes('made.txt')), 'an edit in its worktree is the helper level: not asked');
     assertInvariants(box.state, (await box.aib.liveList()) as never);
   },
 });

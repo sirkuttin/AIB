@@ -40,14 +40,21 @@ Deno.test({
       for (const label of ['echo hi > out.txt', 'Edit made.txt', 'npm test']) assertEquals(r.got[label], 'allow_once', label);
       for (const label of ['Edit outside', 'pkill node']) assertEquals(r.got[label], 'reject_once', label);
     }
-    // default: the helper is at the edit level; edits in its worktree are not asked, an edit outside is
+    // default (ask): the helper is at the parent's level exactly (owner 2026-12-12); a Claude helper asks like a subagent of that chat
+    {
+      const main = await box.main('default');
+      const { chat } = await box.helperOf(main, { provider: 'claude', why: 'level scenario' });
+      assertEquals(box.modeOf(chat), 'default');
+      const r = await box.subagentCalls(chat, 'claude');
+      assert(hit(r.asked, 'outside-'), 'default: the call the parent would ask about reaches the owner');
+    }
+    // default and a helper whose agent has no ask mode (Codex): the closest lower level, read-only, never a broader one
     {
       const main = await box.main('default');
       const { chat } = await box.helperOf(main);
-      assertEquals(box.modeOf(chat), 'workspace-write');
+      assertEquals(box.modeOf(chat), 'read-only');
       const r = await box.subagentCalls(chat, 'codex');
-      assert(hit(r.asked, 'outside-'), 'default: the call the parent would ask about reaches the owner');
-      assert(!hit(r.asked, 'made.txt'), 'default: an edit in its worktree is the helper level, not asked');
+      assertEquals(r.got['Edit made.txt'], 'reject_once', 'read-only: an edit is refused');
     }
     // plan: the helper is read-only; a subagent's edits are refused (never asked), nothing is allowed that the parent could not do
     {
@@ -74,10 +81,10 @@ Deno.test({
     assert(chat.busy, 'the helper is working (its brief turn)');
     await main.changeSetting('mode', null, 'default');
     await box.swarm.poll();
-    assertEquals(box.modeOf(chat), 'workspace-write', 'lowered at once, mid-turn');
-    assertEquals(box.swarm.registry.get(id)!.chat.mode, 'workspace-write', 'its record follows');
+    assertEquals(box.modeOf(chat), 'read-only', 'lowered at once, mid-turn (Codex has no ask mode: the closest lower level)');
+    assertEquals(box.swarm.registry.get(id)!.chat.mode, 'read-only', 'its record follows');
     const low = await box.subagentCalls(chat, 'codex');
-    assert(hit(low.asked, 'outside-'), 'its subagent now asks (bypass would have refused it without a card)');
+    assertEquals(low.got['Edit made.txt'], 'reject_once', 'its subagent now follows the lowered level (bypass would have allowed it)');
     await main.changeSetting('mode', null, 'plan');
     await box.swarm.poll();
     assertEquals(box.modeOf(chat), 'read-only');

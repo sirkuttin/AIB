@@ -104,6 +104,7 @@ class Box {
       settings: this.aib.settings,
     });
     swarm.openMs = 30_000;
+    swarm.autoLandHelpers = false; // these tests look at a finished, unlanded helper; landing by itself is tested in helper_auto_land_scenario_test.ts
     return swarm;
   }
 
@@ -271,9 +272,9 @@ Deno.test({
     const session = helper.sessionId!;
     const path = box.swarm.registry.get(id)!.worktree.path;
     await until(() => !helper.busy, 'idle', 10);
-    await box.swarm.tool(main.id, 'merge_helper', { helper: id });
-    await box.swarm.poll();
-    assert(helper.closed && ended(box, id));
+    await box.swarm.tool(main.id, 'merge_helper', { helper: id }); // queued when the gate says wait: the poll lands it
+    await until(async () => (await box.swarm.poll(), box.swarm.registry.get(id)?.state === 'merged'), 'the helper landed', 30);
+    await until(async () => (await box.swarm.poll(), helper.closed && ended(box, id)), 'merged: ended', 20);
     const there = () => {
       try {
         return Deno.statSync(path).isDirectory;
@@ -373,7 +374,6 @@ Deno.test({
     assert(helper.closed);
     const merged = await box.swarm.tool(main.id, 'merge_helper', { helper: id }); // no live helper: by its recorded worktree and branch
     assertEquals(merged[0], 200, JSON.stringify(merged[1]));
-    assertEquals((merged[1] as Json).state, 'merged', JSON.stringify(merged[1]));
-    assertEquals(box.swarm.registry.get(id)?.state, 'merged');
+    await until(async () => (await box.swarm.poll(), box.swarm.registry.get(id)?.state === 'merged'), 'landed (queued when the gate says wait)', 30);
   },
 });

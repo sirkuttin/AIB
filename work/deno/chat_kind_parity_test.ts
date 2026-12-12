@@ -22,7 +22,7 @@ import { assertInvariants } from './_invariants.ts';
 import { runGit, write } from './_worktree_fixtures.ts';
 import { nativeOffByConfig } from '../../app/server/acp/native_off_env.ts';
 import { readHelpers } from '../../app/server/swarm/registry.ts';
-import { END_IDLE_MS, folderParent } from '../../app/server/swarm/service.ts';
+import { END_IDLE_MS } from '../../app/server/swarm/service.ts';
 import { levelOf } from '../../app/server/swarm/levels.ts';
 import { swarmHelperRows } from '../../app/server/remote/payloads.ts';
 import { readSubagents } from '../../app/server/subagents/service.ts';
@@ -65,7 +65,7 @@ interface Facts {
   helperLevel: number | null;
   mainHelpersCounted: number;
   phoneRows: string[];
-  copyParentLandsOn: boolean;
+  autoLanded: boolean;
   helperEnded: boolean;
   stale: { main: string[]; helper: string[] };
   resumedJobs: number;
@@ -75,14 +75,13 @@ async function gather(): Promise<Facts> {
   await using box = new Box();
   // a chat in its own copy at the default (ask) mode, its helper working
   const main = await box.main('default');
-  const { id, chat } = await box.helperOf(main);
+  const { id, chat } = await box.helperOf(main, { provider: 'claude', why: 'parity measure' }); // a provider that offers every level (Codex has no ask mode)
   const record = box.swarm.registry.get(id)!;
   const parentLevel = levelOf('claude', 'default');
   const helperLevel = levelOf(record.chat.provider, box.modeOf(chat));
   await box.swarm.poll();
   const mainHelpersCounted = Number(main.attention().helpers);
   const phoneRows = swarmHelperRows(readHelpers(box.state), main.id).map((r) => r.state);
-  const copyParentLandsOn = folderParent(record);
   // stale: both chats were served an old tool list (a stand-in keeper: the check needs one)
   const stale = { main: [] as string[], helper: [] as string[] };
   for (const [name, c] of [['main', main], ['helper', chat]] as const) {
@@ -90,10 +89,24 @@ async function gather(): Promise<Facts> {
     box.aib.served?.tools(c.id, ['publish', 'update', 'list']);
     stale[name] = box.aib.staleWhy(c);
   }
+  // its work, ended naturally: it lands in the project's main branch by itself (no merge_helper), the chat stays idle
+  await until(() => {
+    for (const key of [...chat.permissions.keys()]) chat.permission(key, 'yes'); // its brief turn asks once (the fake's approval)
+    return !chat.busy;
+  }, 'the helper turn to end', 20);
+  write(record.worktree.path, 'helper-made.txt', 'made\n');
+  runGit(record.worktree.path, 'add', '--', 'helper-made.txt');
+  runGit(record.worktree.path, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'helper work');
+  const landDeadline = Date.now() + 30_000;
+  while (Date.now() < landDeadline && !readTree(box.project, 'helper-made.txt')) {
+    await box.swarm.poll();
+    await pause(150);
+  }
+  const autoLanded = readTree(box.project, 'helper-made.txt');
   // a finished helper: its turn is over, its report is in; the idle limit (the app's own default) passes
-  chat.cancel();
+  if (chat.busy) chat.cancel();
   await until(() => !chat.busy, 'the helper idle', 20);
-  await until(async () => (await box.swarm.poll(), ['stopped', 'done'].includes(box.swarm.registry.get(id)?.state ?? '')), 'the helper finished', 20);
+  await until(async () => (await box.swarm.poll(), ['stopped', 'done', 'merged'].includes(box.swarm.registry.get(id)?.state ?? '')), 'the helper finished', 20);
   box.swarm.clock = () => Date.now() + END_IDLE_MS + 5_000;
   let helperEnded = false;
   for (let i = 0; i < 30 && !helperEnded; i++) {
@@ -126,7 +139,7 @@ async function gather(): Promise<Facts> {
   }
   const resumedJobs = box.swarm.registry.get(first.id)?.jobs?.length ?? 0;
   assertInvariants(box.state, (await box.aib.liveList()) as never);
-  return { parentLevel, helperLevel, mainHelpersCounted, phoneRows, copyParentLandsOn, helperEnded, stale, resumedJobs };
+  return { parentLevel, helperLevel, mainHelpersCounted, phoneRows, helperEnded, stale, resumedJobs, autoLanded };
 }
 
 const readTree = (project: string, file: string): boolean => runGit(project, 'ls-tree', '-r', '--name-only', 'HEAD').split(/\r?\n/).includes(file);
@@ -225,11 +238,8 @@ const CAPABILITIES: Capability[] = [
   },
   {
     name: 'auto-land',
-    note: "a finished helper lands by itself the way a finished subagent does (it needs a landing target: its parent's folder branch)",
-    run: (row) =>
-      row !== 'helper' || facts.copyParentLandsOn ? OK : no(
-        "a helper of a chat in its own copy lands on the project's main branch, not on its parent's copy, so it waits for merge_helper (only a helper beside a folder chat lands by itself); landing on main by itself would move main behind its parent: the owner decides",
-      ),
+    note: "a finished helper lands in the project by itself through the one landing queue, the way a finished subagent does",
+    run: (row) => row !== 'helper' || facts.autoLanded ? OK : no('a helper of a chat in its own copy, finished naturally with changes, did not land in the project by itself'),
   },
   {
     name: 'shutdown-on-finish',
