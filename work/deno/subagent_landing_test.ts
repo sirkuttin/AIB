@@ -27,6 +27,19 @@ type Json = Record<string, unknown>;
 const T = { sanitizeResources: false, sanitizeOps: false };
 const UNIQUE = FAKE_UNIQUE;
 
+/** The hooks record AIB gives a chat at connect (later than the factory) always carries the pre-hold entry, as production's hook 7 does. */
+function withHold<T extends Connection>(c: T): T {
+  let record: Connection['subagentHooks'];
+  Object.defineProperty(c, 'subagentHooks', {
+    configurable: true,
+    get: () => record,
+    set: (value: Connection['subagentHooks']) => {
+      record = value ? { ...value, hold: true } : value;
+    },
+  });
+  return c;
+}
+
 class Box {
   readonly dir = Deno.realPathSync(Deno.makeTempDirSync({ prefix: 'aib-sub-landing-' }));
   readonly state = pathOf(this.dir, 'state');
@@ -42,8 +55,9 @@ class Box {
     const aib = new Aib({ stateDir: this.state, port: 0 }, { keeper: null });
     aib.ownerProbe = () => null;
     aib.agentLaunch = () => Promise.resolve([['unused'], {}]);
+    // a Claude chat as production runs it since the pre-hold hook (R9): a landing holds its next edit or command in the hook, not its whole turn
     aib.connectionFactory = (_command, cwd, provider, options) =>
-      new Connection([NODE, UNIQUE, '--models'], cwd, provider, { ...(options ?? {}), env: { ...(options?.env ?? {}), PYTHONUTF8: '1' } });
+      withHold(new Connection([NODE, UNIQUE, '--models'], cwd, provider, { ...(options ?? {}), env: { ...(options?.env ?? {}), PYTHONUTF8: '1' } }));
     this.aib = aib;
     this.swarm = this.newSwarm();
   }

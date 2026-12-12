@@ -177,6 +177,11 @@ export const leftCounted = { n: 0 };
 
 /** What changes when a worktree's work does: where HEAD points, the index's mtime, the folder's mtime. '' when it cannot be read. */
 export function leftSignature(path: string): string {
+  const primed = PRIMED.get(path);
+  if (primed !== undefined) {
+    PRIMED.delete(path);
+    return primed;
+  }
   try {
     const dotgit = osp.join(path, '.git');
     let gitdir = dotgit;
@@ -202,6 +207,44 @@ export function leftSignature(path: string): string {
   } catch {
     return '';
   }
+}
+
+/** Same as leftSignature, read with async calls (they overlap on the OS's own threads: 90 cold worktree folders cost ~15 ms each one by one). */
+async function leftSignatureAsync(path: string): Promise<string> {
+  try {
+    const dotgit = osp.join(path, '.git');
+    let gitdir = dotgit;
+    if ((await Deno.stat(dotgit)).isFile) {
+      const m = /^gitdir:\s*(.+)$/m.exec(await Deno.readTextFile(dotgit));
+      if (!m) return '';
+      gitdir = osp.isabs(m[1].trim()) ? m[1].trim() : osp.join(path, m[1].trim());
+    }
+    const time = async (p: string) => {
+      try {
+        return String((await Deno.stat(p)).mtime?.getTime() ?? 0);
+      } catch {
+        return '0';
+      }
+    };
+    let head = '';
+    try {
+      head = (await Deno.readTextFile(osp.join(gitdir, 'HEAD'))).trim();
+      const ref = /^ref:\s*(.+)$/.exec(head);
+      if (ref) head += '=' + (await Deno.readTextFile(osp.join(gitdir, ref[1].trim()))).trim();
+    } catch { /* a ref in packed-refs: the HEAD text alone then */ }
+    return [head, await time(osp.join(gitdir, 'index')), await time(path)].join('|');
+  } catch {
+    return '';
+  }
+}
+
+/** Signatures read ahead of one listing, all at once; the listing's first leftSignature of each path takes its value. */
+const PRIMED = new Map<string, string>();
+
+async function primeSignatures(paths: string[]): Promise<void> {
+  PRIMED.clear();
+  const sigs = await Promise.all(paths.map(leftSignatureAsync));
+  paths.forEach((p, i) => PRIMED.set(p, sigs[i]));
 }
 
 /** Definite verdicts of left-over worktrees, by worktree path: valid while its signature and main's tip stay. */
@@ -411,7 +454,9 @@ export async function projectChanges(args: Args, offset = 0): Promise<Json> {
   const deadline = Date.now() + LISTING_BUDGET_MS;
   let headsOf: Promise<Map<string, string>> | null = null;
   const heads = () => (headsOf ??= headTips(top));
-  for (const t of worktreeTargets([args.folder, top], args.subs, args.helpers)) {
+  const targets = worktreeTargets([args.folder, top], args.subs, args.helpers);
+  await primeSignatures(targets.filter((t) => t.state === 'left').map((t) => t.path));
+  for (const t of targets) {
     // only a positive "this work is not in main" is listed: landed, unknown, errored or timed out are not
     if (t.state === 'left' && (await leftVerdict(t, top, Infinity, await heads(), Math.max(0, deadline - Date.now()))) !== 'unlanded') continue;
     const open = t.state === 'active' ? !args.fold.has(t.id) : args.unfold.has(t.id);
@@ -430,6 +475,7 @@ export async function projectChanges(args: Args, offset = 0): Promise<Json> {
     if (!c.files && !t.working) continue; // nothing in it: finished and nothing to land, or nothing to lose
     (t.state === 'active' ? sections : left).push(sec);
   }
+  PRIMED.clear();
   left.reverse(); // newest first (worktreeTargets lists the oldest first)
   return { git: !!main.git, main: mainSection, sections, left };
 }
