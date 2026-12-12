@@ -906,7 +906,8 @@ export const absolute = isAbsolute;
 export const PARENT_LEVEL = { id: 'builtin:parent-level', label: 'Same level as the chat that started it' } as const;
 
 /**
- * A subagent's call in a chat at the bypass level (3): decided with the PARENT session's level, not the subagent session's own default
+ * A subagent's call decided with the PARENT session's level at EVERY level (0 plan: edits refused; 1 default: asks like the parent;
+ * 2 accept-edits: edits in its worktree allowed; 3 bypass: below). At the bypass level (3): decided with the PARENT session's level, not the subagent session's own default
  * mode, so it never asks more than its parent. AIB's hard blocks still apply and never ask: an edit or a shell command outside the
  * roots the subagent works in (its worktree), and an edit to a protected name (.git, hooks, .claude, .codex). The shared guards (aib-shared
  * links, git worktree remove, kill by name) run before this. `null`: not decided here (a plan, a question, a request AIB can't read).
@@ -915,10 +916,14 @@ export function parentLevelDecision(
   params: unknown,
   ctx: MatchContext,
   roots: string[],
+  level: 0 | 1 | 2 | 3 = 3,
 ): { allow: true } | { allow: false; reason: string } | null {
+  if (level === 1) return null; // a default-mode parent: the subagent asks exactly what the parent would (the normal rules)
   const req = readRequest(params, ctx);
   if (req.kind === 'special') return null; // a plan, a question, a mode switch: the owner's own answer
   const inside = (p: string, write: boolean) => roots.some((r) => checkPath(p, r, r, { write }, opsOf(ctx)).ok);
+  if (level === 0) return req.kind === 'edit' ? { allow: false, reason: 'its parent chat is read-only (plan mode)' } : null; // plan: no edits
+  if (level === 2) return req.kind === 'edit' && req.paths.every((p) => inside(p, true)) ? { allow: true } : null; // accept-edits: edits in its own worktree
   if (req.kind === 'edit') {
     return req.paths.every((p) => inside(p, true)) ? { allow: true } : { allow: false, reason: 'an edit outside its own worktree' };
   }

@@ -77,6 +77,7 @@ import {
   WSL_ARTIFACT_PROMPT,
   CODEX_MCP_STARTUP_WAIT_MS,
   WORKTREE_PROMPT,
+  worktreePromptFor,
   SHARED_FOLDER_PROMPT,
   LOCAL_ONLY_WORKTREE_PROMPT,
   IGNORED_SHARED_WORKTREE,
@@ -193,6 +194,8 @@ export class Connection {
   }
   /** The worktree a subagent works in, by its Agent call's tool_use_id (allow-rule parity); set by AIB. */
   subagentWorktree: ((toolUseId: string) => string | null) | null = null;
+  /** Every worktree this chat's subagents work in (any shape: next to the folder, in the state folder, Gemini's, a distro's); set by AIB. */
+  subagentFolders: (() => string[]) | null = null;
   /** Subagent worktrees, Gemini (subagents/gemini.ts): the fence and, when on, the redirect this Gemini chat was launched with. */
   geminiSubagents: { policyDir: string; home: string; subFolder: string; off: string; dir: string } | null = null;
   sessionId: string | null = null;
@@ -1160,7 +1163,7 @@ export class Connection {
     if (own && worktree) { // only a chat that works in its own worktree (the merge tool comes with it)
       content.push({
         type: 'text',
-        text: WORKTREE_PROMPT.replace('{branch}', worktree.branch ?? '')
+        text: worktreePromptFor(this.swarm?.role).replace('{branch}', worktree.branch ?? '')
           .replaceAll('{base}', worktree.base || 'the project branch'),
       });
     }
@@ -1183,7 +1186,7 @@ export class Connection {
     const own = (servers ?? (this.$sessionMcp.length ? this.$sessionMcp : this.mcpServers) ?? []).some(isOwnArtifactEntry);
     if (!own) return '';
     const parts = [this.wsl ? WSL_ARTIFACT_PROMPT : ARTIFACT_PROMPT];
-    if (this.worktree) parts.push(WORKTREE_PROMPT.replace('{branch}', this.worktree.branch ?? '').replaceAll('{base}', this.worktree.base || 'the project branch'));
+    if (this.worktree) parts.push(worktreePromptFor(this.swarm?.role).replace('{branch}', this.worktree.branch ?? '').replaceAll('{base}', this.worktree.base || 'the project branch'));
     return promptHash(parts.join(' | '));
   }
 

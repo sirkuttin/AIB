@@ -24,6 +24,8 @@ export interface ListCtx {
   restricted?: boolean;
   worktree?: boolean;
   main?: boolean;
+  /** A helper chat (the swarm helper of another chat): only the unlanded-work and subagent-landing actions of the helper tool. */
+  nested?: boolean;
 }
 export interface Groups {
   artifacts: boolean;
@@ -89,6 +91,8 @@ const HELPER_ACTIONS: Record<string, ActionSpec> = {
   work_discard: A('work reason', 'work reason'),
 };
 const WORK_ACTIONS = ['work_list', 'work_land', 'work_diff', 'work_discard'];
+/** A helper chat: unlanded work, and `merge` to retry its own subagents' landing (the route refuses a helper id). Never start (owner 2026-12-11). */
+const NESTED_ACTIONS = [...WORK_ACTIONS, 'merge'];
 const MERGE_ACTIONS: Record<string, ActionSpec> = {
   merge: A(''),
   check: A(''),
@@ -232,7 +236,11 @@ const HELPER_TEXT_WORK = 'Unlanded work: what a subagent or helper left that nev
   'chat; you handle it, not the user). work_list; work_land (lands when your turn ends); work_diff (a patch file to apply by hand with ' +
   'git apply --3way, then commit); work_discard (with reason; the work is kept on a branch).';
 
-const MERGE_TEXT = "This chat works in its own worktree. action \"merge\": land its work on the project's main branch when it is done " +
+const HELPER_TEXT_NESTED = HELPER_TEXT_WORK +
+  ' This chat is a helper: it cannot start helpers. Its own subagents land on its branch; merge (helper: the subagent id AIB names) retries ' +
+  'one that did not land. Its own work is landed by the agent that started it.';
+
+const MERGE_TEXT ="This chat works in its own worktree. action \"merge\": land its work on the project's main branch when it is done " +
   'and tested (the user allowed it; no need to ask). If it clashes with the user\'s unsaved edits: "check" after you combined the files, ' +
   '"keep_mine" or "leave" only when the user says so.';
 
@@ -256,8 +264,12 @@ export function toolPlan(ctx: ListCtx, g: Groups): { name: string; actions: stri
   // helper: a main chat; a WSL chat gets only the work_* actions (a WSL chat is a main chat for unlanded work), plus the rest once
   // WSL_TOOL_GROUPS.swarm is on.
   if (wsl) {
-    plan.push({ name: 'helper', actions: ctx.main && g.swarm ? Object.keys(HELPER_ACTIONS) : WORK_ACTIONS });
-  } else if (ctx.main) plan.push({ name: 'helper', actions: Object.keys(HELPER_ACTIONS) });
+    plan.push({ name: 'helper', actions: ctx.main && g.swarm ? Object.keys(HELPER_ACTIONS) : ctx.nested ? NESTED_ACTIONS : WORK_ACTIONS });
+  } else if (ctx.main) {
+    plan.push({ name: 'helper', actions: Object.keys(HELPER_ACTIONS) });
+  } else if (ctx.nested) {
+    plan.push({ name: 'helper', actions: NESTED_ACTIONS }); // a helper chat: never start (owner 2026-12-11), but its own subagents' work
+  }
   if (ctx.worktree && (!wsl || g.merge)) plan.push({ name: 'merge_into_project', actions: Object.keys(MERGE_ACTIONS) });
   return plan;
 }
@@ -283,9 +295,14 @@ export function consolidatedTools(ctx: ListCtx, g: Groups): Json[] {
       case 'drawing':
         return tool('drawing', 'Drawings in a doc', DRAWING_TEXT, DRAWING_FIELDS, actions);
       case 'helper': {
-        const work = actions!.every((a) => a.startsWith('work_'));
-        const fields = work ? { work: HELPER_FIELDS.work, reason: HELPER_FIELDS.reason } : HELPER_FIELDS;
-        return tool('helper', work ? 'Unlanded work' : 'Helper agents', work ? HELPER_TEXT_WORK : HELPER_TEXT, fields, actions);
+        const nested = actions!.includes('merge') && !actions!.includes('start');
+        const work = nested || actions!.every((a) => a.startsWith('work_'));
+        const fields = nested
+          ? { work: HELPER_FIELDS.work, reason: HELPER_FIELDS.reason, helper: HELPER_FIELDS.helper }
+          : work
+          ? { work: HELPER_FIELDS.work, reason: HELPER_FIELDS.reason }
+          : HELPER_FIELDS;
+        return tool('helper', work ? 'Unlanded work' : 'Helper agents', nested ? HELPER_TEXT_NESTED : work ? HELPER_TEXT_WORK : HELPER_TEXT, fields, actions);
       }
       default:
         return tool('merge_into_project', "Merge this chat's work into the project's main branch", MERGE_TEXT, MERGE_FIELDS, actions);

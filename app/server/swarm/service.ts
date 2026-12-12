@@ -271,6 +271,8 @@ export class Swarm {
   #working = new Set<string>();
   /** The mode ids each starting helper may take (first offered wins), for the refusal text when none is offered. */
   #wantedModes = new Map<string, string[]>();
+  /** helper id -> the main chat's mode id its level was last set from (a change of it moves the helper: owner rule 2026-12-11). */
+  readonly #parentMode = new Map<string, string>();
   /** When the cleanup sweep last ran (0: not yet, so the first look after start sweeps the leftovers). */
   #sweepAt = 0;
   /** When each subagent's work was last checked against the target (landed.ts), seconds: not again before SWEEP_MS. */
@@ -341,7 +343,8 @@ export class Swarm {
       if (!swarmEnabled(this.ctx.stateDir) && !subagentMerge) {
         return [403, { ok: false, code: 'swarm-off', error: 'Helpers from other agents are turned off. Turn them on in Settings › AIB Linking (Helpers from other agents), then start a new chat.' }];
       }
-      const caller = await this.mainChat(conversationId);
+      // a helper chat retries ITS OWN subagents' landing like a main chat (the dual-role rule); every other swarm action stays the main chat's
+      const caller = subagentMerge ? await this.#anyChat(conversationId) : await this.mainChat(conversationId);
       const a = obj(args);
       if (action === 'helper_providers') return [200, await this.providers(caller)];
       if (action === 'start_helper') return [200, await this.startHelper(caller, a)];
@@ -518,6 +521,7 @@ export class Swarm {
     const entryLabel = isServerEntry(picked.provider) ? this.#entryLabel(picked.provider) : '';
     const id = newHelperId();
     this.#wantedModes.set(id, modes);
+    this.#parentMode.set(id, currentModeOf(caller));
     const record: Helper = {
       id,
       title,
@@ -939,9 +943,29 @@ export class Swarm {
       const deadline = this.clock() + this.openMs; // the resumed session is loading: wait until it can take the message
       for (;;) {
         const state = obj(await this.ctx.host.liveState(s(payload.id), 0).catch(() => null));
+        if (state.closed && /permission level/.test(s(state.error))) { // the host closed it: its agent refused the helper's level (aib_connect.ts)
+          await this.note(h.id, 'swarm-fail', `“${h.title}” could not be reopened: ${s(state.error)}.`);
+          throw new Refusal('mode_refused', `“${h.title}” could not be reopened: ${s(state.error)}. Start a new helper for more work.`, 409);
+        }
         if (state.closed || this.clock() >= deadline) return undefined;
         if (state.setupDone && state.ready) break;
         await new Promise((r) => setTimeout(r, 100));
+      }
+      // fail closed (owner rule 2026-12-11): a reopened helper runs at the level its record has, never at another one the agent fell back to
+      const want = h.chat.mode;
+      if (want) {
+        const modeNow = async () => currentModeOf(obj(await this.ctx.host.liveState(s(payload.id), 0).catch(() => null)));
+        let got = await modeNow();
+        if (got !== want) {
+          await this.ctx.host.liveCall('mode', { id: s(payload.id), modeId: want, now: true }).catch(() => {});
+          got = await modeNow();
+        }
+        if (got !== want) {
+          await this.ctx.host.liveCall('disconnect', { id: s(payload.id) }).catch(() => {});
+          const why = `${chatName(h)} did not take its permission level (${want}; it runs on ${got || 'its own default'}), so it was closed again instead of running at another level`;
+          await this.note(h.id, 'swarm-fail', `“${h.title}” could not be reopened: ${why}.`);
+          throw new Refusal('mode_refused', `“${h.title}” could not be reopened: ${why}. Start a new helper for more work.`, 409);
+        }
       }
       await this.note(h.id, 'swarm-restart', `“${h.title}” (${chatName(h)}) was closed; its main agent's message opened it again.`);
       const listing = obj(await this.ctx.host.liveList());
@@ -2385,7 +2409,7 @@ export class Swarm {
   #handTo(w: Work, chats: Json[], byLasting: Map<string, Json>): { chat: Json; own: boolean } | null {
     const notHelper = (c: Json) => !c.closed && !this.isHelper(s(c.id), s(c.cwd));
     const parent = (w.parent.lasting ? byLasting.get(w.parent.lasting) : undefined) ?? chats.find((c) => c.id === w.parent.live);
-    if (parent && notHelper(parent)) return { chat: parent, own: true };
+    if (parent && !parent.closed) return { chat: parent, own: true }; // a helper chat is told about its OWN subagents' leftovers too (dual role)
     const mine = chats.filter((c) => notHelper(c) && (this.#sameProject(c, w.project) || this.#sameProject(c, w.folder)));
     if (!mine.length) return null;
     const turn = (c: Json) => s(obj(c.attention).turnEndedAt);
@@ -2511,13 +2535,11 @@ export class Swarm {
     }
   }
 
+  /** Any open chat; a helper chat too (it handles the work of its OWN subagents, see unlandedWork's `here`). */
   async #anyChat(conversationId: unknown): Promise<Json> {
     if (typeof conversationId !== 'string' || !conversationId) throw new Refusal('bad_request', 'No conversation', 400);
     const state = obj(await this.ctx.host.liveState(conversationId, 0).catch(() => null));
     if (!state.id || state.closed) throw new Refusal('not_main', 'This chat is not open in AIB');
-    if (helperOf(readHelpers(this.ctx.stateDir), { live: conversationId, lasting: lasting(state), path: s(state.cwd) })) {
-      throw new Refusal('nested', 'Helpers cannot land or discard work: only a main chat can');
-    }
     return state;
   }
 
@@ -2528,7 +2550,10 @@ export class Swarm {
    */
   async unlandedWork(caller: Json, a: Json): Promise<Json> {
     const action = s(a.action) || (a.work ? '' : 'list');
-    const here = (w: Work) => this.#sameProject(caller, w.project) || this.#sameProject(caller, w.folder);
+    // a helper chat handles the work of its OWN subagents only (the dual-role rule); a main chat, any of its project's
+    const nested = this.isHelper(s(caller.id), s(caller.cwd));
+    const ownWork = (w: Work) => w.parent.live === s(caller.id) || (!!w.parent.lasting && w.parent.lasting === lasting(caller));
+    const here = (w: Work) => nested ? ownWork(w) : this.#sameProject(caller, w.project) || this.#sameProject(caller, w.folder);
     if (action === 'list') {
       const told = readHandoffs(this.ctx.stateDir);
       const items: Json[] = Object.values(told).map((t) => ({ t, w: this.#workOf(t.id) })).filter((x) => x.w && !x.t.discarded && here(x.w!))
@@ -2978,6 +3003,44 @@ export class Swarm {
 
   /** I8: when each working or waiting helper's session was first missing from the live list (a take-over's grace is SESSION_CONFIRM_S). */
   readonly #missingSince = new Map<string, number>();
+  /**
+   * A helper follows its main chat's level (owner rule 2026-12-11: it works like a subagent to its main chat): when the main chat's
+   * mode changes, the helper takes the level helperModes gives for the new mode, now (a lower level never waits for the turn's end).
+   * A fork is the user's own chat and is left alone. A level the helper's agent refuses is said in its notes (never silent).
+   */
+  async #followParents(chats: Json[], byLasting: Map<string, Json>): Promise<void> {
+    for (const h of this.registry.all()) {
+      if (h.kind === 'subagent' || h.fork || h.state === 'failed' || h.state === 'discarded' || this.#working.has(h.id)) continue;
+      const own = (h.chat.lasting ? byLasting.get(h.chat.lasting) : undefined) ?? chats.find((c) => c.id === h.chat.live);
+      const parent = (h.parent.lasting ? byLasting.get(h.parent.lasting) : undefined) ?? chats.find((c) => c.id === h.parent.live);
+      if (!own || !parent) continue;
+      const mode = currentModeOf(parent);
+      const seen = this.#parentMode.get(h.id);
+      if (!mode || mode === seen) continue;
+      this.#parentMode.set(h.id, mode);
+      if (seen === undefined) continue; // first sight (AIB restarted): nothing to compare with
+      const wanted = helperModes(s(parent.provider), mode, h.chat.provider);
+      const mine = currentModeOf(own);
+      let used = '';
+      for (const m of wanted) {
+        if (m === mine) {
+          used = m;
+          break;
+        }
+        const [code] = await this.ctx.host.liveCall('mode', { id: s(own.id), modeId: m, now: true }).catch(() => [500, {}] as [number, unknown]);
+        if (code === 200) {
+          used = m;
+          break;
+        }
+      }
+      if (!used) {
+        await this.note(h.id, 'swarm-fail', `“${h.title}”: its main chat changed its mode, and ${chatName(h)} did not take a matching level (wanted ${wanted.join(' or ') || 'one it offers'}). It stays on ${mine || 'its own mode'}.`);
+        continue;
+      }
+      if (used !== h.chat.mode) await this.registry.patch(h.id, { chat: { ...(this.registry.get(h.id)?.chat ?? h.chat), mode: used } });
+    }
+  }
+
   /** I8: how long a working helper's session may be missing before it is stopped (seconds; a test shortens it). */
   sessionConfirmS = SESSION_CONFIRM_S;
 
@@ -3057,6 +3120,7 @@ export class Swarm {
     const byLasting = new Map(chats.filter((c) => lasting(c)).map((c) => [lasting(c), c]));
     if (subs.length) await this.#reconcileSubagents(subs, chats, byLasting, !!listing.takingOver);
     if (!listing.takingOver) await this.#liveness(chats, byLasting);
+    if (!listing.takingOver) await this.#followParents(chats, byLasting).catch((error) => log.exception(error, "Following the main chats' levels failed"));
     if (!listing.takingOver) await this.#judge(chats, byLasting);
     await this.#sweep(chats);
     if (!listing.takingOver) await this.#endFinished(chats, byLasting);

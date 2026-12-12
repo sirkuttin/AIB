@@ -5,7 +5,6 @@
 import { type MatchContext, PARENT_LEVEL, parentLevelDecision } from '../allow/matcher.ts';
 import { PARENT_LEVELS } from '../swarm/levels.ts';
 import { baseAgent } from '../agents/claude_family.ts';
-import { dirname } from '../platform/path.ts';
 import { isAutoApproved } from '../allow/own_tools.ts';
 import { factsNow, type LinuxNeeds, LinuxView } from '../allow/linux.ts';
 import { COLLECT_FACTS, prefetch as prefetchWslFacts, warm as warmWslFacts, type WslFactsSource } from '../allow/wsl_facts.ts';
@@ -121,13 +120,16 @@ export const allowMethods = {
   },
 
   /**
-   * ONE rule for every provider: a subagent's call is decided with the PARENT session's level. In a chat at the bypass level (the agent
-   * table's parentLevels[3]) a request from a subagent's own session (default mode there) is answered, never asked: allowed, or refused
-   * when it is an edit or command outside the subagent's own worktree. Null: not a subagent's request, or the chat is not at that level.
+   * ONE rule for every provider: a subagent's call is decided with the PARENT session's level, at EVERY level (the agent table's
+   * parentLevels): bypass (3) answers it (allowed, or refused outside the subagent's own worktree), accept-edits (2) allows its edits
+   * in its worktree, default (1) asks exactly what the parent would, plan (0) refuses its edits. The request comes from a subagent's own
+   * session (default mode there). Null: not a subagent's request, an unknown mode, or the normal rules decide.
    */
   $parentLevelAnswer(this: Connection, params: Json): { allow: true } | { allow: false; reason: string } | null {
     const mode = get(this.$modes(), 'currentModeId');
-    if (!isStr(mode) || !PARENT_LEVELS[baseAgent(this.provider)]?.[3]?.includes(mode)) return null;
+    const table = PARENT_LEVELS[baseAgent(this.provider)];
+    const level = isStr(mode) && table ? table.findIndex((ids) => ids.includes(mode)) : -1;
+    if (level < 0 || level > 3) return null;
     const call = get(params, 'toolCall');
     const id = isDict(call) ? get(call, 'toolCallId') : null;
     const seen = isStr(id) ? this.$tools.get(id) : undefined;
@@ -136,15 +138,15 @@ export const allowMethods = {
     if (!sub) return null;
     try {
       const ctx = this.allowContext(params);
+      // the folders a subagent works in: the chat's own, the one recorded for this call, and every worktree AIB made for its subagents
+      // (next to a copy, in the state folder beside a project-folder chat, Gemini's, a Codex chat's, a distro's)
       const roots = [ctx.cwd, this.cwd];
       const folder = this.subagentHooks?.subFolder;
       if (folder) roots.push(folder);
-      try { // a subagent's own worktree: a sub-* folder next to the chat's (subagents/service.ts)
-        const top = dirname(this.cwd);
-        let n = 0;
-        for (const e of Deno.readDirSync(top)) if (e.isDirectory && e.name.startsWith('sub-') && n++ < 300) roots.push(`${top}/${e.name}`);
-      } catch { /* none */ }
-      return parentLevelDecision(params, ctx, roots);
+      const own = seen?.parent && this.subagentWorktree ? this.subagentWorktree(seen.parent) : null;
+      if (own) roots.push(own);
+      roots.push(...(this.subagentFolders?.() ?? []).slice(0, 300));
+      return parentLevelDecision(params, ctx, roots, level as 0 | 1 | 2 | 3);
     } catch (error) {
       log.exception(error, 'Parent level: could not decide a subagent request; it asks');
       return null;

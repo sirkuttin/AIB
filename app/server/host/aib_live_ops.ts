@@ -95,6 +95,14 @@ onChat('config', true, async function (c, body) {
   return [200, { ok: true, ...result }];
 });
 onChat('mode', true, async function (c, body) {
+  // now: a helper following its main chat's level (swarm/service.ts #followParents) takes it at once, even mid-turn: a lower level never waits
+  if (body.now === true && c.busy && c.ready && c.sessionId) {
+    const modeId = need(body, 'modeId');
+    await c.setMode(modeId); // validates against the agent's modes; an error is the answer
+    for (const [key, entry] of c.pendingChanges) if (entry.kind === 'mode') c.pendingChanges.delete(key); // an older queued mode must not undo it
+    this.rememberOptions(c);
+    return [200, { ok: true, queued: false, pendingChanges: c.pendingList() }];
+  }
   const result = await c.changeSetting('mode', null, need(body, 'modeId'));
   this.rememberOptions(c);
   return [200, { ok: true, ...result }];

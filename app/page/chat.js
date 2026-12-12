@@ -6504,9 +6504,9 @@
       if (!p || aliasKey(p) !== key) continue;
       const row = helperRow(h);
       out.push(row);
-      /* A lead (a helper chat the owner listed) is a chat that starts its own subagents: they are read like any chat's and nest one
+      /* A helper chat (listed or not) is a chat that starts its own subagents: they are read like any chat's and nest one
          level under the lead's row, in every view (the lead open or not), so focus never moves them. */
-      const lead = h.listed === true ? helperChat(h) : null,
+      const lead = helperChat(h),
         own = lead ? paneAct.get(aliasKey(lead))?.rows || [] : [];
       if (!own.length) continue;
       row.agentId = 'lead:' + h.id;
@@ -6524,7 +6524,7 @@
       out = new Set();
     if (!p.key) return out;
     for (const h of swarm.list) {
-      if (h.kind === 'subagent' || h.listed !== true || ['discarded', 'failed'].includes(h.state)) continue;
+      if (h.kind === 'subagent' || ['discarded', 'failed'].includes(h.state)) continue;
       const c = helperChat(h),
         parent = helperParent(h);
       if (c && projectOfChat(parent || c) === p.key) out.add(aliasKey(c));
@@ -6534,7 +6534,7 @@
   function leadKeysOf(key) {
     const out = new Set();
     for (const h of swarm.list) {
-      const parent = h.kind !== 'subagent' && h.listed === true ? helperParent(h) : null,
+      const parent = h.kind !== 'subagent' ? helperParent(h) : null,
         c = parent && aliasKey(parent) === key ? helperChat(h) : null;
       if (c) out.add(aliasKey(c));
     }

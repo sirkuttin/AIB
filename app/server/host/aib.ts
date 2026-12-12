@@ -1088,7 +1088,7 @@ export class Aib {
     if (!this.served || c.closed || !c.keeper) return [];
     if (!this.options.noArtifactTool && !this.$closed) this.artifactMcpHttp(); // its entries count as AIB's own only once this AIB serves them
     const own = (c.mcpServers ?? []).some(isOwnArtifactEntry);
-    const tools = own ? toolSignatures({ restricted: !!c.wsl, worktree: !!c.worktree, main: this.$isMain(c) }) : null;
+    const tools = own ? toolSignatures({ restricted: !!c.wsl, worktree: !!c.worktree, main: this.$isMain(c), nested: c.swarm?.role === 'helper' }) : null;
     const toolServers = this.toolServers?.hashFor(c.projectRoot || c.cwd) ?? null;
     const why = staleReasons(this.served.get(c.id), { tools, promptBase: own ? c.promptBase() || null : null, toolServers }, c.adopted);
     // a chat that runs without its hooks (their setup failed when it started: an older AIB kept it that way): restarted once with them

@@ -58,7 +58,7 @@ type Json = Record<string, unknown>;
 /** What the server needs from AIB that runs it. */
 export interface McpHttpHost {
   /** The conversation's session folder and whether it works in its own worktree; null for a conversation not open here. */
-  conversation(id: string): { cwd: string; worktree: boolean; restricted?: boolean; main?: boolean } | null;
+  conversation(id: string): { cwd: string; worktree: boolean; restricted?: boolean; main?: boolean; nested?: boolean } | null;
   /** The web server's base URL ('' when unknown). */
   baseUrl(): string;
   /** Path of the URL file the web server rewrites when it restarts on another port (artifact-web.json). */
@@ -372,6 +372,7 @@ export class ArtifactMcpHttp {
       worktree: !!open?.worktree,
       restricted: !!open?.restricted, // a WSL chat: the tool groups of mcp.ts WSL_TOOL_GROUPS
       main: !!open?.main, // swarm helper tools (a WSL chat: only while mcp.ts WSL_TOOL_GROUPS.swarm is on)
+      nested: !!open?.nested, // a helper chat: its unlanded-work actions
       cwd: open && !open.restricted ? open.cwd : null,
       roots: () => [aib.baseUrl(), urlFromFile(aib.urlFile)],
     };

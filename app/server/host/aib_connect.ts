@@ -235,8 +235,8 @@ export const connectMethods = {
         toolsNotice = tools.notice;
       } else {
         const forwarder = c.keeper ? await this.$mcpForwarder() : null;
-        const helper = c.swarm?.role === 'helper'; // a helper gets neither the merge tools (review break 3) nor the swarm tools
-        c.mcpServers = [...(this.options.mcpServers ?? []), ...this.artifactMcpServers(c.id, !!c.worktree && !helper, forwarder, this.$isMain(c))];
+        const helper = c.swarm?.role === 'helper'; // a helper gets no merge_into_project (its lead lands it) and no start tool; it keeps the unlanded-work and subagent-merge actions
+        c.mcpServers = [...(this.options.mcpServers ?? []), ...this.artifactMcpServers(c.id, !!c.worktree && !helper, forwarder, this.$isMain(c), helper)];
       }
       if (hook.tools) toolsNotice = await hook.tools.call(this, x, c) || toolsNotice; // Copilot: its MCP config file, before its late start
       if (startsLate) c.startProcess();
@@ -302,6 +302,11 @@ export const connectMethods = {
             if (r.ok === false) {
               c.recordedEvent('studio_note', { message: `Could not put this chat's ${r.kind} (${r.value}) back: ${String(r.message ?? 'the agent did not take it').replace(/\.$/, '')}. It runs on ${picksOf(c.settings)[r.kind as PickKind] ?? "the agent's own setting"} now.`, sessionId: c.sessionId });
             }
+          }
+          // a helper never runs at a level the agent refused to put back (fail closed, owner rule 2026-12-11): closed with the reason
+          const refusedMode = resume && c.swarm?.role === 'helper' ? c.pickResults.find((r) => r.kind === 'mode' && r.ok === false) : undefined;
+          if (refusedMode) {
+            throw new Error(`This helper's permission level (${refusedMode.value}) was refused by the agent (${String(refusedMode.message ?? 'not taken')}); it was closed instead of running at another level`);
           }
           this.rememberPicks(c, !!resume); // a new chat's picks are saved now; a reopened one keeps its record (one that had none gets what it runs)
           this.rememberOptions(c);
@@ -419,6 +424,7 @@ export const connectMethods = {
       };
     }
     c.subagentWorktree = (toolUseId) => this.subagents?.worktreeOf(c.id, toolUseId) ?? null; // allow-rule parity (design 2.4)
+    c.subagentFolders = () => this.subagents?.ofChat(c.id).map((r) => r.path).filter((p) => !!p) ?? []; // the parent-level rule's roots (conn_allow.ts)
     // a subagent in its own worktree never keeps the chat from being idle for a landing (finished ones land beside a running one)
     c.subagentIsolated = (child) => this.subagents?.isolated(c.id, child) ?? false;
     if (subagentControlOf(c.provider) === 'fence' && this.subagents && this.geminiSubagents) { // Gemini subagents start and end in the parent's stream

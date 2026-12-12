@@ -73,6 +73,8 @@ export interface ToolContext {
   restricted?: boolean;
   /** Swarm: a main chat, offered the helper tools. */
   main?: boolean;
+  /** Swarm: a helper chat, offered the unlanded-work actions of the helper tool (never start). */
+  nested?: boolean;
   /** The session folder relative paths are resolved against, or null when unknown (relative paths are then refused). */
   cwd: string | null;
   /** AIB base URLs to try, in order; each is passed through loopbackUrl before use. */
@@ -86,6 +88,7 @@ export function envContext(): ToolContext {
     conversation: env('STUDIO_CONVERSATION_ID'),
     worktree: Deno.env.get('STUDIO_WORKTREE') === '1',
     main: Deno.env.get('STUDIO_MAIN') === '1',
+    nested: Deno.env.get('STUDIO_NESTED') === '1',
     cwd: Deno.cwd(),
     roots: () => [baseUrl(), urlFromFile(env('STUDIO_ARTIFACT_URL_FILE'))],
   };
@@ -664,17 +667,17 @@ async function callTool(ctx: ToolContext, name: string, args: unknown): Promise<
 }
 
 /** The tools/list answer for a chat's context (the stdio server, the HTTP server and AIB's stale-chat check all use it). */
-export function servedToolList(ctx: Partial<Pick<ToolContext, 'restricted' | 'worktree' | 'main'>>): Json[] {
+export function servedToolList(ctx: Partial<Pick<ToolContext, 'restricted' | 'worktree' | 'main' | 'nested'>>): Json[] {
   return consolidatedTools(ctx, WSL_TOOL_GROUPS);
 }
 
 /** The names tools/list would serve a chat now. */
-export function toolNames(ctx: Partial<Pick<ToolContext, 'restricted' | 'worktree' | 'main'>>): string[] {
+export function toolNames(ctx: Partial<Pick<ToolContext, 'restricted' | 'worktree' | 'main' | 'nested'>>): string[] {
   return servedToolList(ctx).map((t) => String(t.name));
 }
 
 /** Each served tool with its action list ("helper:work_diff,work_land,..."): what the served-tools hash is made of (served.ts). */
-export function toolSignatures(ctx: Partial<Pick<ToolContext, 'restricted' | 'worktree' | 'main'>>): string[] {
+export function toolSignatures(ctx: Partial<Pick<ToolContext, 'restricted' | 'worktree' | 'main' | 'nested'>>): string[] {
   return servedToolList(ctx).map(toolSignature);
 }
 

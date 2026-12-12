@@ -75,7 +75,7 @@ export const wslMethods = {
         conversation: (id) => {
           const c = this.connections.get(id);
           return c && !c.closed
-            ? { cwd: c.cwd, worktree: !!c.worktree && c.swarm?.role !== 'helper', restricted: !!c.wsl, main: this.$isMain(c) }
+            ? { cwd: c.cwd, worktree: !!c.worktree && c.swarm?.role !== 'helper', restricted: !!c.wsl, main: this.$isMain(c), nested: c.swarm?.role === 'helper' }
             : null;
         },
         servedTools: (id, names) => {
@@ -98,7 +98,7 @@ export const wslMethods = {
    * stdio entry. http: the HTTP entry first and the stdio entry as the fallback, under the same name; the connection gives the
    * agent the first one it supports (selectMcpServers), so agents that advertise mcpCapabilities.http get the HTTP one.
    */
-  artifactMcpServers(this: Aib, conversationId: string, worktree = false, forwarder: string | null = null, main = false): McpServer[] {
+  artifactMcpServers(this: Aib, conversationId: string, worktree = false, forwarder: string | null = null, main = false, nested = false): McpServer[] {
     if (this.options.noArtifactTool || !this.hasStateDir) return [];
     const key = artifactKeys.issue(conversationId);
     if (!key) return [];
@@ -115,7 +115,7 @@ export const wslMethods = {
         log.exception(error, 'Could not start the HTTP artifact tool for the keeper forwarder; the agent gets the usual entries');
       }
     }
-    const stdio = this.$artifactStdioEntry(conversationId, key, worktree, main);
+    const stdio = this.$artifactStdioEntry(conversationId, key, worktree, main, nested);
     if (this.artifactTransport() !== 'http') return stdio;
     let url: string;
     try {
@@ -307,7 +307,7 @@ export const wslMethods = {
     };
   },
 
-  $artifactStdioEntry(this: Aib, conversationId: string, key: string, worktree: boolean, main = false): McpServer[] {
+  $artifactStdioEntry(this: Aib, conversationId: string, key: string, worktree: boolean, main = false, nested = false): McpServer[] {
     const env: Record<string, string> = {
       STUDIO_ARTIFACT_URL: this.artifactBaseUrl(),
       STUDIO_ARTIFACT_URL_FILE: join(this.stateDir, ARTIFACT_URL_FILE),
@@ -316,6 +316,7 @@ export const wslMethods = {
     };
     if (worktree) env.STUDIO_WORKTREE = '1'; // only a worktree chat is offered the merge tools
     if (main) env.STUDIO_MAIN = '1'; // swarm: only a main chat is offered the helper tools (the route checks again)
+    if (nested) env.STUDIO_NESTED = '1'; // a helper chat: only the unlanded-work actions of the helper tool
     return [{
       name: 'studio_artifact',
       ...artifactToolCommand(), // `<deno> run -A --quiet main.ts mcp-artifact` (or `<binary> mcp-artifact`): artifacts/mcp.ts

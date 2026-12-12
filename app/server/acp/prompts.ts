@@ -103,6 +103,20 @@ export const WORKTREE_PROMPT =
   'conflicts there, commit, and call it again.';
 
 /**
+ * A helper chat's own-copy text (a helper is started by another chat and works like a main chat, except it cannot start helpers and
+ * its work is landed by the chat that started it). Replaces WORKTREE_PROMPT for it, so it names only tools it has.
+ */
+export const HELPER_WORKTREE_PROMPT =
+  'In this chat you work in your own copy of the project, on the branch {branch} (it started from {base}). ' +
+  'You are a helper started by another chat: commit your work on your branch and report; the chat that started you lands it, so you have no ' +
+  'merge_into_project tool. You cannot start helpers: ignore the lines above about starting helpers with `helper`. Do parallel work with your ' +
+  "own built-in subagents (their work lands on your branch; AIB tells you when one did not land: retry with `helper` action merge and the " +
+  'subagent id, or handle it with work_list, work_land, work_diff, work_discard), or do it yourself in this chat.';
+
+/** The own-copy text a chat of this swarm role is given: a helper has its own (it names only tools it has). */
+export const worktreePromptFor = (role: string | undefined): string => role === 'helper' ? HELPER_WORKTREE_PROMPT : WORKTREE_PROMPT;
+
+/**
  * Local-only files (AIB's block of .git/info/exclude; host/aib.ts fills Connection.localOnly). Every chat whose project keeps
  * aib-shared/ local only is told SHARED_FOLDER_PROMPT (owner 2026-11-17); a chat in its own copy reaches the main folder's
  * aib-shared/ through the copy's `aib-shared` link (worktrees/shared_link.ts). A chat in its own copy is also told where the main
