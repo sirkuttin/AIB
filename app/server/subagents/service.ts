@@ -349,7 +349,9 @@ export class SubagentWorktrees {
     /** AIB's worktrees folder (wt.Manager registry root): every subagent worktree goes under <root>/<repo hash>/. */
     readonly root: string,
     readonly chat: (id: string) => SubagentChat | null,
-  ) {}
+  ) {
+    OWN_WORK.stoppers.add(this.#stopOwn);
+  }
 
   /** The distros' side of WSL chats' subagents (AIB sets it; the helper's own service has none). */
   remote: RemoteSubagents | null = null;
@@ -727,6 +729,18 @@ export class SubagentWorktrees {
     while (this.#taskCalls.size > 500) this.#taskCalls.delete(this.#taskCalls.keys().next().value!);
   }
 
+  /** own_work.ts found processes of a finished subagent of this service: stop them now (once at a time), the landing then finds it quiet. */
+  readonly #stopping = new Set<string>();
+  readonly #stopOwn = (rec: { id?: string }): void => {
+    const id = rec.id;
+    if (!id || !this.reaper || this.#stopping.has(id) || !readSubagents(this.stateDir)[id]) return;
+    this.#stopping.add(id);
+    const timer = this.#reapTimers.get(id);
+    if (timer !== undefined) clearTimeout(timer);
+    this.#reapTimers.delete(id);
+    void this.#reapRecord(id).catch((error) => log.exception(error, 'Stopping the processes a finished subagent left failed')).finally(() => this.#stopping.delete(id));
+  };
+
   #reapLater(id: string): void {
     if (!this.reaper || this.#reapTimers.has(id)) return;
     const was = readSubagents(this.stateDir)[id];
@@ -747,28 +761,18 @@ export class SubagentWorktrees {
     if (!rec || !chat || !this.reaper || !rec.agentId || subagentControlOf(chat.provider) === 'fence') return; // Gemini's fence denies subagent shells
     if (rec.state !== 'done' && rec.state !== 'stopped') return;
     if ((rec.continuedAt ?? 0) > (rec.doneAt ?? rec.stoppedAt ?? 0)) return;
-    // a finished (not stopped) subagent that still has its own background work (a test run, a Monitor) is left alone and looked at
-    // again; at the ceiling it is stuck: shut down below, with a line that says why
+    // a finished subagent's own background work (a test run, a Monitor, a `tail -f` on its log) is stopped with the rest: nothing waits for it
     let why = 'subagent finished';
-    if (rec.state === 'done') {
-      if (ownWorkReason(rec)) {
-        this.#reapRecords.set(id, rec);
-        const timer = setTimeout(() => {
-          this.#reapTimers.delete(id);
-          void this.#reapRecord(id).catch((error) => log.exception(error, 'Shutting down a finished subagent\'s processes failed'));
-        }, OWN_WORK.recheckS * 1000);
-        Deno.unrefTimer(timer as unknown as number);
-        this.#reapTimers.set(id, timer as unknown as number);
-        return;
-      }
-      if (ownWorkStuck(rec)) why = `it was still running ${Math.round(OWN_WORK.ceilingS / 360) / 10} hours after it finished (stuck)`;
-    }
+    if (rec.state === 'done' && ownWorkStuck(rec)) why = `it was still running ${Math.round(OWN_WORK.ceilingS / 360) / 10} hours after it finished (stuck)`;
     const result = await this.reaper.reap({
       chat: chat.id,
       owner: rec.agentId,
       since: rec.boundAt ?? rec.createdAt,
       callTime: (call) => callTimeOf(chat.id, call),
     });
+    // and what runs inside its own worktree (by folder or command line), whatever it carries
+    const own = await this.reaper.reapOwn(rec);
+    if (own > result.killed) result.killed = own;
     this.#reaped(chat.id, rec, result, why);
   }
 

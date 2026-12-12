@@ -31,6 +31,8 @@ export interface ProcSource {
   cookies(pids: number[]): Map<number, string>;
   /** The current folder of each pid that can be read (absent: this source cannot tell). */
   cwds?(pids: number[]): Map<number, string>;
+  /** The command line of each pid that can be read (absent: this source cannot tell). */
+  cmdlines?(pids: number[]): Map<number, string>;
   /** Whether the process really runs now (exit code and start time checked, not just listed); true/null when this source cannot tell. */
   alive?(pid: number, started: number): boolean | null;
 }
@@ -131,7 +133,22 @@ function readCwds(pids: number[]): Map<number, string> {
   return out;
 }
 
-export const realProcesses: ProcSource = { list: listProcesses, cookies: readCookies, cwds: readCwds, alive: (pid, started) => (Deno.build.os === 'windows' ? processAlive(pid, started) : null) };
+function readCmdlines(pids: number[]): Map<number, string> {
+  const out = new Map<number, string>();
+  for (const pid of pids) {
+    try {
+      if (Deno.build.os === 'windows') {
+        const line = processStrings(pid)?.commandLine;
+        if (line) out.set(pid, line);
+      } else if (Deno.build.os === 'linux') {
+        out.set(pid, new TextDecoder().decode(Deno.readFileSync(`/proc/${pid}/cmdline`)).split('\0').join(' '));
+      }
+    } catch { /* unreadable */ }
+  }
+  return out;
+}
+
+export const realProcesses: ProcSource = { list: listProcesses, cookies: readCookies, cwds: readCwds, cmdlines: readCmdlines, alive: (pid, started) => (Deno.build.os === 'windows' ? processAlive(pid, started) : null) };
 
 /** How long one process-list snapshot is shared (every chat's liveness check of one tick, whatever their number). */
 export const SNAPSHOT_MS = 2000;

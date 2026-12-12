@@ -17,6 +17,10 @@ import { pathOf } from '../state/paths.ts';
 import { killProcesses, type ProcId, START_SLACK } from '../platform/kill_verified.ts';
 import { type ProcSource, realProcesses, type Seen, taggedSince } from '../platform/proc_env.ts';
 import { parseCookie } from './shell_tag.ts';
+import { forgetOwnBusy, type OwnWorkRecord, ownProcessList } from './own_work.ts';
+import { getLogger } from '../core/log.ts';
+
+const log = getLogger('reap');
 
 export interface ReapRequest {
   chat: string;
@@ -78,6 +82,34 @@ export class ProcessReaper {
       await new Promise((resolve) => setTimeout(resolve, this.settleMs));
     }
     return { killed: killedPids.size, calls: [...calls] };
+  }
+
+  /**
+   * Stop what a FINISHED subagent left running inside its own worktree (2026-12-11: `tail -f` on its own log held its landing): the
+   * processes with its cookie, and those whose current folder or command line is inside the worktree (own_work.ts), each verified alive
+   * (pid and start time) just before the kill, and what they started. Nothing outside the worktree, nothing by name. Returns how many.
+   */
+  async reapOwn(rec: OwnWorkRecord): Promise<number> {
+    const killedPids = new Set<number>();
+    for (let pass = 0; pass < MAX_PASSES; pass++) {
+      const mine = ownProcessList(rec, this.source).filter((p) => !killedPids.has(p.pid));
+      if (!mine.length) break;
+      const all = this.source.list(0) ?? [];
+      const plan = this.#withDescendants(mine.map((p): Seen => ({ pid: p.pid, parentPid: p.parentPid, started: p.started })), all);
+      const how = new Map(mine.map((p) => [p.pid, p.how]));
+      const done = await this.kill(plan.map((p): ProcId => ({ pid: p.pid, started: p.started })), (t) => {
+        const fresh = this.source.list(0)?.find((p) => p.pid === t.pid);
+        return !!fresh && Math.abs(fresh.started - t.started) <= this.slack;
+      });
+      for (const t of done) {
+        if (killedPids.has(t.pid)) continue;
+        killedPids.add(t.pid);
+        log.info('stopped %d left by finished subagent %s (%s)', t.pid, rec.agentId, how.get(t.pid) ?? 'started by one of its processes');
+      }
+      await new Promise((resolve) => setTimeout(resolve, this.settleMs));
+    }
+    forgetOwnBusy(rec);
+    return killedPids.size;
   }
 
   /**

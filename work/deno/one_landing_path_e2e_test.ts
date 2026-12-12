@@ -604,3 +604,102 @@ Deno.test({
     });
   },
 });
+
+// ---- a finished builder's strays (2026-12-11: `tail -f` on its own log held its landing until the lead killed it by pid) ----------
+import { ownWorkReason } from '../../app/server/subagents/own_work.ts';
+import { NODE as NODE_BIN } from './_connection.ts';
+import { processAlive } from '../../app/server/platform/process_info.ts';
+
+/**
+ * Starts `node` as a process AIB did not start (a launcher that exits right away: the stray has no live parent, as a Monitor's `tail -f`).
+ * It sleeps, keeps `argPath` in its command line, runs in `cwd`, and has a sleeping child of its own.
+ */
+async function stray(cwd: string, argPath: string): Promise<{ pid: number; child: number }> {
+  const out = Deno.makeTempFileSync({ prefix: 'aib-stray-' });
+  const sleeper = 'const c=require("child_process").spawn(process.execPath,["-e","setTimeout(()=>{},600000)"],{stdio:"ignore"});' +
+    'require("fs").writeFileSync(process.argv[1]+".tmp",process.pid+" "+c.pid);require("fs").renameSync(process.argv[1]+".tmp",process.argv[1]+".ok");setTimeout(()=>{},600000)';
+  const launcher = `require("child_process").spawn(process.execPath,["-e",${JSON.stringify(sleeper)},${JSON.stringify(out)},${JSON.stringify(argPath)}],` +
+    `{cwd:${JSON.stringify(cwd)},detached:true,stdio:"ignore"}).unref();`;
+  const done = await new Deno.Command(NODE_BIN, { args: ['-e', launcher], stdin: 'null', stdout: 'null', stderr: 'null' }).output();
+  assert(done.success, 'launcher ran');
+  await until(() => {
+    try {
+      return Deno.statSync(`${out}.ok`).isFile;
+    } catch {
+      return false;
+    }
+  }, 'the stray started', 15);
+  const [pid, child] = Deno.readTextFileSync(`${out}.ok`).trim().split(/\s+/).map(Number);
+  for (const f of [out, `${out}.ok`]) {
+    try {
+      Deno.removeSync(f);
+    } catch { /* gone */ }
+  }
+  assert(pid > 0 && child > 0, 'stray started');
+  return { pid, child };
+}
+
+const running = (pid: number) => processAlive(pid) === true;
+const stopPids = (...pids: number[]) => {
+  for (const pid of pids) {
+    try {
+      Deno.kill(pid, 'SIGKILL');
+    } catch { /* gone */ }
+  }
+};
+
+Deno.test({
+  ...T,
+  name: '(own) a builder finishes with a `tail -f` and a sleeping child in its worktree: AIB stops them and it lands in under a minute; a lookalike outside is untouched',
+  async fn() {
+    await using box = new Box();
+    const main = await box.aib.connect('claude', box.project, null, {});
+    await settle(main);
+    const t0 = Date.now();
+    const { path } = box.subagent(main.id, 'strays.txt', 'strays\n');
+    const sibling = `${path}-other`; // starts with the same letters, is not inside it
+    Deno.mkdirSync(sibling, { recursive: true });
+    Deno.mkdirSync(pathOf(path, '.test-logs'), { recursive: true });
+    const inside = await stray(Deno.cwd(), pathOf(path, '.test-logs', '_summary.txt')); // found by its command line
+    const byFolder = await stray(path, 'x'); // found by its current folder
+    const outside = await stray(sibling, pathOf(sibling, '.test-logs', '_summary.txt'));
+    try {
+      assert(running(inside.pid) && running(byFolder.pid) && running(outside.pid));
+      await until(async () => {
+        await box.swarm.poll();
+        return log(box.project).includes('AIB: subagent sub 1');
+      }, 'landed with its strays stopped', 55);
+      assert(Date.now() - t0 < 60_000, 'landed in under a minute');
+      for (const pid of [inside.pid, inside.child, byFolder.pid, byFolder.child]) assert(!running(pid), `process ${pid} still runs`);
+      assert(running(outside.pid) && running(outside.child), 'a process outside its worktree was touched');
+      await invariants(box);
+    } finally {
+      stopPids(inside.pid, inside.child, byFolder.pid, byFolder.child, outside.pid, outside.child);
+    }
+  },
+});
+
+Deno.test({
+  ...T,
+  name: '(own) a builder that still runs: its real test process holds the landing until it ends, and is not stopped',
+  async fn() {
+    await using box = new Box();
+    const main = await box.aib.connect('claude', box.project, null, {});
+    await settle(main);
+    const { id, path } = box.subagent(main.id, 'run.txt', 'run\n', 'running');
+    const test = await stray(path, 'x');
+    try {
+      const rec = readSubagents(box.state)[id];
+      assert(ownWorkReason(rec) !== '', 'a running builder with a running process holds');
+      await pause(3000);
+      assert(running(test.pid), 'a still-running builder\'s process was stopped');
+      stopPids(test.pid, test.child);
+      await until(() => !running(test.pid), 'it ended', 15);
+      OWN_WORK.recheckS = 0;
+      assertEquals(ownWorkReason(rec), '');
+    } finally {
+      OWN_WORK.recheckS = 30;
+      stopPids(test.pid, test.child);
+    }
+  },
+});
