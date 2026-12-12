@@ -29,6 +29,7 @@ import * as changes from './changes.ts';
 import { branchLanded } from './landed.ts';
 import * as wt from './worktrees.ts';
 import { porcelainPaths } from './merge.ts';
+import { worktreeSignature, worktreeSignatureAsync } from './worktree_signature.ts';
 
 type Json = Record<string, unknown>;
 
@@ -175,67 +176,14 @@ const LEFT = new Map<string, { sig: string; base: string; result: Awaited<Return
 /** Git runs made for left-over worktrees (a test reads it: an unchanged one is not counted again). */
 export const leftCounted = { n: 0 };
 
-/** What changes when a worktree's work does: where HEAD points, the index's mtime, the folder's mtime. '' when it cannot be read. */
+/** What changes when a worktree's work does (worktree_signature.ts); a value read ahead of a listing (primeSignatures) is used once. */
 export function leftSignature(path: string): string {
   const primed = PRIMED.get(path);
   if (primed !== undefined) {
     PRIMED.delete(path);
     return primed;
   }
-  try {
-    const dotgit = osp.join(path, '.git');
-    let gitdir = dotgit;
-    if (Deno.statSync(dotgit).isFile) {
-      const m = /^gitdir:\s*(.+)$/m.exec(Deno.readTextFileSync(dotgit));
-      if (!m) return '';
-      gitdir = osp.isabs(m[1].trim()) ? m[1].trim() : osp.join(path, m[1].trim());
-    }
-    const time = (p: string) => {
-      try {
-        return String(Deno.statSync(p).mtime?.getTime() ?? 0);
-      } catch {
-        return '0';
-      }
-    };
-    let head = '';
-    try {
-      head = Deno.readTextFileSync(osp.join(gitdir, 'HEAD')).trim();
-      const ref = /^ref:\s*(.+)$/.exec(head);
-      if (ref) head += '=' + Deno.readTextFileSync(osp.join(gitdir, ref[1].trim())).trim();
-    } catch { /* a ref in packed-refs: the HEAD text alone then */ }
-    return [head, time(osp.join(gitdir, 'index')), time(path)].join('|');
-  } catch {
-    return '';
-  }
-}
-
-/** Same as leftSignature, read with async calls (they overlap on the OS's own threads: 90 cold worktree folders cost ~15 ms each one by one). */
-async function leftSignatureAsync(path: string): Promise<string> {
-  try {
-    const dotgit = osp.join(path, '.git');
-    let gitdir = dotgit;
-    if ((await Deno.stat(dotgit)).isFile) {
-      const m = /^gitdir:\s*(.+)$/m.exec(await Deno.readTextFile(dotgit));
-      if (!m) return '';
-      gitdir = osp.isabs(m[1].trim()) ? m[1].trim() : osp.join(path, m[1].trim());
-    }
-    const time = async (p: string) => {
-      try {
-        return String((await Deno.stat(p)).mtime?.getTime() ?? 0);
-      } catch {
-        return '0';
-      }
-    };
-    let head = '';
-    try {
-      head = (await Deno.readTextFile(osp.join(gitdir, 'HEAD'))).trim();
-      const ref = /^ref:\s*(.+)$/.exec(head);
-      if (ref) head += '=' + (await Deno.readTextFile(osp.join(gitdir, ref[1].trim()))).trim();
-    } catch { /* a ref in packed-refs: the HEAD text alone then */ }
-    return [head, await time(osp.join(gitdir, 'index')), await time(path)].join('|');
-  } catch {
-    return '';
-  }
+  return worktreeSignature(path);
 }
 
 /** Signatures read ahead of one listing, all at once; the listing's first leftSignature of each path takes its value. */
@@ -243,7 +191,7 @@ const PRIMED = new Map<string, string>();
 
 async function primeSignatures(paths: string[]): Promise<void> {
   PRIMED.clear();
-  const sigs = await Promise.all(paths.map(leftSignatureAsync));
+  const sigs = await Promise.all(paths.map(worktreeSignatureAsync));
   paths.forEach((p, i) => PRIMED.set(p, sigs[i]));
 }
 

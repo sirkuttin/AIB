@@ -27,6 +27,7 @@ import { readSubagents, type SubagentRecord } from '../../app/server/subagents/s
 import { projectChanges } from '../../app/server/worktrees/project_changes.ts';
 import { servedToolList } from '../../app/server/artifacts/mcp.ts';
 import * as wt from '../../app/server/worktrees/worktrees.ts';
+import { resetWorkStatus, statusLimits } from '../../app/server/worktrees/subagent_work.ts';
 
 type Json = Record<string, unknown>;
 const T = { sanitizeResources: false, sanitizeOps: false };
@@ -41,6 +42,7 @@ Deno.test({
     await settle(main);
     const { path } = box.subagent(main.id, 'owned.txt', 'x\n', 'stopped', { description: 'Locked folder' });
     await polls(box, 2); // seen, and looked at once while git still works
+    write(path, 'later.txt', 'more'); // the copy's work changed since that look: its kept status no longer applies, git is asked again
     const fail = new wt.GitError('git read-tree HEAD failed: fatal: detected dubious ownership in repository');
     let calls = 0;
     wt.testing.git = (args, cwd, options) => {
@@ -79,6 +81,8 @@ class Box {
   n = 0;
 
   constructor() {
+    resetWorkStatus(); // these tests poll many copies in a few seconds: the per-window bound (unlanded_status_bounded_test.ts) is not what they test
+    statusLimits.PER_WINDOW = 1000;
     runGit(this.project, 'config', 'user.name', 't');
     runGit(this.project, 'config', 'user.email', 't@t');
     runGit(this.project, 'config', 'core.autocrlf', 'false');

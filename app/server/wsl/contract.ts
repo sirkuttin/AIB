@@ -289,7 +289,7 @@ export interface HelperMethods {
   };
   'helper.work': {
     params: { key: string; op: 'status' | 'diff' | 'keep'; id?: string; name?: string; title?: string };
-    result: { files: string[]; landed: boolean; target: string; landable?: string; stat?: string; patch?: string; truncated?: boolean; patchFile?: string; branch?: string };
+    result: { files: string[]; landed: boolean; target: string; pending?: true; landable?: string; stat?: string; patch?: string; truncated?: boolean; patchFile?: string; branch?: string };
   };
   'helper.branch': { params: { project: string; branch: string }; result: { dropped: boolean } };
   /** A landed helper's copy goes back to the target's tip for its next job (swarm/refresh.ts). */
@@ -327,7 +327,7 @@ export interface HelperMethods {
    */
   'subagent.work': {
     params: { id: string; op: 'status' | 'diff' | 'keep'; name?: string };
-    result: { files: string[]; landed: boolean; target: string; stat?: string; patch?: string; truncated?: boolean; patchFile?: string; branch?: string };
+    result: { files: string[]; landed: boolean; target: string; pending?: true; stat?: string; patch?: string; truncated?: boolean; patchFile?: string; branch?: string };
   };
   /**
    * The distro's own agent setup for a chat (it can't be read from Windows): `git` is '' or why the folder can't have subagent

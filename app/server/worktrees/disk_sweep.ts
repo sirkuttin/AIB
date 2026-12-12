@@ -210,7 +210,8 @@ async function judge(
   if (helper) return { ok: true, main, why: `helper ${helper}` };
   const head = (await wt.git(['symbolic-ref', '-q', '--short', 'HEAD'], path, { check: false })).stdout.trim();
   if (!head) return { ok: false, why: 'no branch' };
-  const status = await workStatus({ path, folder: main, start: '', branch: head, title: '', scratchDir: o.tmp });
+  const status = await workStatus({ path, folder: main, start: '', branch: head, title: '', scratchDir: o.tmp }, { unbounded: true }); // the pass has its own cap
+  if (status.pending) return { ok: false, why: 'its status is not read yet' }; // the poll's budget was spent: the next pass reads it
   if (rec) { // a "done" record whose landing never marked it: the content-based landed check says it is in main
     if (ownWorkReason(rec)) return { ok: false, why: held ?? 'subagent record (done)' };
     if (status.files.length === 0 || status.landed) return { ok: true, main, why: 'landed under other commits', record: rec.id };
