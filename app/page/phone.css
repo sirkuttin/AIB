@@ -2164,7 +2164,7 @@ html.ph-viewing body {
   white-space: pre;
 }
 .ph-d-add {
-  color: var(--ok-text, #1a7f37);
+  color: var(--ok-text);
 }
 .ph-d-del {
   color: var(--danger-text);
