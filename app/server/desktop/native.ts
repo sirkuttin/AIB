@@ -6,6 +6,7 @@ import type { Shell, TrayItem, WindowHandle } from './window.ts';
 import { type OsNotify, posixNotify, windowsNotify } from './notify.ts';
 import { isExternal, keepHidden } from './window.ts';
 import { startWindowsTray, userNotificationState, type WindowsTray } from './tray_win.ts';
+import { fireSessionEnd } from './session_end.ts';
 import { applyAppIcon, applyIconPair, attentionIconPair, type IconPair } from './window_icon_win.ts';
 import { withAttentionDot } from './png_badge.ts';
 import { trayIconBytes } from './tray_icon.ts';
@@ -252,7 +253,7 @@ export function nativeShell(): Shell {
       trayItems = items.map((i) => ({ ...i }));
       trayTooltip = tooltip;
       if (Deno.build.os === 'windows') {
-        void startWindowsTray(icon, tooltip, items, onClick, onMenu, (m) => log.info(m), { onBalloonClick: () => winNotify?.clicked() })
+        void startWindowsTray(icon, tooltip, items, onClick, onMenu, (m) => log.info(m), { onBalloonClick: () => winNotify?.clicked(), onSessionEnd: fireSessionEnd })
           .then((t) => {
             // The first tray tick (status line, "AIB · Phone access on · ...") runs before the worker's icon is up: apply it now.
             if (t) {

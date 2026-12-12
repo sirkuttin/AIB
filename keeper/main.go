@@ -27,6 +27,7 @@ type options struct {
 	orphanRetry     time.Duration
 	orphanTries     int
 	orphanGrace     time.Duration // > 0: live channels without a client stop only after this long (the Linux keeper: 2h from the bridge)
+	workQuiet       time.Duration // a channel that wrote anything this recently, or has an unanswered session/prompt, is working (work.go)
 	exitAfter       time.Duration
 	flushEvery      time.Duration
 	segBytes        int64
@@ -100,6 +101,7 @@ func main() {
 	fs.IntVar(&o.orphanTries, "orphan-tries", 3, "attempts before the keeper stops its channels and exits")
 	fs.DurationVar(&o.orphanGrace, "orphan-grace", envDuration(orphanGraceEnv, 0),
 		"> 0: live channels with no client stop only after this long without one (0: after the orphan attempts; env "+orphanGraceEnv+")")
+	fs.DurationVar(&o.workQuiet, "work-quiet", 5*time.Minute, "with --orphan-grace: a channel with an unanswered session/prompt, or output this recently, is working and never stopped by the grace")
 	fs.DurationVar(&o.exitAfter, "exit-after", 10*time.Second, "exit after this long with no live channel and no client")
 	fs.DurationVar(&o.flushEvery, "flush", 200*time.Millisecond, "journal flush and fsync interval")
 	fs.Int64Var(&o.segBytes, "segment-bytes", 16<<20, "journal segment size")
@@ -380,6 +382,29 @@ func (k *keeper) liveCount() int {
 	return n
 }
 
+// workingCount: live agent channels (not AIB's own WSL ones) that are mid-turn or wrote recently (work.go).
+func (k *keeper) workingCount() int {
+	n := 0
+	for _, ch := range k.channelList() {
+		if ch.isLive() && internalKind(ch.label) == "" && ch.work.working(k.opts.workQuiet) {
+			n++
+		}
+	}
+	return n
+}
+
+// killIdle stops the live agent channels that are not working; returns how many it stopped.
+func (k *keeper) killIdle(reason string) int {
+	n := 0
+	for _, ch := range k.channelList() {
+		if ch.isLive() && internalKind(ch.label) == "" && !ch.work.working(k.opts.workQuiet) {
+			ch.kill(reason)
+			n++
+		}
+	}
+	return n
+}
+
 // internalKind: "wsl-hold" or "wsl-helper" for AIB's own WSL channels (spawn label {"aib":"wsl-hold",...} / {"aib":"wsl-helper",...},
 // PROTOCOL.md section 10), "" for anything else (an agent, a terminal, no label).
 func internalKind(label string) string {
@@ -534,6 +559,7 @@ func (k *keeper) monitor() {
 	var noClientSince, quietSince, lastAttempt time.Time
 	attempts := 0
 	announced := false // --orphan-grace: the start of the current stretch without a client was logged
+	keptBusy := 0      // --orphan-grace: working channels kept at the last look past the grace (logged when it changes)
 	for {
 		select {
 		case <-tick.C:
@@ -606,6 +632,14 @@ func (k *keeper) monitor() {
 				k.setOrphanSince(noClientSince)
 			}
 			if away >= grace {
+				// closing AIB never stops a working chat: only idle channels go, the working ones keep running until they are idle too
+				if busy := k.workingCount(); busy > 0 {
+					if idle := k.killIdle("orphaned"); idle > 0 || busy != keptBusy {
+						k.logf("no client for %v: %d channels are working and keep running; stopped %d idle ones", grace, busy, idle)
+					}
+					keptBusy = busy
+					continue
+				}
 				k.logf("no client for %v: stopping %d channels and exiting", grace, live)
 				go k.stop("orphaned")
 				continue

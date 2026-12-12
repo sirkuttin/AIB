@@ -27,7 +27,11 @@ import {
   type TrayWorkerStart,
 } from './tray_win.ts';
 
+import { sessionEndMessage } from './session_end.ts';
+
 const post = (m: TrayWorkerMessage) => self.postMessage(m);
+/** How long WM_ENDSESSION holds the window thread: Windows gives a process about 5 s before it ends it, and the quit is already running. */
+const SESSION_END_WAIT_MS = 4000;
 
 const wide = (s: string) => {
   const a = new Uint16Array(s.length + 1);
@@ -127,6 +131,14 @@ function run(start: TrayWorkerStart): void {
           const move = msg === TRAY_CALLBACK && trayEvent(lParam) === null && (Number(BigInt.asUintN(64, BigInt(lParam)) & 0xffffn) === WM_MOUSEMOVE);
           if (!move || !lastWasMove) post({ type: 'log', message: trayMessageText(msg, wParam, lParam) });
           lastWasMove = move;
+        }
+        // Windows shutdown, sign-out or an update restart (session_end.ts): never block it; tell the main thread so AIB quits the way
+        // "Quit AIB" does. On the real WM_ENDSESSION the process is ended as soon as this returns, so wait a little for the quit to run.
+        const ending = sessionEndMessage(msg, wParam);
+        if (ending) {
+          if (ending.quit) post({ type: 'session-end' });
+          if (ending.wait) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, SESSION_END_WAIT_MS);
+          return ending.reply;
         }
         if (msg === TRAY_CALLBACK) {
           const what = trayEvent(lParam);

@@ -321,6 +321,12 @@
       keywords: ['sleep', 'awake', 'caffeinate', 'power', 'standby', 'idle', 'phone', 'wake lock', 'insomnia'],
     },
     {
+      id: 'start-at-login',
+      section: 'server',
+      label: 'Start AIB when I sign in',
+      keywords: ['startup', 'start up', 'sign in', 'log in', 'login', 'logon', 'boot', 'autostart', 'auto start', 'tray', 'restart', 'reboot', 'windows update'],
+    },
+    {
       id: 'commit-identity',
       section: 'server',
       label: "Name and email for AIB's commits",
@@ -2329,6 +2335,21 @@
       box.append(line);
     }
   }
+  function renderStartAtLogin(box) {
+    const st = (S.data && S.data.logonStart) || {};
+    box.append(toggle('Start AIB when I sign in', st.enabled !== false, (v) => saveQuiet({ logonStart: { enabled: v } })));
+    box.append(
+      note(
+        'AIB starts in the tray, with no window, so your chats and phone access are there after a restart or an update. Open it from the tray icon.',
+      ),
+    );
+    if (st.backend === 'none') box.append(note('Only the installed AIB app on Windows starts at sign-in; this one does not.'));
+    else if (st.on && st.error) {
+      const line = note('AIB could not set this up: ' + st.error, 'bad');
+      line.setAttribute('role', 'alert');
+      box.append(line);
+    }
+  }
   // "Name <email>" for the commits AIB makes itself (landings, snapshots, merges); empty = each repository's own identity.
   function renderCommitIdentity(box) {
     const saved = (S.data && S.data.settings.server && S.data.settings.server.commitIdentity) || '';
@@ -2908,6 +2929,7 @@
     'auto-reconnect': renderAutoReconnect,
     'swarm-helpers': renderSwarmHelpers,
     'keep-awake': renderKeepAwake,
+    'start-at-login': renderStartAtLogin,
     'commit-identity': renderCommitIdentity,
     'server-info': renderServerInfo,
     updates: renderUpdates,
@@ -2935,6 +2957,7 @@
     'auto-reconnect': 'Reconnect after a restart',
     'swarm-helpers': 'Helper agents',
     'keep-awake': 'Keep the PC awake',
+    'start-at-login': 'Start when I sign in',
     'commit-identity': "Name and email for AIB's commits",
     'server-info': 'About AIB',
     updates: 'Updates',

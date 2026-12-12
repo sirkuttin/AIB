@@ -145,6 +145,8 @@ export class FakeWslHost implements WslHost {
   hookShellTag = false;
   /** The helper of this build (it has subagent.sharedrule): its keeper is hook 6, so Agent prompts get the aib-shared rule. */
   hookSharedRule = false;
+  /** The helper of this build (it has subagent.hold): its keeper is hook 7, so a Claude chat gets the pre-hold hook. */
+  hookHold = false;
   #mcp = new Set<(request: { rid: string; headers: Record<string, string>; body: string }) => void>();
 
   onMcpRequest(handler: (request: { rid: string; headers: Record<string, string>; body: string }) => void): () => void {

@@ -60,6 +60,7 @@ type channel struct {
 	exitCode *int
 	reason   string // why it ended: exit, killed, shutdown, orphaned, keeper_lost
 
+	work        workTracker // is the agent mid-turn (work.go); read by the orphan grace
 	stdin       chan []byte // nil entry = close stdin
 	stdinBytes  atomic.Int64
 	stdinClosed bool
@@ -145,6 +146,7 @@ func validSpec(s *spawnSpec) error {
 // start spawns the process and its reader, stdin writer and waiter. The channel is registered by the caller.
 func (ch *channel) start(spec spawnSpec) error {
 	onData := func(k kind, b []byte) {
+		ch.work.output(b)
 		ch.j.append(k, b)
 	}
 	var p process
@@ -254,6 +256,7 @@ func (ch *channel) write(c *conn, epoch uint64, once string, data []byte) (uint6
 	if err != nil {
 		return 0, errFailed
 	}
+	ch.work.wrote(data)
 	return seq, ""
 }
 

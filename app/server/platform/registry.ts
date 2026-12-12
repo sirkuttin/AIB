@@ -89,6 +89,40 @@ export function hkcuValue(path: string, name: string): RegValue | undefined {
   }
 }
 
+const KEY_WRITE = 0x20006;
+const REG_OPTION_NON_VOLATILE = 0;
+const ERROR_FILE_NOT_FOUND = 2;
+
+/** Sets one text value (REG_SZ) of HKCU\<path>, making the key when it is missing. Throws on a refusal (Windows only). */
+export function hkcuSetText(path: string, name: string, text: string): void {
+  const out = new BigUint64Array(1);
+  const made = advapi32().RegCreateKeyExW(hkcu(), wide(path), 0, null, REG_OPTION_NON_VOLATILE, KEY_WRITE, null, new Uint8Array(out.buffer), null);
+  if (made !== ERROR_SUCCESS) throw new Error(`Windows refused the registry key (error ${made})`);
+  const key = Deno.UnsafePointer.create(out[0]);
+  try {
+    const data = wide(text);
+    const set = advapi32().RegSetValueExW(key, wide(name), 0, REG_SZ, new Uint8Array(data.buffer), data.byteLength);
+    if (set !== ERROR_SUCCESS) throw new Error(`Windows refused the registry value (error ${set})`);
+  } finally {
+    advapi32().RegCloseKey(key);
+  }
+}
+
+/** Deletes one value of HKCU\<path>; a missing value or key is fine. Throws on a refusal (Windows only). */
+export function hkcuDeleteValue(path: string, name: string): void {
+  const out = new BigUint64Array(1);
+  const opened = advapi32().RegOpenKeyExW(hkcu(), wide(path), 0, KEY_WRITE, new Uint8Array(out.buffer));
+  if (opened === ERROR_FILE_NOT_FOUND) return;
+  if (opened !== ERROR_SUCCESS) throw new Error(`Windows refused the registry key (error ${opened})`);
+  const key = Deno.UnsafePointer.create(out[0]);
+  try {
+    const gone = advapi32().RegDeleteValueW(key, wide(name));
+    if (gone !== ERROR_SUCCESS && gone !== ERROR_FILE_NOT_FOUND) throw new Error(`Windows refused the registry value (error ${gone})`);
+  } finally {
+    advapi32().RegCloseKey(key);
+  }
+}
+
 const HKEY_LOCAL_MACHINE = 0xFFFFFFFF80000002n;
 /** Policy values can be whole settings documents: read up to this much. */
 const MAX_POLICY_BYTES = 1 << 20;

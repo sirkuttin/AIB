@@ -49,6 +49,8 @@ export interface WslHost {
   readonly hookShellTag?: boolean;
   /** True for a helper whose keeper knows hook 6 (it has `subagent.sharedrule`): AIB appends the aib-shared rule to Agent prompts. */
   readonly hookSharedRule?: boolean;
+  /** True for a helper whose keeper knows hook 7 (it has `subagent.hold`): a WSL Claude chat gets the pre-hold hook like a Windows one. */
+  readonly hookHold?: boolean;
   /** Called for each tool call an agent in the distro sends through the tunnel (HelperMcpRequest), once, never for a replayed one. */
   onMcpRequest?(handler: (request: HelperMcpRequest['params']) => void): () => void;
 }
@@ -368,6 +370,8 @@ export interface HelperMethods {
   /** What the helper shut down (subagents/reap.ts, run natively over the distro's /proc), oldest first, at most 100. Its presence = shell tagging. */
   /** Presence only: the helper's keeper knows hook 6 (the aib-shared rule appended to Agent prompts). */
   'subagent.sharedrule': { params: Record<string, never>; result: Record<string, never> };
+  /** Presence only: the helper's keeper knows hook 7 (the pre-hold event: a landing pauses a chat's next edit or shell call, not its whole turn). */
+  'subagent.hold': { params: Record<string, never>; result: Record<string, never> };
   'subagent.reaps': { params: Record<string, never>; result: { reaps: WslReap[] } };
   /** Which of these background calls (tool_use_ids) of a chat have no tagged process left in the distro (Activity's "ended (process gone)"). */
   /** How many of the chat's finished subagents still have processes of their own in the distro (the chat reads Working meanwhile). */

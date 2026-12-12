@@ -150,6 +150,7 @@ export type TrayWorkerMessage =
   | { type: 'click' }
   | { type: 'balloon-click' }
   | { type: 'menu'; id: string }
+  | { type: 'session-end' }
   | { type: 'log'; message: string };
 
 /** What the main thread sends the worker once, to start. */
@@ -166,6 +167,8 @@ export interface TrayWorkerStart {
 export interface WindowsTray {
   /** The icon handles the worker made: [start icon, ...altIcons] (tests read their pixels). */
   icons: bigint[];
+  /** The hidden window that owns the icon (tests send it session-end messages). */
+  hwnd: bigint;
   /** Deletes the icon now (quitting), so no dead icon is left in the notification area. Never throws. */
   remove(): void;
   /** Adds the icon again after hide(). Never throws. */
@@ -196,7 +199,7 @@ export function startWindowsTray(
   onClick: () => void,
   onMenu: (id: string) => void,
   onLog: (message: string) => void = () => {},
-  options: { hidden?: boolean; altIcons?: Uint8Array[]; onBalloonClick?: () => void } = {},
+  options: { hidden?: boolean; altIcons?: Uint8Array[]; onBalloonClick?: () => void; onSessionEnd?: () => void } = {},
 ): Promise<WindowsTray | null> {
   return new Promise((resolve) => {
     let worker: Worker;
@@ -224,6 +227,7 @@ export function startWindowsTray(
       if (m.type === 'click') onClick();
       else if (m.type === 'balloon-click') options.onBalloonClick?.();
       else if (m.type === 'menu') onMenu(m.id);
+      else if (m.type === 'session-end') options.onSessionEnd?.();
       else if (m.type === 'log') onLog(m.message);
       else if (m.type === 'failed') {
         onLog(`tray worker failed: ${m.error}`);
@@ -235,6 +239,7 @@ export function startWindowsTray(
         const icons = m.icons.map((i) => BigInt(i));
         settle({
           icons,
+          hwnd,
           remove: () => removeTray(hwnd),
           show: () => postToTray(hwnd, TRAY_SHOW),
           hide: () => postToTray(hwnd, TRAY_HIDE),

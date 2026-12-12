@@ -34,6 +34,7 @@ AIB-keeper version
 | `--orphan-retry` | `10s` | Time between orphan command attempts. |
 | `--orphan-tries` | `3` | Attempts before the keeper stops its channels and exits. |
 | `--orphan-grace` | `0` (off), or env `AIB_KEEPER_ORPHAN_GRACE` | Keeper 1.6.0: above 0, live channels with no client stop only after this long without one, not after the orphan attempts (section 6). The bridge (section 10) starts the Linux keeper with `2h`. |
+| `--work-quiet` | `5m` | With `--orphan-grace`: a channel with a `session/prompt` request nobody answered yet, or output within this long, is working. When the grace ends the keeper stops only the idle channels; working ones keep running (closing AIB never stops a working chat) until they are idle too. |
 | `--exit-after` | `10s` | No live channel and no client this long: exit. |
 | `--flush` | `200ms` | Journal flush and fsync interval. |
 | `--segment-bytes` | 16 MiB | Journal segment size. |

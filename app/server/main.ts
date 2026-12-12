@@ -44,6 +44,8 @@ import { startedMarker } from './desktop/updater.ts';
 import { guardDataFolder, nativeNotice, watchSignal } from './desktop/single_instance.ts';
 import { presence as folderPresence } from './desktop/folder_presence.ts';
 import { ensureStartMenuShortcut } from './desktop/shortcut.ts';
+import { logonStartEnabled } from './platform/logon_start.ts';
+import { onSessionEnd, registerRestart } from './desktop/session_end.ts';
 import { trayIconBytes, trayIconPng } from './desktop/tray_icon.ts';
 import { startWindowsToasts } from './desktop/toast_act.ts';
 import { startLinuxToasts } from './desktop/toast_linux.ts';
@@ -391,6 +393,7 @@ export async function main(argv: string[]): Promise<void> {
   const swarm = swarmOf(ctx); // swarm phase 1: helper reports and lines that waited for a restart (swarm/service.ts)
   swarm.ctx.announce = (news) => attention.announce(news); // a helper that failed to start: notified like a failed chat
   ctx.keepAwake.apply(ctx.settings.keepAwake()); // the saved value (off by default); the request dies with this process
+  if (desktop) ctx.logonStart.apply(logonStartEnabled(stateDir)); // the Run entry matches the setting (on by default; the built Windows app only)
   ctx.updates.start(); // the daily update check and the wait-for-idle install (studio.main: server.updates.start())
   // The daily zip of each project's local-only folders (never committed, so git keeps no copy): the added projects and the
   // projects AIB keeps chat copies of.
@@ -573,6 +576,18 @@ export async function main(argv: string[]): Promise<void> {
         : undefined,
     });
     ctx.desktopNotify = app.notifications; // POST /api/live/desktop/notify: the page's notifications, shown by this process
+    if (Deno.build.os === 'windows' && Deno.env.get('AGENT_STUDIO_TEST') !== '1') {
+      // Windows shutdown, sign-out or an update restart: quit like "Quit AIB" does with work running (the keeper keeps and holds the
+      // chats; a working chat is never stopped), and ask Windows to start AIB in the tray again after an update restart.
+      onSessionEnd(() => {
+        const keep = !!aib?.keeper && aib.workingList().length > 0;
+        void close('the Windows session is ending', keep, keep);
+      });
+      if (isCompiled()) {
+        const registered = registerRestart();
+        log.announce('studio', 'restart after a Windows update: %s', registered ? 'registered' : 'not registered');
+      }
+    }
     if (Deno.build.os === 'windows' && Deno.env.get('AGENT_STUDIO_TEST') !== '1') {
       // Inbox v3.1 phase 4: toasts with buttons through `AIB-keeper toast` (desktop/toast.ts); the balloon stays the fallback
       void keeperBinary(stateDir).then((program) =>

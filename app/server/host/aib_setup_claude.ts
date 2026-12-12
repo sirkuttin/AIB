@@ -134,7 +134,8 @@ export const claudeSetupMethods = {
       // hook 2: a subagent's shell calls get AIB's cookie, and the distro's helper shuts down what they left (a helper of this build)
       const shellTag = host.hookShellTag === true;
       const sharedRule = host.hookSharedRule === true; // a helper of this build: its keeper is hook 6
-      const settings = hookSettings(tunnel.forwarder, tunnel.socket, { worktreeCreate: !setup.userWorktreeHook, viaSocket: true, shellTag });
+      const hold = host.hookHold === true; // hook 7: the same pause of the next edit or shell call during a landing as on Windows
+      const settings = hookSettings(tunnel.forwarder, tunnel.socket, { worktreeCreate: !setup.userWorktreeHook, viaSocket: true, shellTag, hold });
       if (!settings) return unavailable("the keeper's folder in the distro can't be named in a hook command");
       const id = chatId ?? crypto.randomUUID().replaceAll('-', '');
       const key = artifactKeys.issueHookKey(id);
@@ -142,7 +143,7 @@ export const claudeSetupMethods = {
       return {
         id,
         env: { AIB_HOOK_KEY: key, AIB_HOOK_CHAT: id, AIB_HOOK_READONLY: setup.readOnly.join(',') }, // a Linux process: nothing is sealed or crosses interop
-        hooks: { settings, readOnly: setup.readOnly, userWorktreeHook: setup.userWorktreeHook, off: '', configDir: setup.configDir, ...(shellTag ? { shellTag } : {}), ...(sharedRule ? { sharedRule } : {}) },
+        hooks: { settings, readOnly: setup.readOnly, userWorktreeHook: setup.userWorktreeHook, off: '', configDir: setup.configDir, ...(shellTag ? { shellTag } : {}), ...(sharedRule ? { sharedRule } : {}), ...(hold ? { hold } : {}) },
       };
     } catch (error) {
       log.exception(error, 'Could not set up subagent hooks in the distro; the chat\'s subagents are off');

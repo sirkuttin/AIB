@@ -71,7 +71,8 @@ func startKeeper(t *testing.T, data string, extra ...string) *keeperProc {
 func startKeeperWith(t *testing.T, data string, tweak func(*exec.Cmd), extra ...string) *keeperProc {
 	t.Helper()
 	// --port 0: the OS picks the port and keeper.json says which (the client reads it there). Never a fixed or guessed port.
-	args := append([]string{"serve", "--data", data, "--port", "0"}, extra...)
+	// --work-quiet 100ms: the fake agents print a line when they start; that must not count as work for long (work_test.go sets its own)
+	args := append([]string{"serve", "--data", data, "--port", "0", "--work-quiet", "100ms"}, extra...)
 	cmd := exec.Command(keeperBin, args...)
 	hideWindow(cmd)
 	if tweak != nil {

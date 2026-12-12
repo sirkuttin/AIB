@@ -3,6 +3,7 @@
  * assertEquals compares structurally (like std/assert): plain objects by keys, arrays by items.
  */
 import './_no_console.ts'; // no console windows for the programs tests start
+import './_repo_guard.ts'; // fails the run when a test changed the shared repo (core.bare, user.*, a test worktree)
 import { digestOf, FrozenDigest } from './_digest.ts';
 
 export class AssertionError extends Error {}

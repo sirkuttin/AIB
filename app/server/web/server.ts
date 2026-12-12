@@ -5,6 +5,7 @@
  * work/deno/contract_*_test.ts check the HTTP API over HTTP.
  */
 import { type Backend, KeepAwake, realBackend } from '../platform/keep_awake.ts';
+import { LogonStart, realLogonWriter, type RunWriter } from '../platform/logon_start.ts';
 import { ABOUT_LINE, APP_ROOT, APP_VERSION, servedFile, VERSION_LABEL } from '../core/app.ts';
 import type { LiveBackend } from '../host/backend.ts';
 import { HostUnavailable } from '../host/host_client.ts';
@@ -285,6 +286,8 @@ export interface WebContext {
   inbox: InboxService;
   /** "Keep this PC awake while AIB runs" (platform/keep_awake.ts): applied from Settings and at start, released on close. */
   keepAwake: KeepAwake;
+  /** "Start AIB when I sign in" (platform/logon_start.ts): applied from Settings and at start (the built Windows app only). */
+  logonStart: LogonStart;
   /** The remote computer bridge's entry into the API handlers (WebServer.dispatchAs; remote/pc_bridge.ts): set once a WebServer is
    * made for this context. Only the bridge calls it, with a REMOTE_PC principal it made itself. */
   dispatchAs?: WebServer['dispatchAs'];
@@ -911,6 +914,8 @@ export function makeContext(
     pcsync?: PcSyncOptions;
     /** The OS backend for keep-awake (tests: a recording one, or null); default: the real one for this OS (none in a test run). */
     keepAwakeBackend?: Backend | null;
+    /** The HKCU Run writer for start-at-login (tests: a recording one, or null); default: the real one in the built Windows app only. */
+    logonStartWriter?: RunWriter | null;
     /** The launch key (page_access.ts): a launcher's fixed key (AIB_PAGE_KEY, tests); default: none, every key one-time. */
     pageKey?: string | null;
   },
@@ -967,6 +972,7 @@ export function makeContext(
     inbox: null as unknown as InboxService,
     desktopWindows: null,
     keepAwake: new KeepAwake(options.keepAwakeBackend === undefined ? realBackend() : options.keepAwakeBackend),
+    logonStart: new LogonStart(options.logonStartWriter === undefined ? realLogonWriter() : options.logonStartWriter, Deno.execPath()),
   };
   ctx.phone = new PhoneAccess(ctx, options.stateDir, {
     avoid: () => (ctx.port ? [ctx.port, ctx.port + 1] : []),

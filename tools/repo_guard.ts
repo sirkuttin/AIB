@@ -78,3 +78,57 @@ export function restoreHelp(problems: string[], before: RepoSnapshot): string {
     '  - commits with a wrong author: git log --format="%h %an %s", then repair with the owner.',
   ].join('\n');
 }
+
+// ---- the always-on guard: no subprocess, only file reads (work/deno/_repo_guard.ts runs it in every `deno test` process) ----------------
+
+const read = (p: string): string => {
+  try {
+    return Deno.readTextFileSync(p).trim();
+  } catch {
+    return '';
+  }
+};
+
+/** The config lines that decide what a repo is (core.*, user.*), under their section header; branch/remote noise from other sessions is ignored. */
+export function sensitiveConfig(config: string): string {
+  const keep: string[] = [];
+  let on = false;
+  for (const raw of config.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    if (line.startsWith('[')) on = /^\[(core|user|extensions)\b/i.test(line);
+    if (on) keep.push(line);
+  }
+  return keep.join('\n');
+}
+
+/** Like snapshotRepo, from file reads only. The config is reduced to its core/user lines. Null when `root` has no repo. */
+export function snapshotRepoFast(root: string): RepoSnapshot | null {
+  let common = '';
+  try {
+    const dotGit = `${root}/.git`;
+    if (Deno.statSync(dotGit).isDirectory) common = dotGit;
+    else {
+      const gitdir = /^gitdir:\s*(.+)$/m.exec(read(dotGit))?.[1]?.trim();
+      if (!gitdir) return null;
+      const rel = read(`${gitdir}/commondir`);
+      common = rel ? (/^([A-Za-z]:|[\\/])/.test(rel) ? rel : `${gitdir}/${rel}`) : gitdir;
+    }
+  } catch {
+    return null;
+  }
+  try {
+    common = Deno.realPathSync(common);
+  } catch { /* keep as read */ }
+  common = common.replaceAll('\\', '/');
+  const worktrees: string[] = [];
+  try {
+    for (const e of Deno.readDirSync(`${common}/worktrees`)) {
+      const where = read(`${common}/worktrees/${e.name}/gitdir`).replaceAll('\\', '/').replace(/\/\.git$/, '');
+      const head = /^ref:\s*(.+)$/m.exec(read(`${common}/worktrees/${e.name}/HEAD`))?.[1] ?? '';
+      worktrees.push(`worktree ${where}\nbranch ${head}`);
+    }
+  } catch { /* no linked worktrees */ }
+  worktrees.sort();
+  return { commonDir: common, config: sensitiveConfig(read(`${common}/config`)), worktrees };
+}

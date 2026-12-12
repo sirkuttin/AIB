@@ -24,6 +24,7 @@ import { getUpdate, getUpdateNotes, postUpdateCheck, postUpdateInstall, postUpda
 import { parseQs } from '../artifacts/origin.ts';
 import { authorize, pageAllowed, type Principal, Refusal, REMOTE_PC, SCOPE_ARTIFACTS_TOOL } from './security.ts';
 import { projectChanges, sectionDiff } from '../worktrees/project_changes.ts';
+import { logonStartEnabled, setLogonStartEnabled } from '../platform/logon_start.ts';
 import { readHandoffs } from '../swarm/handoff.ts';
 import { ChatFolderCache, projectArtifacts } from '../artifacts/project_list.ts';
 import { ProjectResolver } from '../worktrees/worktrees.ts';
@@ -181,12 +182,18 @@ async function refreshList(ctx: WebContext): Promise<void> {
   }
 }
 
+/** The start-at-login switch as the page reads it: the saved value plus how the Run entry stands. */
+function logonView(ctx: { stateDir: string; logonStart: { status(): object } }): object {
+  return { ...ctx.logonStart.status(), enabled: logonStartEnabled(ctx.stateDir) };
+}
+
 export function aibRoutes(): Map<string, AibHandler> {
   const routes = new Map<string, AibHandler>();
   // ---- settings and conversation marks ----
   routes.set('GET /api/live/settings', async (ctx, url) => [200, {
     ...(await settingsView(aibOf(ctx), one(argsOf(url), 'recheck') === '1', { offThread: true })),
     keepAwake: ctx.keepAwake.status(),
+    logonStart: logonView(ctx),
     swarm: { enabled: swarmEnabled(ctx.stateDir) },
   }]);
   routes.set('POST /api/live/settings', async (ctx, _url, body) => {
@@ -198,10 +205,18 @@ export function aibRoutes(): Map<string, AibHandler> {
       setSwarmEnabled(ctx.stateDir, swarm.enabled);
       rest = others;
     }
-    // only a body that held nothing but swarm skips the Settings patch; anything else (an empty body too) goes through it as before
+    // logonStart.enabled (start AIB when I sign in) lives in logon-start.json (platform/logon_start.ts), not in Settings, the same way
+    if (isDict(rest) && 'logonStart' in rest) {
+      const { logonStart, ...others } = rest;
+      if (!isDict(logonStart) || typeof logonStart.enabled !== 'boolean') return [400, { error: 'logonStart.enabled must be true or false' }];
+      setLogonStartEnabled(ctx.stateDir, logonStart.enabled);
+      rest = others;
+    }
+    // only a body that held nothing but swarm / logonStart skips the Settings patch; anything else (an empty body too) goes through it as before
     if (!(rest !== body && isDict(rest) && !Object.keys(rest).length)) await ctx.settings.update(rest);
     ctx.keepAwake.apply(ctx.settings.keepAwake()); // on or off takes effect now; a refusal comes back as keepAwake.error
-    return [200, { ...(await settingsView(aibOf(ctx), false, { offThread: true })), keepAwake: ctx.keepAwake.status(), swarm: { enabled: swarmEnabled(ctx.stateDir) }, ok: true }];
+    ctx.logonStart.apply(logonStartEnabled(ctx.stateDir)); // the Run entry follows the switch (a no-op where AIB takes no part); a refusal comes back as logonStart.error
+    return [200, { ...(await settingsView(aibOf(ctx), false, { offThread: true })), keepAwake: ctx.keepAwake.status(), logonStart: logonView(ctx), swarm: { enabled: swarmEnabled(ctx.stateDir) }, ok: true }];
   });
   // Model servers (agents/model_servers.ts): the list and its edits go through POST /api/live/settings {agents: {modelServer: {upsert |
   // remove}}} and GET /api/live/settings (settings.agents.modelServers, no keys; agents[] rows with modelServer: true and

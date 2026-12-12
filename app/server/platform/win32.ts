@@ -53,6 +53,10 @@ const advapi32Symbols = {
   RegEnumKeyExW: { parameters: ['pointer', 'u32', 'buffer', 'buffer', 'pointer', 'pointer', 'pointer', 'pointer'], result: 'i32' },
   RegQueryValueExW: { parameters: ['pointer', 'buffer', 'pointer', 'buffer', 'buffer', 'buffer'], result: 'i32' },
   RegCloseKey: { parameters: ['pointer'], result: 'i32' },
+  // Writing one HKCU value (the Run entry: platform/logon_start.ts)
+  RegCreateKeyExW: { parameters: ['pointer', 'buffer', 'u32', 'pointer', 'u32', 'u32', 'pointer', 'buffer', 'pointer'], result: 'i32' },
+  RegSetValueExW: { parameters: ['pointer', 'buffer', 'u32', 'u32', 'buffer', 'u32'], result: 'i32' },
+  RegDeleteValueW: { parameters: ['pointer', 'buffer'], result: 'i32' },
 } as const;
 
 const ntdllSymbols = {

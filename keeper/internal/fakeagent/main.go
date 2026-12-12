@@ -56,6 +56,8 @@ func main() {
 		echo(false)
 	case "echo":
 		echo(len(os.Args) > 2 && os.Args[2] == "pty")
+	case "acp":
+		acp()
 	case "steal":
 		steal(os.Args[2], len(os.Args) > 3 && os.Args[3] == "detach")
 	}
@@ -108,6 +110,31 @@ func steal(file string, detach bool) {
 	answer := make([]byte, binary.LittleEndian.Uint32(size[:]))
 	io.ReadFull(nc, answer)
 	fmt.Printf("{\"stole\":%s}\n", answer)
+}
+
+// acp: a silent ACP-like agent. It prints nothing by itself; a `session/prompt` request line is remembered (no answer yet = a turn in
+// progress) and the line `finish` answers every remembered one with a result.
+func acp() {
+	var pending []json.RawMessage
+	sc := bufio.NewScanner(os.Stdin)
+	sc.Buffer(make([]byte, 1<<20), 1<<20)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "finish" {
+			for _, id := range pending {
+				fmt.Printf("{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"stopReason\":\"end_turn\"}}\n", id)
+			}
+			pending = nil
+			continue
+		}
+		var m struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		if json.Unmarshal([]byte(line), &m) == nil && m.Method == "session/prompt" {
+			pending = append(pending, m.ID)
+		}
+	}
 }
 
 func echo(pty bool) {

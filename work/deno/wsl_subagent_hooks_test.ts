@@ -31,6 +31,7 @@ import { WslHelperError } from '../../app/server/wsl/contract.ts';
 import { subagentMethods } from '../../app/server/wsl/helper/subagents.ts';
 import { Swarm } from '../../app/server/swarm/service.ts';
 import { readSubagents } from '../../app/server/subagents/service.ts';
+import { chatReason } from '../../app/server/worktrees/landing_gate.ts';
 import { SHARED_RULE_SUFFIX } from '../../app/server/subagents/claude_config.ts';
 
 type Json = Record<string, unknown>;
@@ -968,5 +969,32 @@ Deno.test({
       assertEquals(c.subagentHooks!.off, 'WSL hooks unavailable');
       assert(c.subagentHooks!.detail!.includes('the distro stopped'));
     }
+  },
+});
+
+Deno.test({
+  name:
+    "wsl subagent hooks: a WSL Claude main chat mid-turn gets the pre-hold hook (hook 7): a subagent's landing pauses its next edit or shell call, not its whole turn; an older helper holds the whole turn",
+  ...T,
+  async fn() {
+    await keeperBinary();
+    const gateOf = (c: Connection) => chatReason({ ...c.landingFacts(), busy: true, autoApprove: true, openCall: '', listedShellAges: [] });
+    { // older helper (no subagent.hold): no pre-hold entry, so an auto-approving chat's whole turn holds the landing
+      await using lab = new Lab();
+      const { c } = await openChat(lab);
+      assertEquals(c.subagentHooks!.hold, undefined);
+      assert(!JSON.stringify(c.subagentHooks!.settings).includes('pre-hold'), 'no pre-hold entry');
+      assert(gateOf(c).includes('waiting for its turn to end'), gateOf(c));
+    }
+    await using lab = new Lab();
+    lab.host.hookHold = true;
+    const { c, hook } = await openChat(lab);
+    assertEquals(c.subagentHooks!.hold, true);
+    assert(JSON.stringify(c.subagentHooks!.settings).includes('hook pre-hold'), 'the pre-hold entry runs the distro keeper through the tunnel');
+    assert(c.landingFacts().holdPath, "AIB can hold this chat's calls");
+    assertEquals(gateOf(c), '', 'mid-turn: the landing goes ahead, only the next edit or shell call pauses');
+    // the pre-hold event itself reaches AIB through the tunnel and answers (nothing is held when no landing runs)
+    const held = await hook('pre-hold', { tool_name: 'Edit', tool_input: { file_path: 'a' } });
+    assertEquals([held.tunnel, held.status, held.proofOk], [200, 200, true]);
   },
 });

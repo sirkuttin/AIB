@@ -694,6 +694,11 @@ export class WslHostImpl implements WslHost {
     return !!this.hookTunnel && !!this.#readyValue?.methods.includes('subagent.sharedrule');
   }
 
+  /** True when the helper is of the build whose keeper knows hook 7 (it has `subagent.hold`): its Claude chats get the pre-hold hook. */
+  get hookHold(): boolean {
+    return !!this.hookTunnel && !!this.#readyValue?.methods.includes('subagent.hold');
+  }
+
   onMcpRequest(handler: (request: HelperMcpRequest['params']) => void): () => void {
     this.#mcpHandlers.add(handler);
     return () => this.#mcpHandlers.delete(handler);
