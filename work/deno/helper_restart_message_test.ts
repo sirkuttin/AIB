@@ -135,7 +135,8 @@ Deno.test({
     runGit(path, 'commit', '-q', '-m', 'fix the login tests');
     await release();
     await box.swarm.poll();
-    await until(() => {
+    await until(async () => {
+      await box.swarm.poll(); // the landing queue tries again on each poll (its first try can meet the parent's own report turn)
       const h = box.swarm.registry.get(id)!;
       return h.reports.length === reportsBefore + 1 && h.reports.every((r) => r.delivered) && h.state === 'merged';
     }, 'the report delivered and the work landed', 20);

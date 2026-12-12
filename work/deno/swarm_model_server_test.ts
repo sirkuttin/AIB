@@ -140,7 +140,7 @@ Deno.test({
     await using box = new Box();
     const url = box.serve();
     await box.server(url, ['claude']);
-    const main = await box.aib.connect('claude', box.project, null, { ownCopy: true });
+    const main = await box.aib.connect('claude', box.project, null, { ownCopy: true, picks: { mode: 'acceptEdits' } }); // the main chat edits in its folder: its helpers match that level exactly (owner 2026-12-12)
     const [newChatArgv, newChatEnv] = await box.aib.agentLaunch('claude@strata');
     box.launched.length = 0;
     const [code, out] = await box.swarm.tool(main.id, 'start_helper', BRIEF);
@@ -176,7 +176,7 @@ Deno.test({
   async fn() {
     await using box = new Box();
     await box.server(box.serve(), ['codex']);
-    const main = await box.aib.connect('claude', box.project, null, { ownCopy: true });
+    const main = await box.aib.connect('claude', box.project, null, { ownCopy: true, picks: { mode: 'acceptEdits' } }); // edit level: a Codex helper gets its edit mode
     const [, newChatEnv] = await box.aib.agentLaunch('codex@strata');
     assert(newChatEnv.CODEX_HOME?.includes('strata'), JSON.stringify(newChatEnv));
     box.launched.length = 0;

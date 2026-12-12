@@ -264,6 +264,8 @@ Deno.test({
       return own(name, body);
     };
     const [id] = await helperWithWork(box, main);
+    // the landing queue tries again on each poll: the first try may meet the parent's own report turn (its agent edits without asking)
+    await until(async () => (await box.swarm.poll(), box.swarm.registry.get(id)!.state === 'merged'), 'the helper landed by itself', 15);
     const h = box.swarm.registry.get(id)!;
     assertEquals(h.state, 'merged', JSON.stringify(h.landing));
     assertEquals(lsTree(box.project, 'main', 'test/login/a.test.txt'), 'test/login/a.test.txt', 'landed with no merge_helper');

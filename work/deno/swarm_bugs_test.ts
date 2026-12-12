@@ -227,6 +227,7 @@ class Box {
     this.aib = aib;
     this.swarm = new Swarm({ stateDir: this.state, host: aib, settings: aib.settings });
     this.swarm.openMs = 30_000;
+    this.swarm.autoLandHelpers = false; // these tests drive the landing with merge_helper; landing by itself is tested in helper_auto_land_scenario_test.ts
   }
 
   async [Symbol.asyncDispose](): Promise<void> {
@@ -395,6 +396,7 @@ Deno.test({
     // the owner closes A's chat (AIB retires a merged copy when its chat closes), and a fresh process starts: its first look sweeps
     await a.helper.close();
     const fresh = new Swarm({ stateDir: box.state, host: box.aib, settings: box.aib.settings });
+    fresh.autoLandHelpers = false;
     await fresh.poll();
     assert(!exists(a.h.worktree.path), "merged helper A's worktree is removed");
     assertEquals(branchTip(box, a.h.worktree.branch), '', "and A's branch");

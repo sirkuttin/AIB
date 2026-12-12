@@ -120,16 +120,15 @@ Deno.test({
 
 Deno.test({
   ...T,
-  name: 'helper start: an agent offering neither is refused with a plain reason naming its modes, and never runs in a broader mode',
+  name: 'helper start: an agent offering neither edit mode runs the helper in the closest LOWER mode (read-only), never a broader one',
   async fn() {
     await using box = new Box('neither');
     const { record, chat } = await box.helper();
-    assertEquals(record?.state, 'failed');
-    const reason = String(record?.reason);
-    assert(reason.includes('edit-in-workspace mode'), reason);
-    assert(reason.includes('workspace-write or auto'), reason);
-    assert(reason.includes('read-only, agent, agent-full-access'), reason);
-    assert(!chat || modeOf(chat) !== 'agent-full-access', 'never a broader mode');
+    // owner 2026-12-12 (1a): a provider that lacks the level gets the closest lower level; this agent offers read-only, agent, agent-full-access
+    assertEquals(record?.state, 'working', record?.reason);
+    assertEquals(modeOf(chat!), 'read-only');
+    assertEquals(record?.chat.mode, 'read-only');
+    assert(modeOf(chat!) !== 'agent' && modeOf(chat!) !== 'agent-full-access', 'never a broader mode');
   },
 });
 
