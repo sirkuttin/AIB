@@ -205,7 +205,7 @@ export interface SubagentChat {
   /** The project folder (worktrees go under <root>/<its repo hash>/, with the project's other copies). */
   project: string;
   /** Hooks were given to this chat: on, its read-only types, and whether the user's WorktreeCreate hook makes the worktrees. */
-  hooks: { readOnly: Set<string>; userWorktreeHook: boolean; configDir?: string; shellTag?: boolean; sharedRule?: boolean } | null;
+  hooks: { readOnly: Set<string>; userWorktreeHook: boolean; configDir?: string; shellTag?: boolean; sharedRule?: boolean; hold?: boolean } | null;
   /**
    * Where this chat's subagent worktrees go when not <root>/<repo hash>/: a Gemini chat's own <root>/<repo hash>/.gem-<chat> folder,
    * the one folder its agent was given with --include-directories (subagents/gemini.ts); a Codex chat's .cx-<chat>, a writable root

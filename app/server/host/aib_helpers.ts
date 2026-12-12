@@ -44,7 +44,7 @@ export const SUBAGENTS_OFF_NO_BASH = "Subagents that edit files are off: Git Bas
  */
 export const MAX_PRE_TOOL_WAITING = 4;
 /** The hook events a WSL chat's forwarder may send through the tunnel (the HTTP routes' set). */
-export const WSL_HOOK_EVENTS = /^(pre-tool|pre-shell|worktree-create|post-agent|subagent-stop|codex-pre-tool|codex-subagent-start|codex-subagent-stop|gemini-before-tool|qwen-pre-tool|qwen-subagent-start|qwen-subagent-stop|agy-pre-tool|agy-session-start|agy-stop)$/;
+export const WSL_HOOK_EVENTS = /^(pre-tool|pre-shell|pre-hold|worktree-create|post-agent|subagent-stop|codex-pre-tool|codex-subagent-start|codex-subagent-stop|gemini-before-tool|qwen-pre-tool|qwen-subagent-start|qwen-subagent-stop|agy-pre-tool|agy-session-start|agy-stop)$/;
 /** A WSL chat whose subagent hooks can't be set up: its editing subagents are turned off (never run unisolated in the folder). */
 export const WSL_HOOKS_UNAVAILABLE = 'WSL hooks unavailable';
 export const WSL_SUBAGENTS_OFF = { permissions: { deny: ['Agent', 'Task', 'Workflow', 'EnterWorktree'] } };
@@ -108,6 +108,7 @@ export function hooksFromNote(raw: unknown): Connection['subagentHooks'] {
     ...(isDict(raw.deny) ? { deny: raw.deny as Json } : {}),
     ...(text(raw.agyDir, 1024) ? { agyDir: text(raw.agyDir, 1024) } : {}), // Antigravity: its --gemini-dir (a taken-over chat's hooks still answer)
     ...(raw.sharedRule === true ? { sharedRule: true } : {}), // given a hook 6 forwarder: its Agent calls get the aib-shared rule appended
+    ...(raw.hold === true ? { hold: true } : {}), // given a hook 7 forwarder: a landing holds its main agent's edit and shell calls in the hook
     ...(raw.shellTag === true ? { shellTag: true } : {}), // given a hook 2 forwarder: its subagents' shell calls are tagged (a taken-over chat keeps it)
   };
 }

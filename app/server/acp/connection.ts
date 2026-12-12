@@ -163,6 +163,8 @@ export class Connection {
     shellTag?: boolean;
     /** Given a forwarder that answers `hook 6`: AIB appends the aib-shared rule to its Agent calls' prompts (claude_config.ts SHARED_RULE_SUFFIX). */
     sharedRule?: boolean;
+    /** Given a forwarder that answers `hook 7`: the chat's edit and shell calls wait in AIB's pre-hold hook while a landing holds its folder (R9). */
+    hold?: boolean;
     /** Antigravity (subagents/antigravity.ts) with hooks on: its --gemini-dir (agy keeps its subagent worktrees under <dir>/antigravity-cli/worktrees). */
     agyDir?: string;
   } | null = null;

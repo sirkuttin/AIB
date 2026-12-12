@@ -39,6 +39,13 @@ export const HOOK_TIMEOUT_S = 30;
 /** The shell hook's matcher (hook 2): Claude Code's two shell tools. */
 export const SHELL_MATCHER = 'Bash|PowerShell';
 
+/**
+ * Hook 7's matcher (keeper/hookhold.go): the calls that change files or run a command. A main agent's call waits in it while a landing
+ * holds the chat's folder (design 3.3, R9). Its timeout is above the forwarder's own 60 s bound.
+ */
+export const HOLD_MATCHER = 'Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell';
+export const HOLD_TIMEOUT_S = 75;
+
 export interface ClaudeSetup {
   /** Agent types the forwarder passes without a worktree. */
   readOnly: string[];
@@ -320,7 +327,7 @@ export function bashPath(path: string): string | null {
  * The per-session settings: command hooks through the keeper's forwarder. `|| exit 2` makes a missing or broken program block the
  * call too (bash's 127 would otherwise be a non-blocking error: the subagent would run unisolated). Null when a path can't be quoted.
  */
-export function hookSettings(forwarder: string, addressFile: string, options: { worktreeCreate: boolean; viaSocket?: boolean; shellTag?: boolean }): Json | null {
+export function hookSettings(forwarder: string, addressFile: string, options: { worktreeCreate: boolean; viaSocket?: boolean; shellTag?: boolean; hold?: boolean }): Json | null {
   const program = bashPath(forwarder), file = bashPath(addressFile);
   if (!program || !file) return null;
   // viaSocket (a WSL chat): `hook <event> --helper-socket "<the helper's tunnel socket>"` instead of the address file
@@ -338,6 +345,13 @@ export function hookSettings(forwarder: string, addressFile: string, options: { 
   // hook 2 (keeper/hookshell.go): its own PreToolUse entry (so it never counts against the chat's waiting Agent hooks), never blocking: no
   // `|| exit 2`, so a missing or failing program lets the shell call run untagged. Only for a forwarder that answers hook 2.
   if (options.shellTag) (hooks.PreToolUse as Json[]).push({ matcher: SHELL_MATCHER, hooks: [hook('pre-shell', false)] });
+  // hook 7: its own entry too, never blocking (no `|| exit 2`): without AIB the call just runs. Only for a forwarder that answers hook 7.
+  if (options.hold) {
+    (hooks.PreToolUse as Json[]).push({
+      matcher: HOLD_MATCHER,
+      hooks: [{ type: 'command', command: `"${program}" hook pre-hold ${target}`, timeout: HOLD_TIMEOUT_S }],
+    });
+  }
   if (options.worktreeCreate) hooks.WorktreeCreate = [{ hooks: [hook('worktree-create', true)] }];
   return { hooks };
 }

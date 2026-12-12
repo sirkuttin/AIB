@@ -7,6 +7,8 @@
 import type { Aib } from './aib.ts';
 
 export const HOOK_HOLD_MS = 8000;
+/** Claude's pre-hold hook (keeper/hookhold.go) has its own 60 s forwarder bound; the wait ends a little before it. */
+export const CLAUDE_HOLD_MS = 55_000;
 /** Calls that never change files or run a command. Anything else (an unknown tool too) is held. */
 const READ_ONLY = /^(read|grep|glob|ls|list|search|find|view|cat|webfetch|websearch|web_search|fetch|todowrite|toolsearch|think)/i;
 

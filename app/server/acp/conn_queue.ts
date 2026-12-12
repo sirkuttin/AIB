@@ -77,9 +77,9 @@ export const queueMethods = {
       listedShellAges: closed ? [] : this.$listedShellAges(),
       // an agent whose subagents AIB cannot see, or whose control is unproven (I2: a take-over that could not prove it): its whole turn holds
       subagentsNone: subagentControlOf(this.provider) === 'none' || !!this.controlUnproven,
-      // Claude's pre-tool hook never waits for a landing (host/landing_hold.ts is called by Codex, Qwen and Antigravity only):
-      // a Claude chat that edits without asking (bypass, accept-edits) holds the gate for its whole turn (design R9)
-      holdPath: hasSubagentHooks(this.provider) && !isClaudeFamily(this.provider),
+      // R9: a landing holds an auto-approving chat's next edit or shell call in its pre-tool hook (host/landing_hold.ts): Codex, Qwen and
+      // Antigravity always, Claude when it was given hook 7's pre-hold entry (an older forwarder, or a chat without hooks: its whole turn holds)
+      holdPath: hasSubagentHooks(this.provider) && (!isClaudeFamily(this.provider) || !!this.subagentHooks?.hold),
       autoApprove: autoApproves(get(this.$modes(), 'currentModeId')),
     };
   },

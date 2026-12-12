@@ -64,6 +64,7 @@ export const replayMethods = {
       ...(h.prompt ? { prompt: h.prompt } : {}),
       ...(h.shellTag ? { shellTag: true } : {}),
       ...(h.sharedRule ? { sharedRule: true } : {}),
+      ...(h.hold ? { hold: true } : {}),
       ...(h.agyDir ? { agyDir: h.agyDir } : {}),
     };
   },

@@ -88,3 +88,13 @@ export async function rejectsValue(fn: () => Promise<unknown>): Promise<Error> {
   }
   throw new Error('expected a ValueError');
 }
+
+/**
+ * A Claude chat as production runs it since the pre-hold hook (hook 7, keeper/hookhold.go): a landing holds its next edit or shell call in
+ * the hook instead of holding the landing for the chat's whole auto-approving turn (design R9). A fixture chat has no hooks record, so a
+ * test that lands work while such a chat is busy gives it this one (only `hold` matters here; isolation stays off).
+ */
+export function holdHooks<T extends Connection>(c: T): T {
+  c.subagentHooks = { settings: null, readOnly: [], userWorktreeHook: '', off: '', hold: true };
+  return c;
+}

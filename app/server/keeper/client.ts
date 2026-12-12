@@ -802,7 +802,7 @@ export async function forwarderOf(binary: string | null, dataDir: string): Promi
  */
 export async function hookForwarderOf(binary: string | null, dataDir: string): Promise<string | null> {
   const program = binary ?? await keeperBinary(dataDir);
-  return /^hook [123456]\b/.test(await checkLine(program, 'hook')) ? program : null; // hook 6 (a prompt grown by the shared-folder rule), 5 (agy-* events), 4 (qwen-* events), 3 (kill-by-name refusal) and 2 do everything hook 1 does, and more
+  return /^hook [1234567]\b/.test(await checkLine(program, 'hook')) ? program : null; // hook 6 (a prompt grown by the shared-folder rule), 5 (agy-* events), 4 (qwen-* events), 3 (kill-by-name refusal) and 2 do everything hook 1 does, and more
 }
 
 /**
@@ -828,6 +828,14 @@ export function hookForwarderKnowsAgy(program: string): boolean {
  */
 export function hookForwarderAppendsSharedRule(program: string): boolean {
   return hookForwarderVersion(program) >= 6;
+}
+
+/**
+ * True when this forwarder knows hook 7: the `pre-hold` event (keeper/hookhold.go), which makes a main agent's edit or shell call wait
+ * while a landing holds its folder. An older program refuses the event, so a chat given one holds a landing for its whole turn.
+ */
+export function hookForwarderHolds(program: string): boolean {
+  return hookForwarderVersion(program) >= 7;
 }
 
 /** The `hook` version a forwarder program answered (`hook <n>`): 0 when it was not asked, or answers nothing AIB knows. */

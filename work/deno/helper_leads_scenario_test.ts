@@ -12,7 +12,7 @@
  * Windows paths here; the WSL flow is wsl_helpers_test.ts (leadFollowUp over the fake distro, and the real distro e2e).
  */
 import { assert, assertEquals } from './_assert.ts';
-import { FAKE_UNIQUE, NODE, pause, until } from './_connection.ts';
+import { FAKE_UNIQUE, holdHooks, NODE, pause, until } from './_connection.ts';
 import { makeRepo, runGit, write } from './_worktree_fixtures.ts';
 import { Connection } from '../../app/server/acp/connection.ts';
 import { Aib } from '../../app/server/host/aib.ts';
@@ -68,7 +68,8 @@ class Box {
     aib.connectionFactory = (_command, cwd, provider, options) => {
       const log = pathOf(this.dir, `agent-${++this.#agents}.log`);
       const env = { ...(options?.env ?? {}), FAKE_ACP_LOG: log, PYTHONUTF8: '1' };
-      return new Connection([NODE, FAKE_UNIQUE, '--models'], cwd, provider, { ...(options ?? {}), env });
+      const c = new Connection([NODE, FAKE_UNIQUE, '--models'], cwd, provider, { ...(options ?? {}), env });
+      return provider === 'claude' ? holdHooks(c) : c; // a Claude chat as production runs it: a landing holds its calls in the hook (R9)
     };
     this.aib = aib;
     this.swarm = new Swarm({ stateDir: this.state, host: aib, settings: aib.settings });

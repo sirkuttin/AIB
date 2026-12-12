@@ -1,12 +1,13 @@
 /**
  * Open-bugs audit 2026-12-11, Builder 1 (H1, H2, H6): three owner workflows, each through a real AIB with the lifecycle invariant checker.
- *   (1) a bypass Claude chat is mid-turn in the project folder while a helper finishes: the landing waits for the turn, then lands
- *       (the pre-tool hook of a Claude chat never waits, so the whole turn holds the gate)
+ *   (1) a bypass Claude chat is mid-turn in the project folder while a helper finishes: the landing waits only for an edit call that is
+ *       OPEN (design 3.2), lands while the turn runs, and an edit that starts during the landing waits in the pre-hold hook (design 3.3,
+ *       R9) until the landing ends: no file is touched mid-landing
  *   (2) a paused queue with two messages, then an AIB update (keeper take-over) and the stale idle restart: still paused, nothing sent
  *   (3) the model is changed mid-turn, then an AIB update: the new model is the chat's own and the agent runs it once the turn ends
  */
 import { assert, assertEquals } from './_assert.ts';
-import { FAKE_UNIQUE, fake, NODE, pause, until } from './_connection.ts';
+import { FAKE_UNIQUE, fake, holdHooks, NODE, pause, until } from './_connection.ts';
 import { withEnv } from './_agents.ts';
 import { makeRepo, runGit, write } from './_worktree_fixtures.ts';
 import { assertInvariants } from './_invariants.ts';
@@ -30,7 +31,7 @@ const FLAGS = ['--cancel-aware', '--models', '--claude-modes'];
 // ---- (1) ---------------------------------------------------------------------------------------------------------------------------
 Deno.test({
   ...T,
-  name: '(1) a bypass Claude chat edits mid-turn while a helper finishes: the landing waits for the turn, then lands',
+  name: '(1) a bypass Claude chat edits mid-turn while a helper finishes: the landing waits for the open edit only; an edit that starts during the landing waits in the hook',
   async fn() {
     const dir = Deno.realPathSync(Deno.makeTempDirSync({ prefix: 'aib-bypass-land-' }));
     const state = pathOf(dir, 'state');
@@ -42,7 +43,7 @@ Deno.test({
     aib.ownerProbe = () => null;
     aib.agentLaunch = () => Promise.resolve([['unused'], {}]);
     aib.connectionFactory = (_command, cwd, provider, options) =>
-      new Connection([NODE, FAKE_UNIQUE, ...FLAGS], cwd, provider, { ...(options ?? {}), env: { ...(options?.env ?? {}), PYTHONUTF8: '1' } });
+      holdHooks(new Connection([NODE, FAKE_UNIQUE, ...FLAGS], cwd, provider, { ...(options ?? {}), env: { ...(options?.env ?? {}), PYTHONUTF8: '1' } }));
     const swarm = new Swarm({ stateDir: state, host: aib, settings: aib.settings });
     try {
       const main = await aib.connect('claude', project, null, {});
@@ -70,15 +71,54 @@ Deno.test({
         createdAt: Date.now() / 1000, doneAt: Date.now() / 1000,
       } as never;
       Deno.writeTextFileSync(pathOf(state, 'subagent-worktrees.json'), JSON.stringify({ version: 1, subagents: all }));
+      // the lead's own edit call is OPEN: the landing waits for that call, not for the turn
+      main.$tools.set('edit1', { main: true, turn: main.promptSeq, status: 'in_progress', edit: true, shell: false } as never);
+      assertEquals(main.landingReason(), 'the agent is editing a file');
       for (let i = 0; i < 4; i++) await swarm.poll();
-      await pause(1500);
+      await pause(1000);
       for (let i = 0; i < 2; i++) await swarm.poll();
-      assert(!runGit(project, 'log', '--format=%s', '-n', '20').includes('AIB: subagent bypass helper'), 'nothing landed during the lead turn');
+      assert(!runGit(project, 'log', '--format=%s', '-n', '20').includes('AIB: subagent bypass helper'), 'nothing landed during the open edit');
       assert(main.busy, 'the lead turn is still running');
+      // an edit call of the lead arrives at its pre-hold hook during the landing: it must wait there until the landing lets go
+      const order: string[] = [];
+      let hookCall: Promise<unknown> | null = null;
+      let filesAtHold: string[] | null = null;
+      const lock = main.landingLock.bind(main);
+      main.landingLock = (id: string, owner: string, title: string, ttl: number) => {
+        const why = lock(id, owner, title, ttl);
+        if (!why && !hookCall) {
+          order.push('landing starts');
+          hookCall = aib.$hookCall('pre-hold', main.id, { tool_name: 'Edit', tool_input: { file_path: 'late.txt' } }).then((a) => {
+            order.push('hook released');
+            return a;
+          });
+        }
+        return why;
+      };
+      const release = main.landingRelease.bind(main);
+      main.landingRelease = (id: string) => {
+        order.push('landing ends');
+        // the agent has not been let through: nothing of the lead's edit is in the folder while the landing is merging
+        filesAtHold = [...Deno.readDirSync(project)].map((e) => e.name);
+        return release(id);
+      };
+      // the edit call finished: the gate opens although the turn still runs
+      main.$tools.get('edit1')!.status = 'completed';
+      assertEquals(main.landingReason(), '', 'a busy bypass chat with no open call does not hold the landing');
+      await until(async () => {
+        await swarm.poll();
+        return runGit(project, 'log', '--format=%s', '-n', '20').includes('AIB: subagent bypass helper');
+      }, 'landed while the lead turn runs', 30);
+      assert(main.busy, 'the lead turn is still running after the landing');
+      assert(hookCall, 'an edit arrived at the hook during the landing');
+      await hookCall;
+      assertEquals(order, ['landing starts', 'landing ends', 'hook released'], 'the edit waited in the hook until the landing ended');
+      assert(!filesAtHold!.includes('late.txt'), 'no file was touched mid-landing');
+      assert(Deno.statSync(pathOf(project, 'helper.txt')).isFile, 'the helper work landed');
+      // a read, a subagent call and a call with no landing pass at once
+      assertEquals((await aib.$hookCall('pre-hold', main.id, { tool_name: 'Edit', tool_input: {} })).status, 200);
       Deno.writeTextFileSync(gateFile, '');
       await until(() => !main.busy, 'the turn ended', 15);
-      for (let i = 0; i < 3; i++) await swarm.poll();
-      await until(() => runGit(project, 'log', '--format=%s', '-n', '20').includes('AIB: subagent bypass helper'), 'landed after the turn', 30);
       assertInvariants(state, (await aib.liveList()) as never);
     } finally {
       await swarm.stopWatching();

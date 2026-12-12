@@ -7,10 +7,10 @@ import { isClaudeFamily } from '../agents/claude_family.ts';
 import { subagentControlOf } from '../agents/agent_table.ts';
 import * as artifactKeys from '../artifacts/keys.ts';
 import { FORWARD_FILE } from '../artifacts/mcp_http.ts';
-import { hookForwarderAppendsSharedRule, hookForwarderOf, hookForwarderTagsShells, keyForForwarder } from '../keeper/client.ts';
+import { hookForwarderAppendsSharedRule, hookForwarderHolds, hookForwarderOf, hookForwarderTagsShells, keyForForwarder } from '../keeper/client.ts';
 import { deny as denyHook, type HookAnswer } from '../subagents/service.ts';
 import { claudeConfigDir, gitBashPath, hookSettings, readClaudeSetup, subagentsOffSettings } from '../subagents/claude_config.ts';
-import { pyStrip } from '../core/py.ts';
+import { isDict, pyStrip } from '../core/py.ts';
 import { join } from '../platform/ospath.ts';
 import * as wt from '../worktrees/worktrees.ts';
 import { isFixture, testHomeEnv } from '../acp/connection.ts';
@@ -27,6 +27,7 @@ import {
   offHooks,
 } from './aib_helpers.ts';
 import type { Aib } from './aib.ts';
+import { CLAUDE_HOLD_MS, holdForLanding } from './landing_hold.ts';
 import type { ConnectHook } from './aib_connect_hooks.ts';
 
 export const claudeSetupMethods = {
@@ -75,7 +76,8 @@ export const claudeSetupMethods = {
       }
       const shellTag = hookForwarderTagsShells(forwarder); // hook 2: a subagent's shell calls get AIB's cookie prefix (subagents/shell_tag.ts)
       const sharedRule = hookForwarderAppendsSharedRule(forwarder); // hook 6: the aib-shared rule is appended to Agent prompts
-      const settings = hookSettings(forwarder, join(this.stateDir, FORWARD_FILE), { worktreeCreate: !setup.userWorktreeHook, shellTag });
+      const hold = hookForwarderHolds(forwarder); // hook 7: a landing holds the chat's edit and shell calls in the pre-hold hook
+      const settings = hookSettings(forwarder, join(this.stateDir, FORWARD_FILE), { worktreeCreate: !setup.userWorktreeHook, shellTag, hold });
       if (!settings) return { hooks: offHooks("AIB's folder can't be named in a hook command") };
       this.artifactMcpHttp(); // listening, with its address published, before the agent's first hook
       const id = chatId ?? crypto.randomUUID().replaceAll('-', '');
@@ -84,7 +86,7 @@ export const claudeSetupMethods = {
       return {
         id,
         env: { AIB_HOOK_KEY: keyForForwarder(forwarder, 'hook-key', key), AIB_HOOK_CHAT: id, AIB_HOOK_READONLY: setup.readOnly.join(',') },
-        hooks: { settings, readOnly: setup.readOnly, userWorktreeHook: setup.userWorktreeHook, off: '', configDir, ...(shellTag ? { shellTag } : {}), ...(sharedRule ? { sharedRule } : {}) },
+        hooks: { settings, readOnly: setup.readOnly, userWorktreeHook: setup.userWorktreeHook, off: '', configDir, ...(shellTag ? { shellTag } : {}), ...(sharedRule ? { sharedRule } : {}), ...(hold ? { hold } : {}) },
       };
     } catch (error) {
       // never run a chat hookless (it would fall back to Claude Code's own worktrees): the connect fails, the next start tries again
@@ -162,6 +164,12 @@ export const claudeSetupMethods = {
     }
     // each route answers its own agent's chats only (a Codex chat's key can't drive the Claude routes)
     if (!isClaudeFamily(this.connections.get(conversation)?.provider)) return { status: 503, body: 'This chat is not open in AIB', type: 'text/plain' };
+    if (event === 'pre-hold') { // hook 7: a main agent's edit or shell call waits while a landing holds its folder (host/landing_hold.ts)
+      const chat = this.connections.get(conversation);
+      if (!chat?.subagentHooks?.hold || !isDict(body)) return { status: 503, body: 'This chat is not open in AIB', type: 'text/plain' };
+      await holdForLanding(this, conversation, String(body.tool_name ?? ''), !!body.agent_id, CLAUDE_HOLD_MS);
+      return { status: 200, body: '{}', type: 'application/json' };
+    }
     if (event !== 'pre-tool') return await this.subagents.hook(event, conversation, body);
     const waiting = this.$preToolWaiting.get(conversation) ?? 0;
     if (waiting >= MAX_PRE_TOOL_WAITING) return denyHook(SUBAGENT_BUSY);

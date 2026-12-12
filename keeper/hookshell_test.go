@@ -162,7 +162,7 @@ func TestPreShellNeverBlocksWhenAIBIsDownSlowOrWrong(t *testing.T) {
 }
 
 func TestHookCheckLineIsHook2(t *testing.T) {
-	if line := checkLine("hook 6"); !strings.HasPrefix(line, "hook 6") {
+	if line := checkLine("hook 7"); !strings.HasPrefix(line, "hook 7") {
 		t.Fatalf("check line %q", line)
 	}
 }
