@@ -115,6 +115,7 @@ export function run(argv, { fakeSession = 'fake-session', prog = 'fake_acp.py' }
   }
 
   const waiting = {};
+  let subAsks = null; // the 'sub-asks:' prompt (subagent permission requests of a bypass chat): its outcomes
   let capsRun = null; // {turn, steps, results, terminal}
   let setupAnswer = false;
   let pendingSetup = null;
@@ -1149,7 +1150,16 @@ print("hello")
       else emit({ id: key, error: { code: -32601, message: 'Method not found: _session/steering' } });
     } else if (method === 'session/cancel' && steerCtx.turn) {
       steerCtx.turn.cancel.set();
-    } else if (method === undefined && ['steer-perm', 'steer-perm-2', 'steer-perm-helper'].includes(key) && steerCtx.answers) {
+    } else if (method === undefined && subAsks && key.startsWith('subq-')) {
+      const outcome = outcomeOf(message);
+      subAsks.got[subAsks.labels[key]] = outcome.optionId || outcome.outcome;
+      if (Object.keys(subAsks.got).length === subAsks.want) {
+        fs.writeFileSync(subAsks.outFile, JSON.stringify(subAsks.got));
+        const done = subAsks.key;
+        subAsks = null;
+        result(done, { stopReason: 'end_turn' });
+      }
+    } else if (method === undefined && ['steer-perm','steer-perm-2', 'steer-perm-helper'].includes(key) && steerCtx.answers) {
       const outcome = outcomeOf(message);
       steerCtx.answers[key] = outcome.optionId || outcome.outcome;
       steerCtx.answers[key + ':event'].set();
@@ -1218,6 +1228,34 @@ print("hello")
         emit({ id: 'cancel-me', method: 'session/request_permission', params: { sessionId: SID(), toolCall: { title: 'Will be withdrawn', toolCallId: 'cm' }, options: [{ optionId: 'yes', name: 'Allow once', kind: 'allow_once' }] } });
         emit({ method: '$/cancel_request', params: { requestId: 'cancel-me' } });
         result(key, { stopReason: 'end_turn' });
+      } else if (promptText.startsWith('sub-asks:')) {
+        // 'sub-asks:<claude|codex>:<outfile>': two native subagents (own sessions) each run a shell command and edit a file in their
+        // worktrees; a third call edits OUTSIDE it, a fourth kills by name. The outcomes of every request go to <outfile> (JSON).
+        const [, shape, ...rest] = promptText.split(':');
+        const outFile = rest.join(':');
+        const base = sessionCwd || process.cwd();
+        const outside = path.resolve(base, '..', 'outside-' + process.pid, 'x.txt');
+        const calls = [];
+        const option = [{ optionId: 'allow_once', name: 'Allow once', kind: 'allow_once' }, { optionId: 'reject_once', name: 'Reject', kind: 'reject_once' }];
+        const mk = (i, label, kind, input) => {
+          const id = `subq-${i}`;
+          const meta = { claudeCode: { toolName: input.tool, parentToolUseId: `toolu_sub_${i % 2}` } };
+          const call = shape === 'claude'
+            ? { toolCallId: id, title: label, kind, status: 'pending', rawInput: input.claude, _meta: meta }
+            : { toolCallId: id, title: label, kind, status: 'pending', rawInput: input.codex, ...(input.locations ? { locations: input.locations } : {}) };
+          calls.push({ id, label, child: `sub-child-${i % 2}`, call });
+        };
+        const inFile = path.join(base, 'made.txt');
+        mk(0, 'echo hi > out.txt', 'execute', { tool: 'Bash', claude: { command: 'echo hi > out.txt' }, codex: { command: ['bash', '-lc', 'echo hi > out.txt'], cwd: base } });
+        mk(1, 'Edit made.txt', 'edit', { tool: 'Write', claude: { file_path: inFile }, codex: { changes: { [inFile]: { type: 'add', content: 'x' } } }, locations: [{ path: inFile }] });
+        mk(2, 'npm test', 'execute', { tool: 'Bash', claude: { command: 'npm test' }, codex: { command: ['bash', '-lc', 'npm test'], cwd: base } });
+        mk(3, 'Edit outside', 'edit', { tool: 'Write', claude: { file_path: outside }, codex: { changes: { [outside]: { type: 'add', content: 'x' } } }, locations: [{ path: outside }] });
+        mk(4, 'pkill node', 'execute', { tool: 'Bash', claude: { command: 'pkill node' }, codex: { command: ['bash', '-lc', 'pkill node'], cwd: base } });
+        subAsks = { key, outFile, want: calls.length, got: {}, labels: Object.fromEntries(calls.map((c) => [c.id, c.label])) };
+        for (const c of calls) {
+          updateOn(c.child, { sessionUpdate: 'tool_call', toolCallId: c.id, title: c.label, kind: c.call.kind, status: 'pending', _meta: c.call._meta });
+          emit({ id: c.id, method: 'session/request_permission', params: { sessionId: c.child, toolCall: c.call, options: option } });
+        }
       } else if (promptText === 'child-ask') {
         waiting.child = key;
         emit({ method: 'session/update', params: { sessionId: 'child-session', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'child started' } } } });

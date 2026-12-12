@@ -2,7 +2,10 @@
  * Connection methods: permission requests (allow rules, Linux facts, cards) and elicitations.
  * Moved out of connection.ts (no change).
  */
-import type { MatchContext } from '../allow/matcher.ts';
+import { type MatchContext, PARENT_LEVEL, parentLevelDecision } from '../allow/matcher.ts';
+import { PARENT_LEVELS } from '../swarm/levels.ts';
+import { baseAgent } from '../agents/claude_family.ts';
+import { dirname } from '../platform/path.ts';
 import { isAutoApproved } from '../allow/own_tools.ts';
 import { factsNow, type LinuxNeeds, LinuxView } from '../allow/linux.ts';
 import { COLLECT_FACTS, prefetch as prefetchWslFacts, warm as warmWslFacts, type WslFactsSource } from '../allow/wsl_facts.ts';
@@ -75,6 +78,21 @@ export const allowMethods = {
       const done = gate.log.find(this.id, once);
       return !!done && !done.swept;
     }
+    const inherited = this.$parentLevelAnswer(params);
+    if (inherited) {
+      const no = (Array.isArray(options) ? options : []).find((o) => isDict(o) && o.kind === 'reject_once') as Json | undefined;
+      const optionId = inherited.allow ? allow.optionId : no && isStr(no.optionId) ? no.optionId : null;
+      gate.log.record(this.id, { key: once, optionId: optionId ?? '', ruleId: PARENT_LEVEL.id, label: PARENT_LEVEL.label, flagged: false, time: Date.now() });
+      this.recordedEvent('permission_auto', {
+        sessionId: get(params, 'sessionId'),
+        params: { sessionId: get(params, 'sessionId'), toolCall: get(params, 'toolCall') },
+        ruleId: PARENT_LEVEL.id,
+        label: inherited.allow ? PARENT_LEVEL.label : `AIB refused: ${inherited.reason}`,
+        flagged: false,
+      });
+      this.$answerPermission(message.id, optionId ? { outcome: 'selected', optionId } : { outcome: 'cancelled' }, params);
+      return true;
+    }
     let result;
     try {
       result = gate.decide(params, since === undefined ? this.allowContext(params) : this.allowContext(params, { since }));
@@ -100,6 +118,37 @@ export const allowMethods = {
     });
     this.$answerPermission(message.id, { outcome: 'selected', optionId: allow.optionId }, params);
     return true;
+  },
+
+  /**
+   * ONE rule for every provider: a subagent's call is decided with the PARENT session's level. In a chat at the bypass level (the agent
+   * table's parentLevels[3]) a request from a subagent's own session (default mode there) is answered, never asked: allowed, or refused
+   * when it is an edit or command outside the subagent's own worktree. Null: not a subagent's request, or the chat is not at that level.
+   */
+  $parentLevelAnswer(this: Connection, params: Json): { allow: true } | { allow: false; reason: string } | null {
+    const mode = get(this.$modes(), 'currentModeId');
+    if (!isStr(mode) || !PARENT_LEVELS[baseAgent(this.provider)]?.[3]?.includes(mode)) return null;
+    const call = get(params, 'toolCall');
+    const id = isDict(call) ? get(call, 'toolCallId') : null;
+    const seen = isStr(id) ? this.$tools.get(id) : undefined;
+    const sid = get(params, 'sessionId');
+    const sub = seen ? !seen.main || !!seen.parent : isStr(sid) && !!this.sessionId && sid !== this.sessionId;
+    if (!sub) return null;
+    try {
+      const ctx = this.allowContext(params);
+      const roots = [ctx.cwd, this.cwd];
+      const folder = this.subagentHooks?.subFolder;
+      if (folder) roots.push(folder);
+      try { // a subagent's own worktree: a sub-* folder next to the chat's (subagents/service.ts)
+        const top = dirname(this.cwd);
+        let n = 0;
+        for (const e of Deno.readDirSync(top)) if (e.isDirectory && e.name.startsWith('sub-') && n++ < 300) roots.push(`${top}/${e.name}`);
+      } catch { /* none */ }
+      return parentLevelDecision(params, ctx, roots);
+    } catch (error) {
+      log.exception(error, 'Parent level: could not decide a subagent request; it asks');
+      return null;
+    }
   },
 
   /** A permission request becomes a card the user answers. */

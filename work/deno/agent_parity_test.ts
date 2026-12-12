@@ -51,6 +51,7 @@ import { workspaceModesOf } from "../../app/server/swarm/rules.ts";
 import { nativeOffAgent } from "../../app/server/subagents/native_off.ts";
 import {
   type MatchContext,
+  parentLevelDecision,
   readRequest,
 } from "../../app/server/allow/matcher.ts";
 import { ARTIFACT_PROMPT, INSTRUCTIONS_MARK } from "../../app/server/acp/prompts.ts";
@@ -648,6 +649,30 @@ const BEHAVIOURS: Behaviour[] = [
       return yes(
         bypassModesOf(agent).length > 0,
         "no bypass (full access) mode id known: its helpers cannot take that level",
+      );
+    },
+  },
+  {
+    name: "subagent-inherits-parent-level",
+    // owner 2026-11-29 / 2026-12-11: a subagent never asks more than its parent session. In a chat at the bypass level (the table's
+    // parentLevels[3]) a request from a subagent's own session is answered by AIB (connection $parentLevelAnswer): allowed inside its
+    // worktree, refused (never asked) outside it. An agent with no bypass mode id has no parent at that level (bypass-level-known).
+    run(agent) {
+      const mode = bypassModesOf(agent)[0];
+      if (!mode) return OK;
+      const ctx: MatchContext = {
+        provider: agent, toolName: baseOf(agent) === "claude" ? "Bash" : null, mode, cwd: HOME, project: HOME, scratch: null,
+        stateDir: null, limitMs: 500,
+      };
+      const shell: Json = baseOf(agent) === "claude"
+        ? { toolCall: { kind: "execute", rawInput: { command: "npm test" }, _meta: { claudeCode: { toolName: "Bash" } } } }
+        : baseOf(agent) === "codex"
+        ? { toolCall: { kind: "execute", rawInput: { command: ["bash", "-lc", "npm test"], cwd: HOME } } }
+        : { toolCall: { kind: "execute", title: "npm test", rawInput: { command: "npm test" } } };
+      const decided = parentLevelDecision(shell, ctx, [HOME]);
+      return yes(
+        decided !== null && decided.allow,
+        "a subagent's command in a bypass chat is not answered with the parent's level: the owner is asked",
       );
     },
   },

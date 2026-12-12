@@ -901,3 +901,29 @@ export function ruleFor(params: unknown, ctx: MatchContext, scope: 'project' | '
 
 /** True when the path is absolute (tests). */
 export const absolute = isAbsolute;
+
+/** The built-in rule that answers a subagent's call in a bypass chat: it has its parent session's level (owner 2026-11-29, 2026-12-11). */
+export const PARENT_LEVEL = { id: 'builtin:parent-level', label: 'Same level as the chat that started it' } as const;
+
+/**
+ * A subagent's call in a chat at the bypass level (3): decided with the PARENT session's level, not the subagent session's own default
+ * mode, so it never asks more than its parent. AIB's hard blocks still apply and never ask: an edit or a shell command outside the
+ * roots the subagent works in (its worktree), and an edit to a protected name (.git, hooks, .claude, .codex). The shared guards (aib-shared
+ * links, git worktree remove, kill by name) run before this. `null`: not decided here (a plan, a question, a request AIB can't read).
+ */
+export function parentLevelDecision(
+  params: unknown,
+  ctx: MatchContext,
+  roots: string[],
+): { allow: true } | { allow: false; reason: string } | null {
+  const req = readRequest(params, ctx);
+  if (req.kind === 'special') return null; // a plan, a question, a mode switch: the owner's own answer
+  const inside = (p: string, write: boolean) => roots.some((r) => checkPath(p, r, r, { write }, opsOf(ctx)).ok);
+  if (req.kind === 'edit') {
+    return req.paths.every((p) => inside(p, true)) ? { allow: true } : { allow: false, reason: 'an edit outside its own worktree' };
+  }
+  if (req.kind === 'shell') {
+    return inside(req.cwd, false) ? { allow: true } : { allow: false, reason: 'a command outside its own worktree' };
+  }
+  return { allow: true }; // reads, fetches, MCP calls, and a request AIB cannot read: the parent would not have been asked either
+}
