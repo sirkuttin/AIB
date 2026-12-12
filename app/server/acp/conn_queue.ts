@@ -81,6 +81,7 @@ export const queueMethods = {
       // Antigravity always, Claude when it was given hook 7's pre-hold entry (an older forwarder, or a chat without hooks: its whole turn holds)
       holdPath: hasSubagentHooks(this.provider) && (!isClaudeFamily(this.provider) || !!this.subagentHooks?.hold),
       autoApprove: autoApproves(get(this.$modes(), 'currentModeId')),
+      waitingApproval: this.permissions.size > 0,
     };
   },
 

@@ -26,6 +26,8 @@ export interface ChatFacts {
   holdPath: boolean;
   /** It runs at an approval level that starts edits and commands without asking. */
   autoApprove: boolean;
+  /** The turn is stopped at an approval request nobody answered: it starts no call until AIB or the user answers (AIB holds that answer during a landing). */
+  waitingApproval?: boolean;
 }
 
 export interface GateFacts {
@@ -50,7 +52,7 @@ export function chatReason(c: ChatFacts): string {
     // R8: its own subagents edit with calls AIB cannot see, so the whole turn holds the gate
     if (c.subagentsNone) return 'its agent runs subagents AIB cannot see: waiting for its turn to end';
     // R9: edits start without a request AIB could hold, so the whole turn holds the gate
-    if (!c.holdPath && c.autoApprove) return 'its agent edits without asking and AIB cannot hold its calls: waiting for its turn to end';
+    if (!c.holdPath && c.autoApprove && !c.waitingApproval) return 'its agent edits without asking and AIB cannot hold its calls: waiting for its turn to end';
   }
   if (c.listedShellAges.some((age) => age <= BG_SHELL_MAX_S)) return 'a background process is running';
   return '';
