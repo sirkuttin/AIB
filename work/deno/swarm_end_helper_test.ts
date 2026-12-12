@@ -4,7 +4,7 @@
  * and a child "dev server"), real git in temp folders, no windows, no real CLI:
  *  - a helper that is merged: both processes are gone within seconds, the registry says it ended, the parent chat gets one line, and
  *    the saved chat's process rows read "stopped: helper finished";
- *  - a done helper is ended after the idle limit (injected here; 30 minutes in the app);
+ *  - a done helper is ended after the idle limit (injected here; one minute in the app);
  *  - a helper with a running turn or an open approval, one the owner typed into, and one that lands is NOT ended;
  *  - restart: an overdue helper is ended only once the take-over has finished (and the chat looks idle);
  *  - the chat reopens after the end, even when its worktree was removed.
@@ -198,7 +198,7 @@ Deno.test({
     await until(async () => (await box.swarm.poll(), ended(box, id)), 'ended after the limit', 20);
     await gone(pids, 'its processes');
     assert(helper.closed);
-    assertEquals(END_IDLE_MS, 30 * 60_000, 'the app default stays 30 minutes');
+    assertEquals(END_IDLE_MS, 60_000, 'the app default is one minute (a subagent is reaped at once; owner rule 2026-12-11)');
   },
 });
 

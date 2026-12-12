@@ -11,12 +11,8 @@
  *   5. a helper's subagent finishes: it lands through the helper (onto the helper's branch), the helper's own tools retry it.
  */
 import { assert, assertEquals } from './_assert.ts';
-import { FAKE_UNIQUE, NODE, pause, until } from './_connection.ts';
-import { makeRepo, runGit, write } from './_worktree_fixtures.ts';
-import { Connection } from '../../app/server/acp/connection.ts';
-import { Aib } from '../../app/server/host/aib.ts';
-import { Swarm } from '../../app/server/swarm/service.ts';
-import { setSwarmEnabled } from '../../app/server/swarm/settings.ts';
+import { pause, until } from './_connection.ts';
+import { runGit, write } from './_worktree_fixtures.ts';
 import { pathOf } from '../../app/server/state/paths.ts';
 import { assertInvariants } from './_invariants.ts';
 import { currentModeOf } from '../../app/server/swarm/levels.ts';
@@ -24,85 +20,8 @@ import { currentModeOf } from '../../app/server/swarm/levels.ts';
 type Json = Record<string, unknown>;
 const T = { sanitizeResources: false, sanitizeOps: false };
 
-export class Box {
-  readonly dir = Deno.realPathSync(Deno.makeTempDirSync({ prefix: 'aib-hlevel-' }));
-  readonly state = pathOf(this.dir, 'state');
-  readonly project = makeRepo(pathOf(this.dir, 'proj'));
-  readonly aib: Aib;
-  readonly swarm: Swarm;
-  /** A chat started while this is on refuses every setting (a mode the agent will not take). */
-  refuse = false;
-  constructor() {
-    setSwarmEnabled(this.state, true);
-    runGit(this.project, 'config', 'user.name', 't');
-    runGit(this.project, 'config', 'user.email', 't@t');
-    const aib = new Aib({ claudeLauncher: import.meta.filename!, nodeCommand: 'node', stateDir: this.state, port: 0 }, { keeper: null });
-    aib.ownerProbe = () => null;
-    aib.agentLaunch = () => Promise.resolve([['unused'], {}]);
-    aib.connectionFactory = (_command, cwd, provider, options) =>
-      new Connection(
-        [NODE, FAKE_UNIQUE, ...(provider === 'codex' ? ['--codex-modes', 'v2.6'] : ['--claude-modes']), ...(this.refuse ? ['--reject-config'] : [])],
-        cwd,
-        provider,
-        options ?? {},
-      );
-    this.aib = aib;
-    this.swarm = new Swarm({ stateDir: this.state, host: aib, settings: aib.settings });
-    this.swarm.openMs = 30_000;
-  }
-  async main(mode: string, extra: Json = { ownCopy: true }): Promise<Connection> {
-    return await this.aib.connect('claude', this.project, null, { ...extra, picks: { mode } }) as Connection;
-  }
-  #n = 0;
-  async helperOf(main: Connection, extra: Json = {}): Promise<{ id: string; chat: Connection }> {
-    const n = ++this.#n;
-    const [code, out] = await this.swarm.tool(main.id, 'start_helper', {
-      title: 'Login tests', job: 'tests', goal: 'Make the login tests pass.', owns: [`test/login${n}/**`],
-      done_when: 'the tests pass', reply_with: 'cause', test_cmd: 'none: not needed', ...extra,
-    });
-    assertEquals(code, 200, JSON.stringify(out));
-    const id = String((out as Json).helper);
-    await until(() => this.swarm.registry.get(id)?.state !== 'starting', 'the helper opened or failed', 30);
-    const record = this.swarm.registry.get(id)!;
-    assertEquals(record.state, 'working', record.reason);
-    return { id, chat: this.aib.connections.get(record.chat.live) as Connection };
-  }
-  modeOf(c: Connection): string {
-    return String((c.settings.modes as Json).currentModeId);
-  }
-  /** The chat's two subagents ask (5 calls). Cards left open are answered `answer` (reject), then the outcomes the agent saw are read. */
-  async subagentCalls(chat: Connection, shape: 'claude' | 'codex', answer = 'reject_once'): Promise<{ asked: string[]; got: Record<string, string> }> {
-    const file = pathOf(this.dir, `outcomes-${shape}-${chat.id}-${Math.random().toString(36).slice(2)}.json`);
-    if (chat.busy) chat.cancel(); // the helper's brief turn is held by the fake
-    await until(() => !chat.busy, 'the first turn to end', 20);
-    await chat.prompt(`sub-asks:${shape}:${file}`, `sub-${chat.id}-${Math.random().toString(36).slice(2)}`);
-    const asked = new Set<string>();
-    const deadline = Date.now() + 20_000;
-    while (Date.now() < deadline) {
-      try {
-        if (Deno.statSync(file).isFile) break;
-      } catch { /* not yet */ }
-      await pause(80);
-      for (const [key, p] of [...chat.permissions]) {
-        asked.add(JSON.stringify(p.params));
-        chat.permission(key, answer);
-      }
-    }
-    return { asked: [...asked], got: JSON.parse(Deno.readTextFileSync(file)) };
-  }
-  async [Symbol.asyncDispose](): Promise<void> {
-    await this.swarm.stopWatching();
-    await this.aib.close().catch(() => {});
-    for (let i = 0; i < 20; i++) {
-      try {
-        Deno.removeSync(this.dir, { recursive: true });
-        return;
-      } catch {
-        await pause(200);
-      }
-    }
-  }
-}
+import { Box } from './_helper_box.ts';
+export { Box };
 
 const hit = (asked: string[], what: string) => asked.some((s) => s.includes(what));
 

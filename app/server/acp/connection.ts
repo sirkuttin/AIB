@@ -298,6 +298,8 @@ export class Connection {
   $turnHelpers = new Set<string>();
   /** Claude Code subagent sessions seen running (or waiting for the user) live and not yet ended, whichever turn started them. */
   $liveHelpers = new Set<string>();
+  /** How many of this chat's AIB helpers work now (the host sets it from the swarm records): counted with the subagents in `attention().helpers`. */
+  $swarmRunning: () => number = () => 0;
   /**
    * Claude Code background shells (Bash or PowerShell with run_in_background) seen started and not seen ended: task id -> the pids of
    * the agent's processes that started with the command (null when they could not be listed: the shell then counts until a
@@ -1435,7 +1437,7 @@ export class Connection {
     const at = this.$now();
     const helpers = this.closed
       ? 0
-      : [...this.$liveHelpers].filter((h) => at - (this.$helperSince.get(h) ?? at) < INBOX.HELPER_CAP_SECONDS).length;
+      : [...this.$liveHelpers].filter((h) => at - (this.$helperSince.get(h) ?? at) < INBOX.HELPER_CAP_SECONDS).length + this.$swarmRunning();
     // a finished subagent's own runs count as the chat's background processes: the chat is working while they go on
     const shells = !this.closed && (this.#shellsRunning(at) || this.#ownRuns() > 0);
     const work = helpers > 0 || shells;

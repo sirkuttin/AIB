@@ -1,10 +1,5 @@
 {
-  "helper x parent-level-exact": "a helper of a default-mode (ask) parent starts at the edit level, never at ask (owner rule 2026-11-29: a copy needs no per-edit asking); subagents ask as the parent would",
-  "helper x counted-running": "the parent's status chip and inbox count native subagents only, not its running helpers (Activity's header does)",
-  "helper x phone-parent-row": "the phone's Subagents card of the parent lists native subagents only (remote/payloads.ts)",
-  "helper x auto-land": "a helper of a copy-parent waits for merge_helper; only a helper beside a folder chat lands by itself",
-  "helper x shutdown-on-finish": "a finished helper's processes run up to 30 minutes (a listed one until closed); a subagent's are reaped at once",
-  "helper x stale-restart": "a helper restarts after an update only for `control`, not for new tools, prompt, hooks or tool servers",
-  "helper x parallel-when-native-off": "an agent whose native subagents are off (OpenCode-style) has no parallel work inside a helper: it cannot start helpers",
-  "subagent x undo-per-job": "a resumed subagent's second finish overwrites its merge record (a helper keeps jobs[])"
+  "helper x parent-level-exact": "a helper of a default-mode (ask) parent starts at level 2, its parent is at 1: edits in its copy are never asked, a subagent's are (owner rule 2026-11-29: a copy needs no per-edit asking; the 2026-12-11 rule asks for the parent's level; the owner decides)",
+  "helper x auto-land": "a helper of a chat in its own copy lands on the project's main branch, not on its parent's copy, so it waits for merge_helper (only a helper beside a folder chat lands by itself); landing on main by itself would move main behind its parent: the owner decides",
+  "helper x parallel-when-native-off": "an agent whose native subagents are off (OpenCode-style) has no isolated parallel work inside a helper: it cannot start helpers (owner decision), so its own subagents stay on and are asked not to edit files"
 }

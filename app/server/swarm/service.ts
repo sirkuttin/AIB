@@ -144,10 +144,10 @@ const RETRY_CODES = new Set(['busy', 'locked', 'moving', 'ff_failed', 'folder_bu
 
 /**
  * A finished helper's chat is ended (its agent and every process under it stop) this long after it was done or stopped and idle
- * (owner 2026-11-23: nothing a helper started may outlive it). Merged, discarded and failed helpers are ended at once. Tests set
+ * (owner 2026-11-23: nothing a helper started may outlive it; 2026-12-11: a subagent's processes are shut down when it finishes, so a helper's go one minute after its report). Merged, discarded and failed helpers are ended at once; a listed helper (the owner's own chat) stays open. Tests set
  * `Swarm.endIdleMs`.
  */
-export const END_IDLE_MS = 30 * 60_000;
+export const END_IDLE_MS = 60_000;
 
 /** A finished subagent with no changes whose chat is not open goes this long after its end (#dropEmptyOrphan). */
 export const ORPHAN_EMPTY_S = 30 * 60;
@@ -1935,11 +1935,20 @@ export class Swarm {
     if (h.sub?.doneAt === undefined && h.state !== 'merged' && h.state !== 'failed' && h.state !== 'stopped') return false;
     if (h.state === 'done') return false;
     log.info('swarm: subagent %s finished again after being resumed; landing its new work', h.id);
-    await this.registry.update(h.id, (cur) =>
-      cur
-        ? { ...cur, state: 'done', reason: '', landing: newLanding('merge', 'tool', this.clock(), Math.round(rec.doneAt ?? 0)), merge: null, sub: { ...cur.sub!, doneAt: rec.doneAt, kept: [], empty: false, landScratch: false } }
-        : null
-    );
+    await this.registry.update(h.id, (cur) => {
+      if (!cur) return null;
+      // the first finish's merge stays as job 1 with its own Undo (a lead helper's jobs[]; the second finish never overwrites it)
+      const jobs = cur.merge ? [...(cur.jobs ?? []), { n: (cur.jobs?.length ?? 0) + 1, merge: cur.merge, start: cur.merge.tipBefore }] : cur.jobs;
+      return {
+        ...cur,
+        state: 'done',
+        reason: '',
+        landing: newLanding('merge', 'tool', this.clock(), Math.round(rec.doneAt ?? 0)),
+        merge: null,
+        ...(jobs ? { jobs } : {}),
+        sub: { ...cur.sub!, doneAt: rec.doneAt, kept: [], empty: false, landScratch: false },
+      };
+    });
     return true;
   }
 

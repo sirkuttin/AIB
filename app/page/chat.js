@@ -6851,7 +6851,8 @@
         if (keys.includes(key)) continue;
         const a = paneAct.get(key),
           c = conversations.find((x) => aliasKey(x) === key);
-        if (c && (chatWorking(c) || !a?.at || a.at < lastActiveOf(c) || now - a.at > IDLE_REREAD_MS)) keys.push(key);
+        // ...and while a row of it still shows running: a read made as the chat ended can hold the old state, and the finish must show
+        if (c && (chatWorking(c) || !a?.at || a.at < lastActiveOf(c) || now - a.at > IDLE_REREAD_MS || (a.rows || []).some(agentIsActive))) keys.push(key);
       }
       const open =selected ? aliasKey(selected) : '';
       for (const key of keys) {
@@ -7639,6 +7640,11 @@
     answeredLine,
     paintActivityTabBadge,
     renderProjectActivity,
+    helperRows, // tests: a main chat's helper rows with their own subagents nested under them
+    leadChatKeys,
+    leadKeysOf,
+    swarm, // tests: the helper list (`list`)
+    paneAct, // tests: each chat's own subagent rows read for Activity
     projectOrder: () => projAct.order.slice(), // tests: the Activity sections' chats, in join order
     setActCounts: (c) => (actCounts = c),
     headerYourTurn,

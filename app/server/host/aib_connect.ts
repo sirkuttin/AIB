@@ -247,6 +247,7 @@ export const connectMethods = {
       if (!resume && options.forkFrom) c.forkFrom = options.forkFrom;
       c.recovery = this.recovery as never;
       this.connections.set(c.id, c);
+      c.$swarmRunning = () => this.$swarmRunning(c.id); // its working AIB helpers count with its subagents (attention().helpers)
       // Its folder is a project from now on (the page, auto-reconnect, a keeper take-over and agent-started chats all come here).
       if (this.addedProjects) void this.addedProjects.addOpened(c.projectRoot || workspace);
       if (resume) this.announce(c, 'opening'); // claim before session/load so other clients can see it

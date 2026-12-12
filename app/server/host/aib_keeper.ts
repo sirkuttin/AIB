@@ -511,6 +511,7 @@ export const keeperMethods = {
     c.controlProof = proofFromNote(provider, note.control, [info.command, ...(info.args ?? [])]);
     c.recovery = this.recovery as never;
     this.connections.set(c.id, c);
+    c.$swarmRunning = () => this.$swarmRunning(c.id);
     const label = `${provider} ${c.sessionId ?? ''} in ${cwd}`.replace('  ', ' ');
     timer.mark('setup');
     try {

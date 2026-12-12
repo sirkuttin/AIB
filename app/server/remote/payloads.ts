@@ -17,8 +17,8 @@ import { ConversationState, type Marks } from '../state/conversations.ts';
 import { permissionDetail, type PhoneOption, phoneOptions } from './actions.ts';
 import { type PhoneProject, projectsFor } from './projects.ts';
 import { INBOX } from '../attention/inbox_rules.ts';
-import { hiddenChats, readHelpers } from '../swarm/registry.ts';
-import { STATES, type WorkState } from '../lifecycle/state.ts';
+import { hiddenChats, type Helper as SwarmHelper, readHelpers } from '../swarm/registry.ts';
+import { STATES, type WorkState, workViewOf } from '../lifecycle/state.ts';
 import type { Inbox } from '../attention/inbox.ts';
 import { clipEvent, type Ev, rowStarts, sessionOf } from '../acp/event_pages.ts';
 
@@ -381,6 +381,44 @@ export class TitleCache {
 /** The most subagents a chat answer lists: every one still running first, then the newest ended ones (`helpersMore` counts the rest). */
 export const HELPERS_MAX = 100;
 const ENDED = /^(idle|completed?|failed|error|cancell?ed|canceled|stopped|killed|interrupted|unknown)$/i;
+
+/** The state words of the agents' own subagents (what the phone's Subagents card reads), for an AIB helper's registry state. */
+const SWARM_STATE_WORDS: Record<string, string> = {
+  starting: 'running',
+  working: 'running',
+  waiting: 'requires_action',
+  done: 'completed',
+  merged: 'completed',
+  stopped: 'stopped',
+  failed: 'failed',
+};
+
+/**
+ * The AIB helpers of chat `parentLive` as rows of its Subagents card (owner rule 2026-12-11: to its main chat a helper is a subagent),
+ * from the swarm records, with the same lifecycle state Activity shows. A discarded helper is gone; the list is bounded by HELPERS_MAX.
+ */
+export function swarmHelperRows(records: Record<string, SwarmHelper>, parentLive: string): Helper[] {
+  const rows: Helper[] = [];
+  for (const h of Object.values(records)) {
+    if (h.kind === 'subagent' || h.parent?.live !== parentLive || !SWARM_STATE_WORDS[h.state]) continue;
+    const row: Helper = { id: h.id, title: str(h.title, 120), state: SWARM_STATE_WORDS[h.state] };
+    const goal = str(h.brief?.goal, 200);
+    if (goal) row.description = goal;
+    const model = str(h.chat?.model, 80);
+    if (model) row.model = model;
+    if (Number(h.createdAt) > 0) row.startedAt = Number(h.createdAt);
+    const ended = Number(h.endedAt || h.merge?.at || h.reports?.at(-1)?.at || 0);
+    if (ended > 0 && row.state !== 'running' && row.state !== 'requires_action') row.endedAt = ended;
+    const view = workViewOf(h, { chatOpen: !!h.chat?.live });
+    row.lifecycle = view.state;
+    if (view.reason) row.reason = str(view.reason, 200);
+    if (view.files > 0) row.files = view.files;
+    if (view.queued > 0) row.queued = view.queued;
+    row.where = 'helper';
+    rows.push(row);
+  }
+  return rows.sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0)).slice(0, HELPERS_MAX);
+}
 
 export function helpersOf(subagents: unknown, worktrees?: unknown): { helpers: Helper[]; more: number } {
   const wt = obj(worktrees);
@@ -808,6 +846,8 @@ export async function chatPayload(
     `${agent}${folder ? ' in ' + folder : ''}`;
   const root = str(state.projectRoot, 2000) || str(state.cwd, 2000);
   const helpersMade = helpersOf(state.subagents, state.subagentWorktrees);
+  // the chat's AIB helpers are subagents to it too (owner rule 2026-12-11): rows of the same card, from the swarm records
+  if (ctx.stateDir) helpersMade.helpers = [...helpersMade.helpers, ...swarmHelperRows(readHelpers(ctx.stateDir), id)];
   return {
     id,
     title,

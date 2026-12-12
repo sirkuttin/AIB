@@ -1081,10 +1081,10 @@ export class Aib {
 
   /**
    * Why a chat is stale: the AIB tools or prompt it was served differ from what this AIB would serve it now (artifacts/served.ts).
-   * Empty: fresh, or not known (a helper, a chat without a keeper, a chat that has not asked for its tools yet).
+   * Empty: fresh, or not known (a chat without a keeper, a chat that has not asked for its tools yet). A helper chat is judged like a main
+   * chat (owner rule 2026-12-11), with the tools it is served (`nested`).
    */
   staleWhy(c: Connection): string[] {
-    if (this.served && !c.closed && c.keeper && c.swarm?.role === 'helper') return c.controlUnproven && c.adopted ? ['control'] : []; // a helper chat: only this reason
     if (!this.served || c.closed || !c.keeper) return [];
     if (!this.options.noArtifactTool && !this.$closed) this.artifactMcpHttp(); // its entries count as AIB's own only once this AIB serves them
     const own = (c.mcpServers ?? []).some(isOwnArtifactEntry);
@@ -1193,6 +1193,26 @@ export class Aib {
     void this.$afterAdopting().then(run, run);
     this.#staleTimer = setInterval(run, everyMs);
     Deno.unrefTimer(this.#staleTimer as unknown as number);
+  }
+
+  #swarmSeen: { items: unknown; by: Map<string, number> } | null = null;
+  /**
+   * How many AIB helpers (chats another chat started) work for this chat now: counted with its own subagents in `attention().helpers`,
+   * so its status chip, the inbox and the phone read "Working · 2 subagents" for either kind (owner rule 2026-12-11: a helper is a
+   * subagent to its main chat). Read from the swarm records (the file's own read cache: one pass per change).
+   */
+  $swarmRunning(id: string): number {
+    if (!this.hasStateDir) return 0;
+    const items = readHelpers(this.stateDir);
+    if (this.#swarmSeen?.items !== items) {
+      const by = new Map<string, number>();
+      for (const h of Object.values(items)) {
+        if (h.kind === 'subagent' || !h.parent?.live || (h.state !== 'working' && h.state !== 'waiting')) continue;
+        by.set(h.parent.live, (by.get(h.parent.live) ?? 0) + 1);
+      }
+      this.#swarmSeen = { items, by };
+    }
+    return this.#swarmSeen.by.get(id) ?? 0;
   }
 
   /**

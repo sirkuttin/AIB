@@ -25,7 +25,7 @@ type Json = Record<string, unknown>;
 const NOW = Date.now() / 1000;
 const SEC = (key: string) => `#projectActivity > .sp-grp[data-key=${JSON.stringify(key)}]`;
 
-const lead = (id: string, chatId: string, chatKey: string, parentId: string, parentKey: string, project: string): Json => ({
+const lead = (id: string, chatId: string, chatKey: string, parentId: string, parentKey: string, project: string, listed = true): Json => ({
   id,
   title: 'Design lead',
   project,
@@ -44,9 +44,7 @@ const lead = (id: string, chatId: string, chatKey: string, parentId: string, par
   reports: [],
   merge: null,
   notes: [],
-  listed: true,
-  byUser: true,
-  listedAt: NOW - 300,
+  ...(listed ? { listed: true, byUser: true, listedAt: NOW - 300 } : {}), // an unlisted helper is hidden from the chat lists, a lead is listed
 });
 
 const agentCall = (i: number) => ({
@@ -79,8 +77,10 @@ const READ = (main: string, lead: string) => `(() => {
   return out;
 })()`;
 
+// Owner rule 2026-12-11: a helper chat starts its own subagents like a main chat, listed or not: both kinds show the same.
+for (const listed of [true, false]) {
 Deno.test({
-  name: 'lead_subagents_activity_e2e: a listed lead\'s 2 subagents show under its row in Activity (main view and lead open), then finished; the phone lists them',
+  name: `lead_subagents_activity_e2e: ${listed ? "a listed lead's" : "an UNLISTED helper's"} 2 subagents show under its row in Activity (main view and its chat open), then finished; the phone lists them`,
   ignore: !browserPath,
   sanitizeResources: false,
   sanitizeOps: false,
@@ -89,6 +89,16 @@ Deno.test({
     try {
       const page = lab.page;
       const registry = new Registry(lab.fx.state);
+      // a second Lab in one browser run sometimes misses the first click on a sidebar row: click again (the same real click)
+      const selectChat = async (c: { key: string }) => {
+        for (let i = 0; ; i++) {
+          try {
+            return await lab.select(c);
+          } catch (error) {
+            if (i >= 2) throw error;
+          }
+        }
+      };
       const main = await lab.chat();
       await main.start();
       main.say('MAINEND');
@@ -96,10 +106,10 @@ Deno.test({
       await lc.start();
       lc.say('LEADEND');
       const id = 'h_lead0001';
-      await registry.update(id, () => lead(id, lc.id, lc.key, main.id, main.key, lab.fx.workspace) as never);
+      await registry.update(id, () => lead(id, lc.id, lc.key, main.id, main.key, lab.fx.workspace, listed) as never);
       // the lead starts two native subagents (the Agent tool), the way a main chat does
       lc.step(agentCall(1), subStarts('child-1', 'Alpha job'), agentCall(2), subStarts('child-2', 'Beta job'));
-      await lab.select(main);
+      await selectChat(main);
       const read = (): Promise<Rows> => page.eval<Rows>(READ(main.key, lc.key));
       const wait = async (what: string, ok: (r: Rows) => boolean): Promise<Rows> => {
         let r: Rows | null = null;
@@ -118,7 +128,13 @@ Deno.test({
       const first = await wait('both subagents under the lead, working', both(true));
       assert(!first.leadSection, 'the lead is a row, never a section of its own');
       // (a) the lead's own chat open: the same rows, nothing added or resized
-      await lab.select(lc);
+      if (listed) await lab.select(lc);
+      else { // an unlisted helper has no sidebar row: its chat opens from its main chat's Activity row or a direct link
+        const find = `StudioChat.state.conversations.find((c) => c.key === ${JSON.stringify(lc.key)} || (c.live && c.live.id === ${JSON.stringify(lc.id)}))`;
+        await page.waitFor(`!!${find}`, 20000, "helper chat listed in the page");
+        await page.eval(`StudioChat.openConversation(${find})`);
+        await page.waitFor(`!!document.querySelector("#messages > *")`, 20000, "helper chat open");
+      }
       const open = await wait('the same with the lead open', both(true));
       assertEquals(open.width, first.width, 'the right panel keeps its width when the open chat changes');
       assertEquals(open.kids.map((k) => k.key), first.kids.map((k) => k.key), 'same rows, same order');
@@ -133,7 +149,7 @@ Deno.test({
       lc.step(subEnds('child-1', 'Alpha job'), subEnds('child-2', 'Beta job'));
       lc.end();
       await registry.patch(id, { state: 'done', endedAt: NOW } as never);
-      await lab.select(main);
+      await selectChat(main);
       const done = await wait('finished rows still under the lead', (r) => r.section && r.kids.length + (r.leadAt >= 0 ? 1 : 0) >= 1 && r.kids.every((k) => !k.working));
       assert(!done.leadSection, 'no section for the lead after it finished');
       const after = helpersOf(((await lab.web.state(lc.id)) as Json).subagents);
@@ -147,3 +163,4 @@ Deno.test({
     }
   },
 });
+}
