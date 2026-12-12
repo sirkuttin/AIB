@@ -6100,7 +6100,7 @@
     if (!a) {
       a = { kids: new Map(), rows: [], commands: [], at: 0, cmdAt: 0, histAt: 0 };
       paneAct.set(key, a);
-      const cap = Math.max(8, projAct.order.length + projAct.idle.length + 2);
+      const cap = Math.max(8, projAct.order.length + projAct.idle.length + leadChatKeys().size + 2);
       while (paneAct.size > cap) paneAct.delete(paneAct.keys().next().value);
     }
     return a;
@@ -6501,7 +6501,42 @@
     for (const h of swarm.list) {
       if (h.kind === 'subagent') continue;
       const p = helperParent(h);
-      if (p && aliasKey(p) === key) out.push(helperRow(h));
+      if (!p || aliasKey(p) !== key) continue;
+      const row = helperRow(h);
+      out.push(row);
+      /* A lead (a helper chat the owner listed) is a chat that starts its own subagents: they are read like any chat's and nest one
+         level under the lead's row, in every view (the lead open or not), so focus never moves them. */
+      const lead = h.listed === true ? helperChat(h) : null,
+        own = lead ? paneAct.get(aliasKey(lead))?.rows || [] : [];
+      if (!own.length) continue;
+      row.agentId = 'lead:' + h.id;
+      const ids = new Set(own.map((r) => String(r.agentId || '')).filter(Boolean));
+      for (const r of own) {
+        const under = r.parentAgentId && ids.has(String(r.parentAgentId));
+        out.push({ ...r, ownerKey: aliasKey(lead), parentAgentId: under ? r.parentAgentId : row.agentId });
+      }
+    }
+    return out;
+  }
+  /* The listed leads of the panel's project (their chats' keys): read for their own subagents (loadPaneActivity), never sections. */
+  function leadChatKeys() {
+    const p = panelProject(),
+      out = new Set();
+    if (!p.key) return out;
+    for (const h of swarm.list) {
+      if (h.kind === 'subagent' || h.listed !== true || ['discarded', 'failed'].includes(h.state)) continue;
+      const c = helperChat(h),
+        parent = helperParent(h);
+      if (c && projectOfChat(parent || c) === p.key) out.add(aliasKey(c));
+    }
+    return out;
+  }
+  function leadKeysOf(key) {
+    const out = new Set();
+    for (const h of swarm.list) {
+      const parent = h.kind !== 'subagent' && h.listed === true ? helperParent(h) : null,
+        c = parent && aliasKey(parent) === key ? helperChat(h) : null;
+      if (c) out.add(aliasKey(c));
     }
     return out;
   }
@@ -6594,17 +6629,17 @@
         rows: a.rows,
         now: nowS,
         convKey: key,
-        selectedKey: key === subOwner ? subSelection?.key : undefined,
+        selectedKey: key === subOwner || leadKeysOf(key).has(subOwner) ? subSelection?.key : undefined,
         chatModel: '',
         empty: '',
         onModel: (m) => {
           counts = { working: m.working.length, failed: m.failed, subagents: m.top.length + m.done.length };
         },
         // A row opens its history in this panel, at its width, for any chat of the project; it never opens that chat.
-        onOpen: (agent) => toggleSubagent(agent, key),
-        onAsk: (agent, act) => (act === 'open' ? toggleSubagent(agent, key) : answerHelperAsk(agent, act)),
+        onOpen: (agent) => toggleSubagent(agent, agent.ownerKey || key),
+        onAsk: (agent, act) => (act === 'open' ? toggleSubagent(agent, agent.ownerKey || key) : answerHelperAsk(agent, act)),
         onList: (agent) => setHelperListed(agent.helperId, true),
-        onWork: (agent, act) => workAct(agent, act, key),
+        onWork: (agent, act) => workAct(agent, act, agent.ownerKey || key),
         armed: () => workArmed,
         rerender: renderProjectActivity,
       });
@@ -6761,14 +6796,14 @@
           convKey: key,
           openDefault: true,
           idle: true,
-          selectedKey: key === subOwner ? subSelection?.key : undefined,
+          selectedKey: key === subOwner || leadKeysOf(key).has(subOwner) ? subSelection?.key : undefined,
           chatModel: '',
           empty: '',
           onModel: (m) => (working = m.working.length),
-          onOpen: (agent) => toggleSubagent(agent, key),
-          onAsk: (agent, act) => (act === 'open' ? toggleSubagent(agent, key) : answerHelperAsk(agent, act)),
+          onOpen: (agent) => toggleSubagent(agent, agent.ownerKey || key),
+          onAsk: (agent, act) => (act === 'open' ? toggleSubagent(agent, agent.ownerKey || key) : answerHelperAsk(agent, act)),
           onList: (agent) => setHelperListed(agent.helperId, true),
-          onWork: (agent, act) => workAct(agent, act, key),
+          onWork: (agent, act) => workAct(agent, act, agent.ownerKey || key),
           armed: () => workArmed,
           rerender: renderProjectActivity,
         });
@@ -6811,7 +6846,14 @@
       due.sort((x, y) => Number(idleOpen(projAct.pk, y)) - Number(idleOpen(projAct.pk, x)));
       keys.push(...due.slice(0, IDLE_READS));
       projAct.idleLeft = due.length > IDLE_READS;
-      const open = selected ? aliasKey(selected) : '';
+      // the listed leads' own subagents (nested under their rows): a working lead at the working pace, an idle one once and after activity
+      for (const key of leadChatKeys()) {
+        if (keys.includes(key)) continue;
+        const a = paneAct.get(key),
+          c = conversations.find((x) => aliasKey(x) === key);
+        if (c && (chatWorking(c) || !a?.at || a.at < lastActiveOf(c) || now - a.at > IDLE_REREAD_MS)) keys.push(key);
+      }
+      const open =selected ? aliasKey(selected) : '';
       for (const key of keys) {
         const c = conversations.find((x) => aliasKey(x) === key);
         if (!c) continue;
