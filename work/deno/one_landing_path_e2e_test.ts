@@ -25,6 +25,7 @@ import { readSubagents, type SubagentRecord } from '../../app/server/subagents/s
 import { chatReason, type ChatFacts, gate } from '../../app/server/worktrees/landing_gate.ts';
 import { deadlineDue, enqueueEntry, LAND_DEADLINE_S, retryDue, TargetLocks } from '../../app/server/worktrees/landing_queue.ts';
 import * as wt from '../../app/server/worktrees/worktrees.ts';
+import { resetWorkStatus } from '../../app/server/worktrees/subagent_work.ts';
 
 type Json = Record<string, unknown>;
 const T = { sanitizeResources: false, sanitizeOps: false };
@@ -328,6 +329,7 @@ Deno.test({
   ...T,
   name: '(e) the lead work was merged by hand: landed (by hand) within 2 minutes; the OPEN lead keeps its worktree and starts from main',
   async fn() {
+    resetWorkStatus(); // the status reads are bounded per process window (subagent_work.ts): earlier tests in this file must not use up this one's
     await using box = new Box();
     const main = await box.aib.connect('claude', box.project, null, {});
     await settle(main);
