@@ -30,7 +30,8 @@ import { type ChatFacts, type Flags, type Group, type GroupEntry, type Kind, typ
 import { INBOX } from './inbox_rules.ts';
 import type { Inbox, InboxService } from './inbox.ts';
 import type { Presence, Where } from './presence.ts';
-import { type Helper, helperOf, readHelpers } from '../swarm/registry.ts';
+import { type Helper, helperOf, readHelpers, Registry } from '../swarm/registry.ts';
+import { AuthAlerts, authFailureOf, baseAgent, hostOf, secondsOf, SIGNED_OUT_TEXT, whereOf } from './auth_alert.ts';
 import { type HelperNews, helperTitle } from '../swarm/service.ts';
 
 const log = getLogger('attention');
@@ -115,7 +116,16 @@ export interface WatcherOptions {
   onList?: (listing: unknown) => void;
   /** The folder kinds (worktree / scratch, a worktree's main checkout); tests pass their own. */
   kinds?: (path: string) => { worktree: boolean; scratch: boolean; worktreeOf?: string };
+  /**
+   * A sign-in check of an agent on a host (agent: 'claude', host: 'windows' or 'wsl:<distro>'): true when it passes (signed in), false
+   * when signed out, null when it cannot tell. Asked about each standing sign-in alert once a minute; a pass clears the alert.
+   */
+  authCheck?: (agent: string, host: string) => Promise<boolean | null>;
 }
+
+/** A sign-in alert nobody fails under for this long is gone (the chats were closed or handled): the next outage is news again. */
+export const AUTH_ALERT_IDLE_SECONDS = 600;
+const AUTH_CHECK_SECONDS = 60;
 
 /** The page's chat key: provider:sessionId (chat.js aliasKey), the connection id until the chat has a session. */
 export function chatKey(c: Json): string {
@@ -138,6 +148,11 @@ export class AttentionWatcher {
   #helpers: Record<string, Helper> = {};
   /** News the swarm service announced (a helper that never started): decided at the next look, with that look's rules and flags. */
   #announced: HelperNews[] = [];
+  /** The agents that are signed out, one alert per agent + host (auth_alert.ts). */
+  readonly #auth = new AuthAlerts();
+  /** When a chat's sign-in card was first seen (seconds), by chat id: the card has no time of its own. */
+  readonly #cardSince = new Map<string, number>();
+  readonly #authChecked = new Map<string, number>();
   readonly clock: () => number;
 
   constructor(readonly sources: WatchSources, readonly options: WatcherOptions) {
@@ -196,6 +211,85 @@ export class AttentionWatcher {
    */
   announce(news: HelperNews): void {
     if (this.#announced.length < 100) this.#announced.push(news);
+  }
+
+  /**
+   * After the chats of one look: helpers that never started because the agent was signed out join the alert (they have no chat to
+   * see); an alert clears when a chat of that agent + host ended a turn after it, or its sign-in check passes; an alert nobody fails
+   * under any more goes; and the helpers a signed-out agent stopped are "stopped" with the alert's words, never "failed".
+   */
+  async #authAfter(
+    connections: Json[],
+    news: (Fire & { fk: string; flags: Flags })[],
+    stops: { id: string; reason: string }[],
+    nowSeconds: number,
+    prefs: unknown,
+  ): Promise<void> {
+    const marks = this.sources.conversations.public().entries as Record<string, unknown>;
+    for (const h of Object.values(this.#helpers)) {
+      if (h.kind === 'subagent' || h.state !== 'failed' || !SIGNED_OUT_TEXT.test(h.reason || '')) continue;
+      const agent = baseAgent(h.chat?.provider);
+      if (!agent) continue;
+      const where = whereOf(agent, h.worktree?.path || h.project);
+      const parent = connections.find((c) =>
+        !c.closed && (str(c.id, 100) === h.parent.live || (!!h.parent.lasting && `${str(c.provider, 60)}:${str(c.sessionId, 300)}` === h.parent.lasting))
+      );
+      const at = h.endedAt || 0;
+      const up = this.#auth.get(where.key);
+      const flags = parent ? RULES.flags(this.facts(parent, marks), prefs) : null;
+      const fresh = at >= Math.floor(this.fired.since) - 1 && nowSeconds - at <= TURN_FRESH_SECONDS;
+      if (!up && !(parent && flags && fresh && RULES.notifies('needs', flags))) continue;
+      const met = this.#auth.see(where, at, { id: str(parent?.id, 100), key: parent ? chatKey(parent) : '' }, nowSeconds);
+      if (!met) continue;
+      if (met.fresh && parent && flags) {
+        const fk = `authout|${where.key}|${Math.floor(at)}`;
+        if (!this.fired.has(fk)) {
+          news.push({
+            key: chatKey(parent),
+            chat: str(parent.id, 100),
+            kind: 'needs',
+            title: met.alert.text.slice(0, 170),
+            reason: 'signin',
+            fk,
+            flags,
+            project: this.projectName(parent, prefs),
+            what: met.alert.text,
+          });
+        }
+      }
+      stops.push({ id: h.id, reason: met.alert.text });
+    }
+    // it works again: a chat of that agent + host ended a turn after the alert, with no failure and no sign-in card
+    for (const alert of this.#auth.all()) {
+      const works = connections.some((c) => {
+        if (c.closed || baseAgent(c.provider) !== alert.agent || hostOf(str(c.cwd, 1024) || str(c.projectRoot, 1024)).host !== alert.host) return false;
+        const a = obj(c.attention);
+        return !c.auth && !secondsOf(a.failedAt) && secondsOf(a.turnEndedAt) > alert.since && ['', 'natural'].includes(str(a.endedHow, 20));
+      });
+      if (works) {
+        this.#auth.clear(alert.key, nowSeconds);
+        continue;
+      }
+      const check = this.options.authCheck;
+      const last = this.#authChecked.get(alert.key) ?? 0;
+      if (check && nowSeconds - last >= AUTH_CHECK_SECONDS) {
+        this.#authChecked.set(alert.key, nowSeconds);
+        const signedIn = await check(alert.agent, alert.host).catch(() => null);
+        if (signedIn === true) this.#auth.clear(alert.key, nowSeconds);
+      }
+    }
+    this.#auth.expire(nowSeconds, AUTH_ALERT_IDLE_SECONDS);
+    if (!stops.length || !this.options.stateDir) return;
+    const registry = new Registry(this.options.stateDir);
+    for (const { id, reason } of stops) {
+      const h = this.#helpers[id];
+      if (!h || (h.state === 'stopped' && h.reason === reason)) continue;
+      // only a helper that failed, or whose turn failed: a working or finished one keeps its own state
+      if (h.state !== 'failed' && !(h.state === 'stopped' && h.reason === 'its turn failed')) continue;
+      await registry.update(id, (cur) => (cur && (cur.state === 'failed' || (cur.state === 'stopped' && cur.reason === 'its turn failed')) ? { ...cur, state: 'stopped', reason } : cur)).catch((error) =>
+        log.info('attention: could not stop helper %s for a sign-in alert (%s)', id, error instanceof Error ? error.message : error)
+      );
+    }
   }
 
   #kindOf(path: string) {
@@ -322,6 +416,7 @@ export class AttentionWatcher {
     const seen = new Set<string>();
     const done = new Set<string>(); // turn keys seen done in this look
     const blocked: BlockedChat[] = [];
+    const stops: { id: string; reason: string }[] = []; // helpers a signed-out agent stopped (auth_alert.ts)
     // A chat stayed done (or asking) since when: announced once that lasted SETTLE_MS (checked again next time).
     const settled = (fk: string) => {
       done.add(fk);
@@ -374,6 +469,28 @@ export class AttentionWatcher {
           : 'approval';
         blocked.push({ key, chat: id, title: title(), reason });
       }
+      // A signed-out agent: ONE alert per agent + host, not a "failed" or sign-in line per chat (auth_alert.ts)
+      const signedOut = authFailureOf(c);
+      if (signedOut && !markObj.archivedAt && !markObj.deletedAt) {
+        const at = signedOut.card ? (this.#cardSince.get(id) ?? (this.#cardSince.set(id, nowSeconds), nowSeconds)) : signedOut.at;
+        const fresh = at >= Math.floor(this.fired.since) - 1 && nowSeconds - at <= TURN_FRESH_SECONDS;
+        const up = this.#auth.get(signedOut.key);
+        if (up || (fresh && RULES.notifies('needs', flags))) {
+          const met = this.#auth.see(signedOut, at, { id, key }, nowSeconds);
+          if (met) {
+            if (met.fresh) {
+              const fk = `authout|${signedOut.key}|${Math.floor(at)}`;
+              if (this.fired.has(fk)) { /* announced before a restart */ }
+              else news.push({ key, chat: id, kind: 'needs', title: met.alert.text.slice(0, 170), reason: 'signin', fk, flags, project, what: met.alert.text });
+            }
+            // this chat adds nothing of its own: its failed turn / its sign-in card is part of the alert
+            if (!signedOut.card) quiet.push(`failed|${key}|${str(attention.failedAt, 40)}`);
+            const helper = helperOf(this.#helpers, { live: id, lasting: str(c.provider, 60) && str(c.sessionId, 300) ? `${str(c.provider, 60)}:${str(c.sessionId, 300)}` : '', path: str(c.cwd, 1024) });
+            if (helper && helper.kind !== 'subagent') stops.push({ id: helper.id, reason: met.alert.text });
+            continue;
+          }
+        }
+      } else this.#cardSince.delete(id);
       if (state === 'needs_you') {
         const needs = Math.max(1, Number(attention.needs) || 1);
         const reason: Reason = c.auth ? 'signin' : Array.isArray(c.elicitations) && c.elicitations.length ? 'question' : 'approval';
@@ -442,6 +559,7 @@ export class AttentionWatcher {
       if (RULES.notifies('turn', flags)) news.push({ key, chat: id, kind: 'turn', title: title(), reason: 'finished', fk, flags, project });
       else quiet.push(fk);
     }
+    await this.#authAfter(connections, news, stops, nowSeconds, prefs);
     // one notification per stall (key stall|<chat>|<when it stopped>), through the Needs-you route, with the row's line 1
     for (const r of inbox?.rows ?? []) {
       if (r.kind !== 'stalled' || !r.stall) continue;
@@ -763,7 +881,7 @@ export interface AttentionContext extends WatchSources {
  * pushes to the paired phones while Phone access is on. Tests (AGENT_STUDIO_TEST=1) may name a file in AIB_TEST_ATTENTION_LOG that
  * gets one JSON line per notification or push sent, instead of reading the OS.
  */
-export function startAttention(ctx: AttentionContext, options: { pollMs?: number } = {}): AttentionWatcher {
+export function startAttention(ctx: AttentionContext, options: { pollMs?: number; authCheck?: WatcherOptions['authCheck'] } = {}): AttentionWatcher {
   const logFile = Deno.env.get('AGENT_STUDIO_TEST') === '1' ? Deno.env.get('AIB_TEST_ATTENTION_LOG') ?? '' : '';
   const notifier = new Notifier({
     desktop: () => (ctx.desktopNotify ? (req) => ctx.desktopNotify!.show(req) : null),
@@ -786,6 +904,7 @@ export function startAttention(ctx: AttentionContext, options: { pollMs?: number
     {
       stateDir: ctx.stateDir,
       pollMs: options.pollMs,
+      ...(options.authCheck ? { authCheck: options.authCheck } : {}),
       afterPoll: () => ctx.presence.sweep(),
       onList: (listing) => ctx.phone.titles.seeList?.(listing),
       // in order, without holding up the next look (a slow push service never delays a "needs you")

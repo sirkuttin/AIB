@@ -389,7 +389,17 @@ export async function main(argv: string[]): Promise<void> {
   void ctx.pcsync.start(); // sync between PCs (Settings > Sync): listens again when it was on
   // "Needs you" and "finished", decided here (not by the page), so desktop notifications and phone pushes come with the window
   // closed; the same in-process, with the keeper and with a split agent host (attention/watcher.ts).
-  const attention = startAttention(ctx);
+  const attention = startAttention(ctx, {
+    // A standing "signed out" alert clears when the agent's own sign-in check passes. Only the PC's own agents are asked: a WSL distro's
+    // check reads the credential files, which an expired login still leaves in place (it would clear the alert at once); there the alert
+    // clears when a chat of that agent ends a turn again (attention/auth_alert.ts).
+    authCheck: async (agent, where) => {
+      if (where !== 'windows') return null;
+      const [code, payload] = await ctx.host.signinCall('check', agent).catch(() => [500, null] as [number, unknown]);
+      const state = code === 200 && payload && typeof payload === 'object' ? (payload as { state?: unknown }).state : '';
+      return state === 'ready' ? true : state === 'signin' ? false : null;
+    },
+  });
   const swarm = swarmOf(ctx); // swarm phase 1: helper reports and lines that waited for a restart (swarm/service.ts)
   swarm.ctx.announce = (news) => attention.announce(news); // a helper that failed to start: notified like a failed chat
   ctx.keepAwake.apply(ctx.settings.keepAwake()); // the saved value (off by default); the request dies with this process
