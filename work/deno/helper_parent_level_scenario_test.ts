@@ -90,6 +90,11 @@ Deno.test({
     assertEquals(box.modeOf(chat), 'read-only');
     const plan = await box.subagentCalls(chat, 'codex');
     assertEquals(plan.got['Edit made.txt'], 'reject_once');
+    // The helper's finished report is delivered to the main chat as a turn of its own (it may still be open here). A mode picked
+    // during a turn is queued and takes effect when the turn ends (conn_turn.ts changeSetting), and the helper equals the main
+    // chat's level as it stands, so end that turn first: the raise below then applies at once.
+    if (main.busy) main.cancel();
+    await until(() => !main.busy, 'the main chat is idle', 20);
     await main.changeSetting('mode', null, 'bypassPermissions');
     await box.swarm.poll();
     assertEquals(box.modeOf(chat), 'agent-full-access', 'raised again');
