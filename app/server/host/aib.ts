@@ -30,7 +30,7 @@ import { checkModelServer, serverHealth, type ModelServer, type ServerCheck, typ
 import { withServerModels } from '../acp/breadth.ts';
 import { BetaSigner } from '../agents/beta_signin.ts';
 import { AgentOptionsCache } from '../state/agent_options.ts';
-import { ChatPicks, picksOf } from '../state/chat_picks.ts';
+import { ChatPicks, picksWithPending } from '../state/chat_picks.ts';
 import { UsageLimitsStore } from '../state/usage_limits.ts';
 import { LimitsFeed, REFRESH_SECONDS } from './usage_limits_feed.ts';
 import { AgentTitles } from './agent_titles.ts';
@@ -693,7 +693,7 @@ export class Aib {
   rememberPicks(c: Connection, onlyIfMissing = false): void {
     if (c.replaying || !c.ready || c.closed || !c.sessionId) return;
     try {
-      this.chatPicks.set(c.provider, c.sessionId, picksOf(c.settings), onlyIfMissing);
+      this.chatPicks.set(c.provider, c.sessionId, picksWithPending(c.settings, c.pendingChanges.values()), onlyIfMissing);
     } catch (error) {
       log.exception(error, 'Remembering the chat picks failed');
     }

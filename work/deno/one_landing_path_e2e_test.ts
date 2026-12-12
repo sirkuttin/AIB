@@ -225,6 +225,8 @@ Deno.test({
     await using box = new Box();
     const main = await box.aib.connect('claude', box.project, null, {});
     await settle(main);
+    // a chat that asks before it edits (the fake starts in "auto", which edits without asking: its whole turn would hold the gate, R9)
+    await main.changeSetting('mode', null, 'ask');
     const release = await holdTurn(box, main, 'long');
     // the stale marker of 2026-12-08: a background shell whose processes nothing can list, and a background subagent
     const now = main.$now();

@@ -345,7 +345,11 @@ export class MessageQueue {
       at: item.at,
       ...(item.error ? { error: item.error } : {}),
     }));
-    return [...later, ...lane, ...[...(this.inflight ? [this.inflight] : []), ...this.items].map((item) => ({ ...item, lease: null }))];
+    // the pause stays with the messages it holds back: every restart path (take-over, stale restart, reopen) brings it back, so a queue
+    // the owner stopped (or a failed turn paused) is not sent by an update (an older AIB ignores the extra field)
+    // ('restart' is what a load gives anyway, so it is not written: the file keeps the shape older hosts and the frozen answers know)
+    const hold = this.hold && this.hold !== 'restart' && HOLD_MESSAGES[this.hold] ? { hold: this.hold } : {};
+    return [...later, ...lane, ...[...(this.inflight ? [this.inflight] : []), ...this.items].map((item) => ({ ...item, ...hold, lease: null }))];
   }
 
   /**
@@ -357,6 +361,7 @@ export class MessageQueue {
     this.items = [];
     this.steer = [];
     this.scheduled = [];
+    let kept = ''; // the pause the saved messages were under
     const front: QueueItem[] = [];
     for (const raw of Array.isArray(saved) ? saved : []) {
       if (isDict(raw) && isStr(raw.id) && isStr(raw.text)) {
@@ -385,6 +390,7 @@ export class MessageQueue {
           continue;
         }
         if (typeof raw.late === 'number' && raw.late > 0) item.late = raw.late;
+        if (raw.lane !== 'steer' && isStr(raw.hold) && HOLD_MESSAGES[raw.hold] && !kept) kept = raw.hold;
         if (raw.lane !== 'steer') {
           this.items.push(item);
           continue;
@@ -409,7 +415,7 @@ export class MessageQueue {
     this.items = [...front, ...this.items].slice(0, MAX_ITEMS);
     this.steer = this.steer.slice(0, MAX_ITEMS);
     this.scheduled.sort((a, b) => a.at - b.at);
-    this.hold = this.items.length ? hold : '';
+    this.hold = this.items.length ? (kept || hold) : '';
   }
 }
 

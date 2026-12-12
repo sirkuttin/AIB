@@ -644,6 +644,7 @@ export const turnMethods = {
           queuedAt: now(),
         });
       }
+      this.onSettingsChanged?.(this); // saved now, not at the turn's end: an update right after keeps the choice
       return {
         queued: this.pendingChanges.has(key),
         pendingChanges: this.pendingList(),
@@ -659,6 +660,7 @@ export const turnMethods = {
     if (!isStr(key) || !this.pendingChanges.delete(key)) {
       throw new ValueError('That change is no longer queued');
     }
+    this.onSettingsChanged?.(this);
     return this.pendingList();
   },
 
@@ -687,6 +689,7 @@ export const turnMethods = {
     }
     if (this.pendingChanges.get(entry.key) === entry) {
       this.pendingChanges.delete(entry.key); // a newer choice made meanwhile stays queued
+      this.onSettingsChanged?.(this); // a refused change drops out of the saved picks
     }
     if (error) {
       this.changeSeq += 1;

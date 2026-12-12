@@ -38,6 +38,24 @@ export function picksOf(settings: unknown): Picks {
   return out;
 }
 
+/**
+ * What the chat is set to AND what it was told to change to: a model / mode / effort chosen while a turn runs waits in the chat's
+ * pending changes until the turn ends, so the saved picks take the pending value at once (an update right after keeps it).
+ */
+export function picksWithPending(settings: unknown, pending: Iterable<{ kind: string; configId: unknown; value: unknown }>): Picks {
+  const out = picksOf(settings);
+  const found = extract(settings);
+  for (const change of pending) {
+    if (typeof change.value !== 'string' || !change.value) continue;
+    for (const kind of KINDS) {
+      const o = found[kind];
+      if (!o) continue;
+      if (change.kind === 'mode' ? o.kind === 'mode' : o.kind === 'config' && o.configId === change.configId) out[kind] = change.value;
+    }
+  }
+  return out;
+}
+
 export class ChatPicks {
   readonly path: string | null;
   chats: Record<string, Entry> = {};

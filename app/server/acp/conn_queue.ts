@@ -12,6 +12,7 @@ import type { Connection } from './connection.ts';
 import { SCHEDULE_LATE_MS } from './conn_limits.ts';
 import { autoApproves, BG_SHELL_MAX_S, type ChatFacts, chatReason } from '../worktrees/landing_gate.ts';
 import { hasSubagentHooks, subagentControlOf } from '../agents/agent_table.ts';
+import { isClaudeFamily } from '../agents/claude_family.ts';
 
 
 export const queueMethods = {
@@ -76,7 +77,9 @@ export const queueMethods = {
       listedShellAges: closed ? [] : this.$listedShellAges(),
       // an agent whose subagents AIB cannot see, or whose control is unproven (I2: a take-over that could not prove it): its whole turn holds
       subagentsNone: subagentControlOf(this.provider) === 'none' || !!this.controlUnproven,
-      holdPath: hasSubagentHooks(this.provider),
+      // Claude's pre-tool hook never waits for a landing (host/landing_hold.ts is called by Codex, Qwen and Antigravity only):
+      // a Claude chat that edits without asking (bypass, accept-edits) holds the gate for its whole turn (design R9)
+      holdPath: hasSubagentHooks(this.provider) && !isClaudeFamily(this.provider),
       autoApprove: autoApproves(get(this.$modes(), 'currentModeId')),
     };
   },

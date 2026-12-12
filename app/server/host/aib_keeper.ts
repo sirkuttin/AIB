@@ -26,6 +26,7 @@ import { proofFromNote } from '../lifecycle/control.ts';
 import { hooksFromNote, isForwardEntry, chatIdOfChannel, providerOfCommand, testTakeOverDelay } from './aib_helpers.ts';
 import type { Aib } from './aib.ts';
 import { type Picks, type PickKind, picksOf } from '../state/chat_picks.ts';
+import { extract } from '../state/agent_options.ts';
 
 export const keeperMethods = {
   // ---- the keeper: chats that outlive this process -------------------------------------------------------------------------
@@ -561,6 +562,15 @@ export const keeperMethods = {
       if (savedPicks && !c.busy && Object.keys(differing).length) {
         c.startPicks = differing;
         await c.applyStartPicks().catch((error) => log.warning('keeper: putting back the picks of %s failed: %s', label, errorText(error)));
+      } else if (savedPicks && c.busy && Object.keys(differing).length) {
+        // a pick chosen during the turn the update interrupted: queued again, applied when the turn ends (it was saved when it was chosen)
+        const found = extract(c.settings);
+        for (const [kind, value] of Object.entries(differing) as [PickKind, string][]) {
+          const o = found[kind];
+          if (!o) continue;
+          await c.changeSetting(o.kind, o.kind === 'config' ? o.configId : null, value)
+            .catch((error) => log.warning('keeper: queueing the %s pick of %s failed: %s', kind, label, errorText(error)));
+        }
       }
       this.rememberPicks(c, true);
       if (this.recovery) {
