@@ -1473,7 +1473,8 @@ export class SubagentWorktrees {
       }
       if (tool === 'SendMessage') {
         const to = target(input.to) || target(input.agent_id) || target(input.agentId);
-        const rec = to ? mine.find((r) => r.agentId === to && r.state === 'done') : undefined;
+        // a stopped one too (owner 2026-12-12): a message wakes it, and when it then ends naturally it lands like any natural finish
+        const rec = to ? mine.find((r) => r.agentId === to && (r.state === 'done' || (r.state === 'stopped' && !r.userHook))) : undefined;
         if (rec) await this.#patch(rec.id, { state: rec.userHook ? 'user-hook' : 'running', continuedAt: now() });
       } else if (tool === 'TaskStop' || tool === 'KillShell') {
         const id = target(input.task_id) || target(input.shell_id) || target(input.agent_id);

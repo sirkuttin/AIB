@@ -488,8 +488,14 @@ export function aibRoutes(): Map<string, AibHandler> {
     // A helper whose chat waits on you: its open requests, so the main chat and Activity can answer them (never the helper's events).
     const waits = new Map<string, { permissions: unknown[]; elicitations: unknown[] }>();
     const waiting = all.filter((h) => h.kind !== 'subagent' && h.chat.live && ['working', 'waiting', 'done'].includes(h.state));
+    // what each open helper chat does now (its attention): a record that says "working" while its chat is idle is not running (lifecycle/state.ts)
+    const attention = new Map<string, Json>();
+    const listing = all.some((h) => h.kind !== 'subagent' && h.chat.live) ? obj(await ctx.host.liveList().catch(() => null)) : {};
+    for (const raw of Array.isArray(listing.connections) ? listing.connections : []) {
+      const c = obj(raw);
+      if (!c.closed && typeof c.id === 'string') attention.set(c.id, obj(c.attention));
+    }
     if (waiting.length) {
-      const listing = obj(await ctx.host.liveList().catch(() => null));
       const cursors = new Map<string, number>();
       for (const raw of Array.isArray(listing.connections) ? listing.connections : []) {
         const c = obj(raw);
@@ -506,7 +512,7 @@ export function aibRoutes(): Map<string, AibHandler> {
     }
     const told = readHandoffs(ctx.stateDir);
     const helpers = all.map((h) => ({
-      work: workViewOf(h, { chatOpen: !!h.chat.live, files: told[h.id]?.files }), // the lifecycle state (lifecycle/state.ts): Activity labels the row from it
+      work: workViewOf(h, { chatOpen: !!h.chat.live, files: told[h.id]?.files, ...(attention.has(h.chat.live) ? { chat: attention.get(h.chat.live) as never } : {}) }), // the lifecycle state (lifecycle/state.ts): Activity labels the row from it
       id: h.id,
       kind: h.kind ?? 'helper', // 'subagent': a landing entry of a Claude subagent, not a helper chat (Activity lists helper chats only)
       hidden: hiddenFromLists(h), // left out of the chat lists (registry.ts hiddenFromLists: the one predicate)

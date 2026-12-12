@@ -471,6 +471,7 @@
               files: Math.max(0, Number(info.files) || 0),
               queued: Math.max(0, Number(info.queued) || 0),
               work: str(info.work),
+              since: Math.max(0, Number(info.since) || 0),
             }
           : {}),
       };
@@ -520,7 +521,9 @@
     const items = rows.map((a) => {
       const c = classify(a),
         n = names(a);
-      const start = Number(a.created) || 0;
+      /* the server's state (stateOf) says when it began: a working turn's start, not the row's creation ("running 14h" on an idle chat) */
+      const began = c.group === 'working' && a.worktree && typeof a.worktree === 'object' ? Number(a.worktree.since) || 0 : 0;
+      const start = began || Number(a.created) || 0;
       const end = a.live ? Number(a.since) || Number(a.created) || 0 : Number(a.modified) || 0;
       const ago = end ? span(now - end) : '';
       const ran = start && end >= start ? span(end - start) : '';

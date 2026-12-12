@@ -192,3 +192,15 @@ test('a listed helper working again shows under its own name with no "Add to cha
   assert.equal(listedRows[0].canList, false, 'listed: no "Add to chat list"');
   assert.equal(m(false).working[0].canList, true, 'not listed: the button is offered');
 });
+
+test('a lead that works shows "running" from the turn the server says began, not from its creation; an idle one is not running', () => {
+  const lead = { key: 'lead', live: true, state: 'working', name: 'Lead job', created: NOW - 14 * 3600 - 2400 };
+  const working = { ...lead, worktree: { where: '', landing: '', state: 'working', reason: '', files: 0, queued: 0, work: 'h1', since: NOW - 90 } };
+  const m = U.model([working], NOW);
+  assert.equal(m.working[0].when, 'running 1m');
+  assert.equal(U.model([lead], NOW).working[0].when, 'running 14h 40m', 'with no state from the server the old fallback stays');
+  const idle = { ...lead, state: 'completed', since: NOW - 1500, worktree: { where: '', landing: '', state: 'landed-idle', reason: '', files: 0, queued: 0, work: 'h1', since: NOW - 1500 } };
+  const i = U.model([idle], NOW);
+  assert.equal(i.working.length, 0, 'an idle lead is not in the working group');
+  assert.match(i.finished[0].when, /^25m ago$/);
+});

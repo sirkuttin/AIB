@@ -6357,7 +6357,9 @@
       busy = !!c && chatWorking(c),
       /* the chat needs you (an open approval or question), or the server says the helper ended on a question and nothing runs since */
       needs = c?.live?.attention?.state === 'needs_you' || (h.state === 'waiting' && !busy),
-      running = ['starting', 'working', 'waiting'].includes(h.state) || (busy && ['done', 'stopped'].includes(h.state));
+      /* the server's lifecycle state (stateOf) wins over the record's word: "working" with an open chat that is idle is not running */
+      idleByState = h.state === 'working' && !busy && !!h.work && !!h.work.state && h.work.state !== 'working',
+      running = (['starting', 'working', 'waiting'].includes(h.state) && !idleByState) || (busy && ['done', 'stopped'].includes(h.state));
     const state = h.state === 'failed' ? 'failed' : needs ? 'waiting' : running ? 'working' : h.state === 'stopped' ? 'stopped' : 'completed';
     const saved = c && !/^live:/.test(c.key || '') ? c.key : h.chatKey;
     return {
@@ -6376,14 +6378,14 @@
       live: true,
       state,
       created: Number(h.createdAt) || 0,
-      since: state === 'working' || state === 'waiting' ? 0 : Number(h.endedAt) || Number(h.createdAt) || 0,
+      since: state === 'working' || state === 'waiting' ? 0 : Number(h.work && h.work.since) || Number(h.endedAt) || Number(h.createdAt) || 0,
       tokens: 0,
       activity: state === 'waiting' ? 'Waiting on you' : '',
       launchedOnly: !saved,
       ask: state === 'waiting' ? helperAskOf(h) : null,
       /* the server's lifecycle state of this helper (lifecycle/state.ts): the row is labelled from it */
       ...(h.work && h.work.state
-        ? { worktree: { where: '', landing: '', state: h.work.state, reason: h.work.reason || '', files: Number(h.work.files) || 0, queued: Number(h.work.queued) || 0, work: h.work.work || h.id } }
+        ? { worktree: { where: '', landing: '', state: h.work.state, reason: h.work.reason || '', files: Number(h.work.files) || 0, queued: Number(h.work.queued) || 0, work: h.work.work || h.id, since: Number(h.work.since) || 0 } }
         : {}),
     };
   }
@@ -6551,7 +6553,7 @@
       const r = await get('/api/live/swarm', {});
       const next = Array.isArray(r?.helpers) ? r.helpers : [];
       // the left list leaves helper chats out and an approval card reads the helper's requests: draw again when either changed
-      const sig = JSON.stringify(next.map((h) => [h.id, h.hidden, h.listed, h.createdAt, h.parentKey, h.chatKey, h.chat, h.title, h.label, h.waits ? h.waits.permissions.map((p) => p.key) : 0, h.work && [h.work.state, h.work.reason, h.work.files, h.work.queued]]));
+      const sig = JSON.stringify(next.map((h) => [h.id, h.hidden, h.listed, h.createdAt, h.parentKey, h.chatKey, h.chat, h.title, h.label, h.waits ? h.waits.permissions.map((p) => p.key) : 0, h.work && [h.work.state, h.work.reason, h.work.files, h.work.queued, h.work.since]]));
       swarm.list = next;
       if (sig !== swarm.sig) {
         swarm.sig = sig;

@@ -731,7 +731,7 @@ Deno.test({
     await box.swarm.poll();
     await box.swarm.poll();
     assertEquals(woke.length, 1, JSON.stringify(woke));
-    assert(woke[0].text.includes('did not land within 5 minutes') && woke[0].text.includes('the agent is editing a file'), woke[0].text);
+    assert(woke[0].text.includes('still waiting to land after 5 minutes') && woke[0].text.includes('the agent is editing a file'), woke[0].text);
     await release().catch(() => {});
     await settle(main);
     box.swarm.clock = () => at + (LANDING_REMIND_S + LANDING_BUSY_WAKE_S + 70) * 1000; // a not-landed entry is tried again a minute after its last try

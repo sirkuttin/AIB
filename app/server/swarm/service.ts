@@ -127,6 +127,8 @@ export const LANDING_BUSY_WAKE_S = 120;
 /** Builders that landed within this time are told to their parent in one line (owner 2026-11-25). */
 export const LANDED_DEBOUNCE_MS = 10_000;
 /** Landing failures whose wake line already hands the work to the main agent (#wakeParent writes the ledger). */
+/** After an AIB start, a helper chat that is not open yet is expected back for this long (seconds): its queued messages wait for it. */
+const RESTART_GRACE_S = 180;
 const HANDED_KINDS = new Set(['conflict', 'protected', 'failed', 'nobranch', 'hook', 'notlanded']);
 /** An orphaned piece of work (its starting chat is not open) waits this long before it is handed to the project's main chat: the chat may come back (keeper, restart). */
 export const HANDOFF_ORPHAN_S = 600;
@@ -1448,16 +1450,25 @@ export class Swarm {
     const why = L.lastRefusal || (L.waitsFor === 'touched-dirty' ? 'it changes files you have uncommitted' : L.waitsFor) || 'its turn to land has not come';
     const nowS = this.clock() / 1000;
     await this.#patchLanding(h.id, { notLandedAt: nowS, tryAt: nowS });
+    // wording follows the state (lifecycle/state.ts): the user's uncommitted files are "not landed" (only a person can clear them); every
+    // other reason can pass, so the item is still waiting to land and AIB keeps trying
+    const passes = L.waitsFor !== 'touched-dirty';
     log.info('swarm: %s %s did not land within %d s (%s)', h.kind === 'subagent' ? 'subagent' : 'helper', h.id, LAND_DEADLINE_S, why);
-    await this.note(h.id, 'swarm-merge', `“${h.title}” did not land within ${LAND_DEADLINE_S / 60} minutes: ${lower(why)}. AIB keeps trying.`);
+    await this.note(
+      h.id,
+      'swarm-merge',
+      passes
+        ? `“${h.title}” is still waiting to land after ${LAND_DEADLINE_S / 60} minutes: ${lower(why)}. AIB keeps trying.`
+        : `“${h.title}” did not land within ${LAND_DEADLINE_S / 60} minutes: ${lower(why)}. AIB keeps trying.`,
+    );
     const fresh = this.registry.get(h.id) ?? h;
     await this.#tellOnce(
       fresh,
       parentId,
       'notlanded',
       `notlanded:${why}`,
-      `${label(fresh)[0].toUpperCase()}${label(fresh).slice(1)} did not land within ${LAND_DEADLINE_S / 60} minutes: ${lower(why)}. AIB keeps trying every minute while the ` +
-        `reason can pass. Land it now, merge it by hand, or discard it: call ${toolRef(parentId, 'unlanded_work')} with work "${h.id}" and action land, diff or discard (discard needs a reason).`,
+      `${label(fresh)[0].toUpperCase()}${label(fresh).slice(1)} ${passes ? 'is still waiting to land after' : 'did not land within'} ${LAND_DEADLINE_S / 60} minutes: ${lower(why)}. ` +
+        `AIB keeps trying every minute${passes ? '; it lands by itself when the reason passes' : ' while the reason can pass'}. Land it now, merge it by hand, or discard it: call ${toolRef(parentId, 'unlanded_work')} with work "${h.id}" and action land, diff or discard (discard needs a reason).`,
     );
     this.#recordHandoff(h.id, { id: parentId }, 'notlanded', 0, fresh); // work_list lists it (the ledger writes once)
   }
@@ -3088,6 +3099,14 @@ export class Swarm {
     }
   }
 
+  /** When this service started (seconds): a helper's chat that is not open in the first RESTART_GRACE_S is expected back (the take-over reopens it). */
+  readonly #bornAt = Date.now() / 1000;
+  /** A queued message whose helper chat is not open: kept while the chat is expected back after an AIB restart, dropped when it is truly gone. */
+  #chatExpectedBack(h: Helper): boolean {
+    if (h.state === 'discarded' || h.ended || h.kind === 'subagent') return false;
+    return this.clock() / 1000 - this.#bornAt < RESTART_GRACE_S;
+  }
+
   /** Stopped helpers whose chat was seen idle since the stop (a turn after that is a restart). */
   readonly #idleSeen = new Set<string>();
   /** The messages a helper's landing held (kept in its record, so a restart loses none): each goes the normal way once the landing is done. */
@@ -3104,12 +3123,24 @@ export class Swarm {
       try {
         await this.#deliverMessage(this.registry.get(h.id) ?? h, m.text);
       } catch (error) {
-        if (this.registry.get(h.id)?.landing || (error instanceof Refusal && error.code === 'busy')) { // landing again: the rest waits
+        // landing again, busy, or its chat is not open YET after an AIB restart (the take-over reopens it): the rest waits
+        const back = error instanceof Refusal && error.code === 'closed' && this.#chatExpectedBack(this.registry.get(h.id) ?? h);
+        if (this.registry.get(h.id)?.landing || (error instanceof Refusal && error.code === 'busy') || back) {
           await this.registry.update(h.id, (cur) => (cur ? { ...cur, waitingMessages: [...queued.slice(i), ...(cur.waitingMessages ?? [])] } : null));
           return;
         }
+        // truly gone (discarded, or its chat was closed): dropped, and the sender is told (never silently)
         const why = error instanceof Refusal ? error.message : String(error);
         await this.note(h.id, 'swarm-fail', `A message for “${h.title}” that waited for its landing could not be delivered: ${why}`);
+        const parent = h.parent.live;
+        if (parent) {
+          await this.#wakeParent(
+            h,
+            parent,
+            'message-dropped',
+            `Your message to ${label(h)} was not delivered: ${lower(why)}. Message (first words): “${m.text.slice(0, 80)}”.`,
+          ).catch((e) => log.exception(e, 'Telling the sender of a dropped message failed'));
+        }
       }
     }
   }
@@ -3158,7 +3189,8 @@ export class Swarm {
         await this.#landingStep(h, parentLive);
         h = this.registry.get(h.id) ?? h;
       }
-      if (h.waitingMessages?.length && !h.landing && !this.#working.has(h.id)) {
+      // not during the take-over at start: the helper chats are reopened then, and a message delivered before is refused as "closed"
+      if (h.waitingMessages?.length && !h.landing && !this.#working.has(h.id) && !listing.takingOver) {
         await this.#deliverQueued(h);
         h = this.registry.get(h.id) ?? h;
       }

@@ -84,8 +84,11 @@ export function stateOf(facts: Facts): WorkState {
 
 // ---- today's records -> facts (the adapter; S5 replaces it with the new store) ------------------------------------------
 
-/** A helper (or a subagent entry of the helper registry) as facts. `chatOpen`: its chat is live (only a chat item has one). */
-export function factsOfHelper(h: Helper, chatOpen = false): Facts {
+/** What its open chat does now (attention state): '' when the chat is not open or unknown. */
+export type ChatRun = '' | 'working' | 'idle' | 'needs_you';
+
+/** A helper (or a subagent entry of the helper registry) as facts. `chatOpen`: its chat is live (only a chat item has one). `chatRun`: what that chat does now. */
+export function factsOfHelper(h: Helper, chatOpen = false, chatRun: ChatRun = ''): Facts {
   const subagent = h.kind === 'subagent';
   const landing = !!h.landing;
   const merged = !!h.merge;
@@ -99,6 +102,9 @@ export function factsOfHelper(h: Helper, chatOpen = false): Facts {
     case 'waiting':
       run = h.state;
       work = 'none';
+      // the record says it works, but its open chat has been idle since (the end of its turn was never reported, or a restart cut it):
+      // the chat is the truth, so the row says what the chat does, never "running" for hours
+      if (chatRun === 'idle' && h.state === 'working' && !h.landing) run = 'idle';
       break;
     case 'done':
       run = subagent || h.ended || (!chatOpen && !h.listed) ? 'closed' : 'idle';
@@ -129,7 +135,10 @@ export function factsOfHelper(h: Helper, chatOpen = false): Facts {
   }
   if (landing) {
     const l = h.landing!;
-    if (l.notLandedAt || l.waitsFor === 'touched-dirty') work = 'not-landed'; // refused for good, or past its deadline: needs the main agent
+    // A refusal that cannot pass (the user's uncommitted files: only a person commits them) needs the main agent. A queued entry past its
+    // 5-minute deadline (`notLandedAt`) is still retried every minute because its reason can pass (the chat works, a background run,
+    // a held gate): it stays finished-unlanded ("Waiting to land") and becomes landed when it lands. Refusals for good clear the entry.
+    if (l.waitsFor === 'touched-dirty') work = 'not-landed';
     else if (l.stage === 'queued' && run !== 'stopped') work = work === 'none' || work === 'landed' ? work : 'unlanded'; // waiting its turn: finished-unlanded
     else work = 'landing';
   }
@@ -144,6 +153,8 @@ export interface WorkView {
   reason: string;
   files: number;
   queued: number;
+  /** When this state began (unix seconds; 0 when unknown): Activity says "running 3m" from it, never from the item's creation. */
+  since: number;
 }
 
 /** The words of a refusal reason (registry reasons), as the page shows them after "Not landed:". */
@@ -166,19 +177,28 @@ export function reasonWords(reason: string): string {
  * The state of one helper or subagent entry, with its reason and file count (S3: Activity, the phone and the chat list read this, never
  * the wording). `files`: what the caller knows (a handoff's count for work that ended unlanded); an entry's own landed count wins.
  */
-export function workViewOf(h: Helper, o: { chatOpen?: boolean; files?: number } = {}): WorkView {
-  const facts = factsOfHelper(h, o.chatOpen ?? false);
+export function workViewOf(h: Helper, o: { chatOpen?: boolean; files?: number; chat?: { state?: string; busySince?: string; turnEndedAt?: string } } = {}): WorkView {
+  const run: ChatRun = o.chat ? (o.chat.state === 'working' ? 'working' : o.chat.state === 'needs_you' ? 'needs_you' : o.chat.turnEndedAt ? 'idle' : '') : '';
+  const facts = factsOfHelper(h, o.chatOpen ?? false, run);
   const state = stateOf(facts);
   let reason = '';
   if (state === 'not-landed') {
-    reason = h.landing?.waitsFor === 'touched-dirty'
-      ? 'files it changed have uncommitted edits'
-      : h.landing?.notLandedAt
-      ? h.landing.lastRefusal || 'it waited too long'
-      : reasonWords(h.reason || '');
+    reason = h.landing?.waitsFor === 'touched-dirty' ? 'files it changed have uncommitted edits' : reasonWords(h.reason || '');
   } else if (state === 'finished-unlanded' || state === 'landing') reason = h.landing?.lastRefusal ?? '';
   else if (state === 'stopped') reason = h.landing?.lastRefusal || h.reason || '';
-  return { work: h.id, state, reason, files: h.sub?.files ?? o.files ?? 0, queued: facts.queuedMessages ?? 0 };
+  return { work: h.id, state, reason, files: h.sub?.files ?? o.files ?? 0, queued: facts.queuedMessages ?? 0, since: sinceOf(h, state, o.chat) };
+}
+
+const secondsOf = (iso: unknown): number => (typeof iso === 'string' ? (Date.parse(iso) || 0) / 1000 : 0);
+
+/** When the item entered its state: a working chat's turn start, an idle chat's turn end, else the record's own end or landing time. */
+function sinceOf(h: Helper, state: WorkState, chat?: { busySince?: string; turnEndedAt?: string }): number {
+  if (state === 'working') return secondsOf(chat?.busySince) || 0;
+  const landing = h.landing?.stage === 'queued' ? h.landing.queuedAt : 0;
+  if (state === 'finished-unlanded' || state === 'not-landed') return landing || h.endedAt || secondsOf(chat?.turnEndedAt) || 0;
+  if (state === 'landed-idle' || state === 'closed') return h.merge?.at || h.endedAt || secondsOf(chat?.turnEndedAt) || 0;
+  if (state === 'stopped') return h.endedAt || 0;
+  return 0;
 }
 
 /** A subagent runtime record (subagent-worktrees.json) as facts, or null when it is not a piece of work yet (spare, prepared). */

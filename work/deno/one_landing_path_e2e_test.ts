@@ -436,7 +436,7 @@ Deno.test({
     assertEquals(L?.stage, 'queued', 'AIB goes on trying');
     const wakes = lines.filter((l) => l.op !== 'prompt-context' && l.text.includes('Late one'));
     assertEquals(wakes.length, 1, JSON.stringify(lines));
-    assert(wakes[0].text.includes('did not land within 5 minutes') && wakes[0].text.includes(`work "${a.id}"`), wakes[0].text);
+    assert(wakes[0].text.includes('still waiting to land after 5 minutes') && wakes[0].text.includes(`work "${a.id}"`), wakes[0].text);
     const [, list] = await box.swarm.tool(main.id, 'unlanded_work', { action: 'list' });
     assertEquals(((list as Json).items as Json[]).map((i) => i.work), [a.id]);
     await polls(box, 3);
