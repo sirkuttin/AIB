@@ -68,8 +68,12 @@ interface WslQueue {
 const WSL_LATEST_WINS = new Set(['turnEnded', 'reconcileEnded', 'turnCancelled']);
 const WSL_QUEUE_MAX = 300;
 export const MAX_PER_CHAT = 8;
-/** pre-tool answers within this, well under the forwarder's 10 s deadline (P0b R2c). */
-export const PREPARE_BUDGET_MS = 8000;
+/**
+ * pre-tool waits for a worktree this long: under the forwarder's 25 s deadline (keeper/hookforward.go hookDeadline) and the hook's
+ * 30 s timeout (claude_config.ts HOOK_TIMEOUT_S), P0b R2c. On a big repo a build takes 5 s idle and more under load; the old 8 s
+ * refused the first Agent call of nearly every chat ("still preparing").
+ */
+export const PREPARE_BUDGET_MS = 22000;
 /** A spare or unused prepared worktree this old with no open chat is removed at start. */
 const STALE_S = 60;
 
@@ -355,6 +359,11 @@ export class SubagentWorktrees {
 
   /** The distros' side of WSL chats' subagents (AIB sets it; the helper's own service has none). */
   remote: RemoteSubagents | null = null;
+
+  /** How long prepareFor waits for a build before it refuses (tests shorten it). */
+  prepareBudgetMs = PREPARE_BUDGET_MS;
+  /** Tests only: every worktree build takes this much longer (a slow disk on a big repo). */
+  testBuildDelayMs = 0;
 
   all(): SubagentRecord[] {
     return Object.values(readSubagents(this.stateDir));
@@ -950,7 +959,7 @@ export class SubagentWorktrees {
       return await this.#prepare(chat, meta, () => timedOut);
     });
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const budget = new Promise<'slow'>((resolve) => (timer = setTimeout(() => resolve('slow'), PREPARE_BUDGET_MS)));
+    const budget = new Promise<'slow'>((resolve) => (timer = setTimeout(() => resolve('slow'), this.prepareBudgetMs)));
     const outcome = await Promise.race([work, budget]).finally(() => clearTimeout(timer));
     if (outcome === 'slow') {
       timedOut = true; // the build goes on and becomes the chat's spare
@@ -1281,6 +1290,7 @@ export class SubagentWorktrees {
     await this.#update(id, () => rec);
     try {
       Deno.mkdirSync(chat.subFolder || pathOf(this.root, wt.repoHash(chat.project)), { recursive: true });
+      if (this.testBuildDelayMs) await new Promise((r) => setTimeout(r, this.testBuildDelayMs));
       await wt.git(['worktree', 'add', '-q', '-b', place.branch, place.path, s.commit], chat.folder);
       // a running subagent's worktree is never removed by `git worktree remove` or prune (as Claude Code does with its own)
       await wt.git(['worktree', 'lock', '--reason', 'AIB subagent', place.path], chat.folder, { check: false });

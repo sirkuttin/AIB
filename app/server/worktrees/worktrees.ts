@@ -834,10 +834,29 @@ export async function hasUncommitted(project: string): Promise<boolean> {
   return !!pyStrip((await git(['status', '--porcelain', '-uall'], project)).stdout);
 }
 
+/** Copy the project's index to `target` (not while git is writing it: index.lock). False when it can't be copied; nothing is left then. */
+async function seedIndexFromProject(project: string, target: string): Promise<boolean> {
+  try {
+    const index = pathStr(pyStrip((await git(['rev-parse', '--path-format=absolute', '--git-path', 'index'], project)).stdout));
+    if (lexists(index + '.lock')) return false;
+    Deno.copyFileSync(index, target);
+    if (lexists(index + '.lock')) throw new Error('index being written'); // changed while it was copied
+    return true;
+  } catch {
+    try {
+      Deno.removeSync(target);
+    } catch { /* none */ }
+    return false;
+  }
+}
+
 /** The commit S: HEAD plus the working tree, built in a temporary index. The project's own index and files are not touched. */
 export async function snapshotCommit(project: string, scratch: string): Promise<string> {
   const env = { GIT_INDEX_FILE: pathOf(scratch, 'snapshot-index') };
-  await git(['read-tree', 'HEAD'], project, { env });
+  // Start from a copy of the project's own index when it can be read whole: its stat cache lets `add -A` hash only the files that
+  // changed (a fresh `read-tree HEAD` index has no stat data, so add -A hashed every file: 2.2 s of 3 s on this repo). `add -A` makes
+  // the tree the working tree's either way, so whatever the real index held beyond HEAD does not matter.
+  if (!(await seedIndexFromProject(project, env.GIT_INDEX_FILE))) await git(['read-tree', 'HEAD'], project, { env });
   await git(['add', '-A'], project, { env });
   // a fresh index re-reads every file: with core.autocrlf / `text` attributes over CRLF commits, that is a change to every file
   await unstageLineEndingOnly(project, 'HEAD', env);

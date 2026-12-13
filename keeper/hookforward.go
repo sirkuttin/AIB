@@ -61,7 +61,8 @@ import (
 )
 
 const (
-	hookDeadline = 10 * time.Second
+	// hookDeadline: under the 30 s `timeout` in the settings; AIB's worktree build (service.ts PREPARE_BUDGET_MS, 22 s) must fit in it.
+	hookDeadline = 25 * time.Second
 	// preShellDeadline: pre-shell sits in front of every shell call of a subagent and never blocks, so AIB gets only this long (the call
 	// goes through untagged after it) instead of hookDeadline's retry-until-restarted wait.
 	preShellDeadline = 2 * time.Second

@@ -39,8 +39,8 @@ const WIN = Deno.build.os === 'windows';
 export const BUILTIN_AGENTS = ['generalist', 'codebase_investigator', 'cli_help'];
 /** Their editing tools the hook moves; the shell can't be moved safely (absolute paths, cd), so it is always denied to subagents. */
 export const EDIT_TOOLS = ['write_file', 'replace'];
-/** How long the hook route waits for a worktree that is still being made (the forwarder gives up at 10 s; the fence then denies). */
-const READY_BUDGET_MS = 8000;
+/** How long the hook route waits for a worktree that is still being made (the forwarder gives up at 25 s and the hook at 30 s; the fence then denies). */
+const READY_BUDGET_MS = 22000;
 
 export const GEMINI_TEXTS = {
   fence:
@@ -219,7 +219,7 @@ export function mergedSettings(user: Record<string, unknown>, command: string, e
   const out = structuredClone(user);
   const hooks = isDict(out.hooks) ? out.hooks as Record<string, unknown> : {};
   const before = Array.isArray(hooks.BeforeTool) ? hooks.BeforeTool : [];
-  const entry = { matcher: (shellGuard ? [...EDIT_TOOLS, 'run_shell_command'] : EDIT_TOOLS).join('|'), hooks: [{ type: 'command', command, timeout: 15000, env }] };
+  const entry = { matcher: (shellGuard ? [...EDIT_TOOLS, 'run_shell_command'] : EDIT_TOOLS).join('|'), hooks: [{ type: 'command', command, timeout: 30000, env }] };
   out.hooks = { ...hooks, BeforeTool: [...before, entry] };
   return out;
 }
