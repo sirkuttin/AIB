@@ -37,7 +37,10 @@
   function renderStrip(box, counts) {
     if (!box) return;
     const list = chips(counts),
-      doc = box.ownerDocument;
+      doc = box.ownerDocument,
+      sig = JSON.stringify(list);
+    if (box._sig === sig && box.firstChild) return; // unchanged: no rewrite (an identical one still restyles the page)
+    box._sig = sig;
     const frag = doc.createDocumentFragment();
     if (!list.length) {
       const n = doc.createElement('span');

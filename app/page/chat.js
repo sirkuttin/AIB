@@ -1569,7 +1569,7 @@
     if (retired) $('retiredNote').textContent = AgentChoice.RETIRED_NOTE;
     $('prompt').disabled = opening || gone;
     $('prompt').readOnly = sending;
-    $('prompt').placeholder = gone ? DISCARDED_NOTE : 'Message ' + nameOf(selected.provider) + '… Enter to send';
+    let promptHint = gone ? DISCARDED_NOTE : 'Message ' + nameOf(selected.provider) + '… Enter to send'; // written once below (two writes per paint flipped it every poll)
     $('prompt').title = gone ? DISCARDED_NOTE : '';
     const busy = !!(connected && snapshot.busy);
     const queueMode = busy || (connected && snapshot?.queue?.items?.length > 0);
@@ -1650,8 +1650,9 @@
       connected ? snapshot.queue : null,
       connected ? snapshot.steerLane : null,
     );
-    if (composer.working && composer.placeholder) $('prompt').placeholder = composer.placeholder;
-    else if (queueMode) $('prompt').placeholder = 'Message ' + nameOf(selected.provider) + '… Enter to queue';
+    if (composer.working && composer.placeholder) promptHint = composer.placeholder;
+    else if (queueMode) promptHint = 'Message ' + nameOf(selected.provider) + '… Enter to queue';
+    $('prompt').placeholder = promptHint;
     renderLetGo(connected && !gone);
     $('markHandled').hidden = !(
       turn?.status?.kind === 'your-turn' && typeof window.AgentWorkspaceUI?.markHandled === 'function'
@@ -2920,10 +2921,10 @@
       tab.append(b);
     }
     const n = projAct.secs.size;
-    b.textContent = n > 99 ? '99+' : String(n);
-    b.hidden = !n;
-    b.className = 'pane-badge' + (n ? ' pane-badge-working' : '');
-    tab.setAttribute('aria-label', 'Activity' + (n ? ', ' + n + (n === 1 ? ' chat' : ' chats') + ' working' : ''));
+    setText(b, n > 99 ? '99+' : String(n));
+    setHidden(b, !n);
+    setClass(b, 'pane-badge' + (n ? ' pane-badge-working' : ''));
+    setAttr(tab, 'aria-label', 'Activity' + (n ? ', ' + n + (n === 1 ? ' chat' : ' chats') + ' working' : ''));
   }
   /* The narrow-window strip: the project's working subagents, failed ones and running processes, summed over the sections. */
   function renderActivityStrip() {
@@ -6585,6 +6586,26 @@
     }
     return out.join('|');
   }
+  /* Writes that skip an unchanged value: an identical write still dirties style (and often layout) on a page with tens of thousands of nodes. */
+  function setText(el, v) {
+    if (el.textContent !== v) el.textContent = v;
+  }
+  function setClass(el, v) {
+    if (el.className !== v) el.className = v;
+  }
+  function setHidden(el, v) {
+    v = !!v;
+    if (el.hidden !== v) el.hidden = v;
+  }
+  function setAttr(el, k, v) {
+    if (el.getAttribute(k) !== v) el.setAttribute(k, v);
+  }
+  function setLabel(el, name, count) {
+    const sig = name + '' + count;
+    if (el._sig === sig) return;
+    el._sig = sig;
+    el.replaceChildren(name, text('span', count));
+  }
   function projectSection(key) {
     let sec = projAct.secs.get(key);
     if (sec) return sec;
@@ -6648,27 +6669,37 @@
       const running = a.commands.filter(isRunningCommand);
       sec.counts = { ...counts, processes: running.length };
       const st = conv ? window.AgentWorkspaceUI?.statusTextOf(conv) || null : null;
-      A.splitHead(document, info, A.splitCounts(sec.counts, st), sec.head);
       // split view: which pane shows this chat (a tag, never focus-aware)
       const side = S?.paneSide ? S.paneSide(key) : '';
-      if (side) {
-        sec.tag.textContent = side[0].toUpperCase() + side.slice(1);
-        sec.tag.title = 'Open in the ' + side + ' pane';
-        sec.head.append(sec.tag);
+      /* Write only what changed: this runs every tick (1.5 s) and each unchanged write (a new status dot that restarts its pulse, the
+         head and label children, the same class or hidden value) still restyles the page; a long chat far up did ~9 style recalcs and
+         ~3 layouts a second for nothing (perf_reading_e2e_test.ts, idle CPU). */
+      const dotEl = info.dot(),
+        headSig = [info.title, side, JSON.stringify(A.splitCounts(sec.counts, st)), dotEl ? dotEl.outerHTML : ''].join('');
+      if (sec.headSig !== headSig || !sec.head.isConnected) {
+        sec.headSig = headSig;
+        A.splitHead(document, { ...info, dot: () => dotEl }, A.splitCounts(sec.counts, st), sec.head);
+        if (side) {
+          sec.tag.textContent = side[0].toUpperCase() + side.slice(1);
+          sec.tag.title = 'Open in the ' + side + ' pane';
+          sec.head.append(sec.tag);
+        }
       }
-      sec.root.className = 'sp-grp' + (key === focus ? ' sp-focus' : '');
+      setClass(sec.root, 'sp-grp' + (key === focus ? ' sp-focus' : ''));
       const iso = isolationWords(a0.snap?.subagentIsolation);
-      sec.note.hidden = !iso;
+      setHidden(sec.note, !iso);
       if (iso) {
-        sec.note.textContent = iso.text;
-        sec.note.title = iso.title;
+        setText(sec.note, iso.text);
+        setAttr(sec.note, 'title', iso.title);
       }
-      sec.none.hidden = !A.splitNothing(sec.counts, st);
-      sec.subLabel.hidden = sec.subBox.hidden = !a.rows.length;
+      setHidden(sec.none, !A.splitNothing(sec.counts, st));
+      setHidden(sec.subLabel, !a.rows.length);
+      setHidden(sec.subBox, !a.rows.length);
       // the count is the working subagents only: the finished ones have their own folded "N finished" line below (owner 2026-11-23)
-      sec.subLabel.replaceChildren('Subagents', text('span', (sec.counts.working || 0) + ' working'));
-      sec.procLabel.hidden = sec.procBox.hidden = !running.length;
-      sec.procLabel.replaceChildren('Processes', text('span', running.length + ' running'));
+      setLabel(sec.subLabel, 'Subagents', (sec.counts.working || 0) + ' working');
+      setHidden(sec.procLabel, !running.length);
+      setHidden(sec.procBox, !running.length);
+      setLabel(sec.procLabel, 'Processes', running.length + ' running');
       const seen = new Set();
       running.forEach((task, i) => {
         let b = sec.cards.get(task.id);

@@ -191,6 +191,11 @@
     }
   }
 
+  // data-* the CSS keys on: written only when changed (an identical write restyles the page on every poll)
+  function setData(el, d) {
+    const want = { kind: d.kind, tone: d.status.tone, status: d.status.kind };
+    for (const k in want) if (el.dataset[k] !== want[k]) el.dataset[k] = want[k];
+  }
   // els: {status, line}; the model is as for describe(). Returns the description.
   const busySince = {};
   function render(els, model) {
@@ -202,11 +207,7 @@
     state.status = els.status || null;
     if (els.status) {
       els.status.textContent = d.pill || d.short;
-      if (els.status.dataset) {
-        els.status.dataset.kind = d.kind;
-        els.status.dataset.tone = d.status.tone;
-        els.status.dataset.status = d.status.kind;
-      }
+      if (els.status.dataset) setData(els.status, d);
       els.status.title = d.status.title;
     }
     if (line) {
@@ -214,9 +215,7 @@
       state.line = line;
       state.desc = d;
       paint();
-      line.dataset.kind = d.kind;
-      line.dataset.tone = d.status.tone;
-      line.dataset.status = d.status.kind;
+      setData(line, d);
       const link = d.kind === 'needs';
       line.setAttribute('role', link ? 'button' : 'status');
       if (link) {

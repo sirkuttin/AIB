@@ -62,6 +62,7 @@ export const PC_STATIC: Readonly<Record<string, string>> = (() => {
     'terminal.css',
     'files.css',
     // chat.html's scripts (themes.js and markdown.js are the phone's too)
+    'idle-writes.js',
     'view-prefs.js',
     'typing.js',
     'store-merge.js',
