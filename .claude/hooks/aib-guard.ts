@@ -108,7 +108,8 @@ async function stop(input: Json): Promise<void> {
   try { transcript = Deno.readTextFileSync(String(input.agent_transcript_path ?? '')); } catch { /* none: skip that check */ }
   if (/\[stop-anyway:[^\]]+\]/i.test(reportTexts(input, transcript))) return;
   const block = (key: string, reason: string) => {
-    if (budget(agent, key)) out({ decision: 'block', reason: `aib-guard: ${reason} If you truly must stop now, end your message with [stop-anyway: <why>].` });
+    // the lead reads only a builder's LAST message: the report must be repeated in full, never "see the report above"
+    if (budget(agent, key)) out({ decision: 'block', reason: `aib-guard: ${reason} Your final message is the only one the lead reads: when you finish, repeat your WHOLE report in it (findings, causes with file:line, commits, before/after test results), never "see above" or "the report stands". If you truly must stop now, end your message with [stop-anyway: <why>].` });
   };
   // 1. its own background shells still running (background_tasks is the PARENT's list: keep the ones its transcript names)
   const tasks = Array.isArray(input.background_tasks) ? input.background_tasks as Json[] : [];
