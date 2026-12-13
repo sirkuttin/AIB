@@ -180,14 +180,20 @@ async function computeLanded(
   const unknown: Verdict = { landed: false, why: 'unknown', own: 0, files: [] };
   if (options.landedByRecord) return { landed: true, why: 'ancestor', own: 0, files: [] };
   const head = `refs/heads/${branch}`, base = `refs/heads/${target}`;
-  const tip = word(await out(repo, ['rev-parse', '--verify', '-q', head + '^{commit}']) ?? '');
-  const mainTip = word(await out(repo, ['rev-parse', '--verify', '-q', base + '^{commit}']) ?? '');
+  // (git runs that do not need each other's answers go out together: each one costs a process start, 30-100 ms on Windows)
+  const [tipText, mainText] = await Promise.all([
+    out(repo, ['rev-parse', '--verify', '-q', head + '^{commit}']),
+    out(repo, ['rev-parse', '--verify', '-q', base + '^{commit}']),
+  ]);
+  const tip = word(tipText ?? ''), mainTip = word(mainText ?? '');
   if (!tip || !mainTip) return unknown;
-  if ((await wt.git(['merge-base', '--is-ancestor', tip, mainTip], repo, { check: false })).returncode === 0) {
-    return { landed: true, why: 'ancestor', own: 0, files: [] };
-  }
-  // its own commits: those beyond main, merges and snapshots left out
-  const log = await out(repo, ['log', '--no-merges', '--format=%H%x09%s', `${base}..${head}`]);
+  const [ancestor, log, cherry] = await Promise.all([
+    wt.git(['merge-base', '--is-ancestor', tip, mainTip], repo, { check: false }),
+    // its own commits: those beyond main, merges and snapshots left out
+    out(repo, ['log', '--no-merges', '--format=%H%x09%s', `${base}..${head}`]),
+    out(repo, ['cherry', base, head]),
+  ]);
+  if (ancestor.returncode === 0) return { landed: true, why: 'ancestor', own: 0, files: [] };
   if (log === null) return unknown;
   const snapshots = new Set<string>();
   const ownAll: string[] = [];
@@ -202,7 +208,6 @@ async function computeLanded(
     }
   }
   if (!ownAll.length) return { landed: true, why: 'snapshot-only', own: 0, files: [] };
-  const cherry = await out(repo, ['cherry', base, head]);
   if (cherry === null) return unknown;
   const open = cherry.split('\n').map((l) => l.trim()).filter((l) => l.startsWith('+ ')).map((l) => l.slice(2).trim())
     .filter((sha) => !snapshots.has(sha));
@@ -216,9 +221,8 @@ async function computeLanded(
   }
   const list = [...paths];
   if (!list.length) return { landed: true, why: 'content', own: open.length, files: [] }; // empty commits
-  const fork = word(await out(repo, ['merge-base', base, head]) ?? '');
-  const mine = await blobs(repo, head, list);
-  const here0 = await blobs(repo, base, list);
+  const [forkText, mine, here0] = await Promise.all([out(repo, ['merge-base', base, head]), blobs(repo, head, list), blobs(repo, base, list)]);
+  const fork = word(forkText ?? '');
   if (!mine || !here0) return unknown;
   // main may have renamed what is missing under the branch's name: read it under its new one
   const mapped = await mapPaths(repo, fork, base, list, here0);

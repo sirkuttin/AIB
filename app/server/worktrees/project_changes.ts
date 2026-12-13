@@ -404,9 +404,15 @@ export async function projectChanges(args: Args, offset = 0): Promise<Json> {
   const heads = () => (headsOf ??= headTips(top));
   const targets = worktreeTargets([args.folder, top], args.subs, args.helpers);
   await primeSignatures(targets.filter((t) => t.state === 'left').map((t) => t.path));
+  // all the checks start together (the slots keep at most CHECKS_AT_ONCE git runs going), so they share the one budget: asked one by one,
+  // each check's wait came out of the next one's and a later unlanded worktree timed out to 'unknown' (not listed) with its check still running
+  const verdicts = new Map<string, Promise<LeftVerdict>>();
+  for (const t of targets) {
+    if (t.state === 'left') verdicts.set(t.id, heads().then((refs) => leftVerdict(t, top, Infinity, refs, Math.max(0, deadline - Date.now()))));
+  }
   for (const t of targets) {
     // only a positive "this work is not in main" is listed: landed, unknown, errored or timed out are not
-    if (t.state === 'left' && (await leftVerdict(t, top, Infinity, await heads(), Math.max(0, deadline - Date.now()))) !== 'unlanded') continue;
+    if (t.state === 'left' && (await verdicts.get(t.id)!) !== 'unlanded') continue;
     const open = t.state === 'active' ? !args.fold.has(t.id) : args.unfold.has(t.id);
     // one at a time: the git runs of a project never overlap
     const result = open
@@ -420,7 +426,10 @@ export async function projectChanges(args: Args, offset = 0): Promise<Json> {
       sec.handler = to ? { live: to.live, lasting: to.lasting, name: to.name } : null; // null: no main chat has it yet
     }
     const c = sec.counts as Counts;
-    if (!c.files && !t.working) continue; // nothing in it: finished and nothing to land, or nothing to lose
+    // a left-over one is here because its check said 'unlanded': numbers not counted yet (null: still counting in the background) are
+    // "partial", never "nothing in it", so unread counts cannot hide unlanded work (the next poll has them)
+    if (t.state === 'left' && result === null) c.partial = true;
+    else if (!c.files && !t.working) continue; // nothing in it: finished and nothing to land, or nothing to lose
     (t.state === 'active' ? sections : left).push(sec);
   }
   PRIMED.clear();
