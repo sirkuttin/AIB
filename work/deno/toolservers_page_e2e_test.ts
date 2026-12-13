@@ -146,7 +146,12 @@ Deno.test({
       await page.waitFor(`document.querySelectorAll('.ts-tgrid input').length === 1`, 10000, 'Find narrows the list');
       assertEquals(await page.eval<string>(`document.querySelector('.ts-tgrid input').dataset.tool`), 'rea|list_strings');
       await page.click('[data-all="rea"]');
-      await settle(300);
+      // the list stays in place through the save and any refetch: the filter keeps its text, the one tool stays listed
+      await page.waitFor(
+        `document.getElementById('toolFilter')?.value === 'list' && document.querySelectorAll('.ts-tgrid input').length === 1 && !AIBToolServersUI._state.loading`,
+        15000,
+        'the filtered list stays through switch-all',
+      );
       await page.eval(`(() => { const f = document.getElementById('toolFilter'); f.value = ''; f.dispatchEvent(new Event('input')); })()`);
       await page.click('[data-tool="rea|open_binary"]');
       await page.waitFor(`document.querySelector('[data-expand="rea"]').textContent === '2 of 3 tools ▾'`, 15000, 'one tool off');

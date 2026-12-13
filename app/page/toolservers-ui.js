@@ -12,7 +12,7 @@
     return n;
   };
   const NEW = '_new';
-  const S = { project: '', data: null, loading: false, error: '', expanded: '', filter: '', host: null, box: null, seq: 0 };
+  const S = { project: '', data: null, loading: false, shown: '', error: '', expanded: '', filter: '', host: null, box: null, seq: 0 };
   // The chip's numbers per project folder: { on, total, at }.
   const chipCache = new Map();
   const inflight = new Set();
@@ -186,6 +186,7 @@
     sel.value = S.project;
     sel.addEventListener('change', () => {
       S.project = sel.value;
+      S.data = null;
       S.expanded = '';
       S.filter = '';
       load();
@@ -275,11 +276,13 @@
     const list = d && Array.isArray(d.servers) ? d.servers : [];
     chipCache.set(path, { on: list.filter((s) => s.on).length, total: list.length, others: list.some((s) => !s.locked), at: Date.now() });
   }
-  function load() {
+  // keep: the settings page drew this card again (it redraws on any change) - the list on screen stays, with its expand state and
+  // filter, until the fresh read arrives; nothing is hidden for a moment.
+  function load(keep) {
     if (!S.host || !S.project) return Promise.resolve();
     const seq = ++S.seq;
     S.loading = true;
-    S.data = null;
+    if (!keep) S.data = null;
     S.error = '';
     draw();
     const path = S.project;
@@ -288,12 +291,14 @@
         if (seq !== S.seq) return;
         S.loading = false;
         S.data = d;
+        S.shown = path;
         if (path !== NEW) remember(path, d);
         draw();
       },
       (e) => {
         if (seq !== S.seq) return;
         S.loading = false;
+        S.data = null;
         S.error = 'Tool servers could not be read: ' + (e && e.message ? e.message : e);
         draw();
       },
@@ -307,6 +312,7 @@
         if (seq !== S.seq) return;
         S.error = '';
         S.data = d;
+        S.shown = path;
         if (path !== NEW) remember(path, d);
         draw();
         if (root.AIBToolServersHost && root.AIBToolServersHost.redraw) root.AIBToolServersHost.redraw();
@@ -324,7 +330,7 @@
     S.host = host;
     S.box = box;
     if (!S.project) S.project = activePath() || (projects()[0] && projects()[0].path) || NEW;
-    load();
+    load(!!S.data && S.shown === S.project);
   }
 
   // ---- the chip under the message box -----------------------------------------------------------------------------------------
