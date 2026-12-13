@@ -1264,6 +1264,18 @@ export class Swarm {
     return await merge.rev(h.project, `${landed}~${Math.max(1, commits)}`);
   }
 
+  /** The turn end its open chat shows now ('' when closed or unreadable). */
+  async #chatTurnEnd(h: Helper): Promise<string> {
+    try {
+      const listing = obj(await this.ctx.host.liveList());
+      const chats = (Array.isArray(listing.connections) ? listing.connections : []).map(obj);
+      const chat = chats.find((c) => !c.closed && (c.id === h.chat.live || (h.chat.lasting && lasting(c) === h.chat.lasting)));
+      return chat ? s(obj(chat.attention).turnEndedAt) : '';
+    } catch {
+      return '';
+    }
+  }
+
   /** A landing is done: the record (with the helper's branch tip, for the cleanup), the line with Undo, and the tool's answer. */
   async #merged(h: Helper, target: string, tipBefore: string, landed: string, commits: number): Promise<Json> {
     const wsl = this.#wslOf(h);
@@ -1273,13 +1285,14 @@ export class Swarm {
       : h.worktree.path && wt.lexists(h.worktree.path) ? await merge.rev(h.worktree.path, 'HEAD').catch(() => '') : '';
     // A lead keeps its chat for more jobs: its start commit moves to the target as landed now (not only when its chat is idle later),
     // so its next job is measured from what main holds. Only when everything on its branch is in the landing (else the old start stays).
+    const turnEnd = h.kind === 'subagent' ? '' : await this.#chatTurnEnd(h);
     const moveStart = !wsl && h.kind !== 'subagent' && h.listed && !!branchTip && !!landed && await merge.isAncestor(h.project, branchTip, landed).catch(() => false);
     await this.registry.update(h.id, (cur) =>
       cur
         ? {
           ...cur,
           state: 'merged',
-          merge: { tipBefore, landed, commits, at: this.clock() / 1000, ...(branchTip ? { branchTip } : {}), undo: null, again: null },
+          merge: { tipBefore, landed, commits, at: this.clock() / 1000, ...(branchTip ? { branchTip } : {}), ...(turnEnd ? { turnEnd } : {}), undo: null, again: null },
           ...(moveStart ? { worktree: { ...cur.worktree, start: landed } } : {}),
         }
         : null
@@ -3334,7 +3347,7 @@ export class Swarm {
     const after = Math.floor(h.merge?.at ?? 0);
     const ended = s(att.turnEndedAt);
     const started = Date.parse(s(att.busySince)) / 1000;
-    const newTurn = att.state === 'working' ? !(started < after) : att.state === 'idle' && !!ended && ended !== h.turnEndedAt && Date.parse(ended) / 1000 >= after;
+    const newTurn = att.state === 'working' ? !(started < after) : att.state === 'idle' && !!ended && ended !== h.turnEndedAt && ended !== h.merge?.turnEnd && Date.parse(ended) / 1000 >= after;
     if (!newTurn) return h;
     try {
       await this.#continueLanded(h, false);

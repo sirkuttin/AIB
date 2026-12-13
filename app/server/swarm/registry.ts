@@ -110,6 +110,8 @@ export interface Helper {
     at: number;
     /** The helper's branch tip right after the merge: cleanup removes its worktree and branch only while the branch is still there. */
     branchTip?: string;
+    /** The turn end its chat already had when the landing finished: a revival needs a different one (turn ends are told to the second). */
+    turnEnd?: string;
     undo: null | { revert: string; at: number };
     again: null | { commit: string; at: number };
   };
