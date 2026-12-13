@@ -37,7 +37,7 @@ class Box {
   readonly swarm: Swarm;
   readonly connections: Connection[] = [];
 
-  constructor(codexModes: 'v2.6' | 'old' | 'neither') {
+  constructor(codexModes: 'v2.6' | 'old' | 'neither' | 'broader') {
     setSwarmEnabled(this.state, true);
     runGit(this.project, 'config', 'user.name', 't');
     runGit(this.project, 'config', 'user.email', 't@t');
@@ -129,6 +129,21 @@ Deno.test({
     assertEquals(modeOf(chat!), 'read-only');
     assertEquals(record?.chat.mode, 'read-only');
     assert(modeOf(chat!) !== 'agent' && modeOf(chat!) !== 'agent-full-access', 'never a broader mode');
+  },
+});
+
+Deno.test({
+  ...T,
+  name: 'helper start: an agent offering only BROADER modes (no read-only) refuses the helper, naming its modes, and never starts it broader',
+  async fn() {
+    await using box = new Box('broader');
+    const { record, chat } = await box.helper();
+    assert(record?.state !== 'working', 'the helper must not be working');
+    const why = String(record?.reason ?? '');
+    assert(why.includes('agent, agent-full-access'), `the reason names the offered modes: ${why}`);
+    // the agent's own start mode is its first one (agent); the helper must have been closed there, not left running in it
+    assert(!chat || chat.closed, 'the chat is closed, not left running in a broader mode');
+    assert(!['agent', 'agent-full-access'].includes(String(record?.chat.mode)), 'no broader mode recorded as the helper level');
   },
 });
 

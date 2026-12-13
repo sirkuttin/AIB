@@ -17,7 +17,7 @@ const FLAGS = {
   'auth-required': 'bool', 'auth-file': 'str', 'auth-reject': 'bool', 'breadth': 'bool', 'resume-only': 'bool', 'mcp-http': 'bool',
   'client-caps': 'bool', 'list-sessions': 'bool', 'reject-config': 'bool', 'require-config-type': 'bool', 'subagent': 'bool',
   'replay-history': 'bool', 'new-session': 'str', 'replay-file': 'str', 'demo': 'bool', 'models': 'bool', 'beta-auth': 'bool',
-  'acp-models': 'bool', 'claude-modes': 'bool', 'codex-modes': ['v2.6', 'old', 'neither'], 'fixture-login': 'bool',
+  'acp-models': 'bool', 'claude-modes': 'bool', 'codex-modes': ['v2.6', 'old', 'neither', 'broader'], 'fixture-login': 'bool',
   'prompt-auth': 'bool', 'fail-login': 'bool', 'terminal-env': 'bool', 'held-turn': 'bool', 'not-claude': 'bool', 'child-pid-file': 'str',
   'fork': 'bool', 'fork-refuse': 'bool', // session/fork advertised (claude-agent-acp, codex-acp do); -refuse: it answers with an error
   'limits': 'bool', 'extra-dirs': 'bool', 'steer': ['claude', 'codex', 'omp', 'other'],
@@ -166,7 +166,7 @@ export function run(argv, { fakeSession = 'fake-session', prog = 'fake_acp.py' }
       { id: 'plan', name: 'Plan' }, { id: 'bypassPermissions', name: 'Bypass permissions' }] };
   }
   if (args.codex_modes) {
-    const list = { 'v2.6': ['read-only', 'workspace-write', 'agent', 'agent-full-access'], old: ['read-only', 'auto', 'full-access'], neither: ['read-only', 'agent', 'agent-full-access'] }[args.codex_modes];
+    const list = { 'v2.6': ['read-only', 'workspace-write', 'agent', 'agent-full-access'], old: ['read-only', 'auto', 'full-access'], neither: ['read-only', 'agent', 'agent-full-access'], broader: ['agent', 'agent-full-access'] }[args.codex_modes];
     modes = { currentModeId: list[0], availableModes: list.map((i) => ({ id: i, name: i })) };
     if (args.codex_modes === 'v2.6') { // the real list, names and descriptions, recorded from the installed adapter
       modes.availableModes = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'deno', 'codex_acp_2_6_0_modes.json'), 'utf8')).availableModes;
