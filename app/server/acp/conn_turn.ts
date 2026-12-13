@@ -519,12 +519,17 @@ export const turnMethods = {
     } finally {
       if (this.$endEarly === early) this.$endEarly = null;
     }
+    this.$heldOpen++;
     response.then(
       () => {
+        this.$heldOpen = Math.max(0, this.$heldOpen - 1);
         if (this.autonomous) void this.$endAutonomous('end_turn');
         else if (!this.busy && !this.$replaying) this.$scheduleSnapshot(); // the last request in flight is answered now
       },
-      (error) => log.warning('The held response of an ended turn failed: %s', errorText(error)),
+      (error) => {
+        this.$heldOpen = Math.max(0, this.$heldOpen - 1);
+        log.warning('The held response of an ended turn failed: %s', errorText(error));
+      },
     );
     return { stopReason: 'end_turn' };
   },

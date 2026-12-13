@@ -988,6 +988,7 @@ export class Swarm {
     try {
       let start = h.worktree.start;
       let line = '';
+      if (!idle && h.merge?.branchTip) start = h.merge.branchTip; // a copy left as it is: what it changes from here is measured from the landed tip
       if (!(await this.#copyExists(h))) {
         throw new Refusal('gone', `“${h.title}”: its work is landed and its working copy was removed; it cannot be continued. Start a new helper for more work.`);
       }
@@ -3109,6 +3110,10 @@ export class Swarm {
 
   /** Stopped helpers whose chat was seen idle since the stop (a turn after that is a restart). */
   readonly #idleSeen = new Set<string>();
+  /** The watchdog (#watchTurnEnds): helper id -> the turn end nobody reported yet, and since when (clock ms). */
+  readonly #unreported = new Map<string, { ended: string; since: number }>();
+  /** How long a helper's turn end may stay unreported, its head chat open, before AIB reports it anyway (tests set it small). */
+  unreportedMs = 120_000;
   /** The messages a helper's landing held (kept in its record, so a restart loses none): each goes the normal way once the landing is done. */
   async #deliverQueued(h: Helper): Promise<void> {
     const queued = h.waitingMessages ?? [];
@@ -3204,6 +3209,10 @@ export class Swarm {
           h = this.registry.get(h.id) ?? h;
         }
       }
+      if (chat && h.kind !== 'subagent' && h.state === 'merged' && !h.landing && !this.#working.has(h.id) && !listing.takingOver) {
+        h = await this.#reviveMerged(h, chat);
+      }
+      if (chat && parent && !listing.takingOver) h = await this.#watchTurnEnds(h, chat, parent);
       if (!chat || this.#working.has(h.id) || !['working', 'waiting', 'done'].includes(h.state)) continue;
       const attention = obj(chat.attention);
       h = await this.#followAttention(h, chat, attention);
@@ -3227,6 +3236,80 @@ export class Swarm {
         if (queued?.landing) await this.#landingStep(queued, parentLive);
       }
     }
+  }
+
+  /**
+   * A landed lead (state merged, chat open) that runs a turn by any path (an AIB notice, the user typing in its chat, a background
+   * turn) has a new job (owner 2026-12-13, D2: the leads' turn ends and questions never reached the head chat). It goes back to
+   * working the way a message does (#continueLanded, without refreshing its copy: a turn is running or already over), so its turn end is
+   * reported and delivered like any other.
+   */
+  async #reviveMerged(h: Helper, chat: Json): Promise<Helper> {
+    const att = obj(chat.attention);
+    const after = Math.floor(h.merge?.at ?? 0);
+    const ended = s(att.turnEndedAt);
+    const started = Date.parse(s(att.busySince)) / 1000;
+    const newTurn = att.state === 'working' ? !(started < after) : att.state === 'idle' && !!ended && ended !== h.turnEndedAt && Date.parse(ended) / 1000 >= after;
+    if (!newTurn) return h;
+    try {
+      await this.#continueLanded(h, false);
+      log.info('swarm: landed helper %s runs a turn again (%s): working', h.id, att.state === 'working' ? 'started' : 'ended');
+    } catch (error) {
+      log.info('swarm: could not take landed helper %s back to working (%s)', h.id, error instanceof Error ? error.message : error);
+    }
+    return this.registry.get(h.id) ?? h;
+  }
+
+  /**
+   * Never let a finished turn go silently unreported: a helper's open chat has a turn end newer than its last reported one for more
+   * than unreportedMs while its head chat is open. Logged, then a short report goes to the head whatever the helper's state is.
+   */
+  async #watchTurnEnds(h: Helper, chat: Json, parent: Json): Promise<Helper> {
+    const attention = obj(chat.attention);
+    const ended = s(attention.turnEndedAt);
+    const queue = obj(chat.queue);
+    const idle = attention.state === 'idle' && !(Array.isArray(queue.items) && queue.items.length);
+    if (h.kind === 'subagent' || h.state === 'starting' || parent.closed || !idle || !ended || ended === h.turnEndedAt) {
+      this.#unreported.delete(h.id);
+      return h;
+    }
+    const mark = this.#unreported.get(h.id);
+    if (!mark || mark.ended !== ended) {
+      this.#unreported.set(h.id, { ended, since: this.clock() });
+      return h;
+    }
+    if (this.#working.has(h.id) || this.clock() - mark.since < this.unreportedMs) return h;
+    this.#unreported.delete(h.id);
+    log.info('swarm: turn end of %s not reported (state %s)', h.id, h.state);
+    const state = obj(await this.ctx.host.liveState(s(chat.id), h.cursor || 1).catch(() => null));
+    const events = Array.isArray(state.events) ? state.events.map(obj) : [];
+    let last = '';
+    for (let i = events.length - 1; i >= 0; i--) {
+      const u = obj(obj(events[i].data).update);
+      if (u.sessionUpdate === 'agent_message_chunk') last = s(obj(u.content).text) + last;
+      else if (u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update') break;
+    }
+    const asks = !!s(attention.asksAt);
+    const text = wrapReport({
+      id: h.id, title: h.title, providerName: chatName(h), model: h.chat.model, state: asks ? 'waiting' : h.state,
+      minutes: Math.max(0, Math.round((this.clock() / 1000 - h.createdAt) / 60)), branch: h.worktree.branch,
+      commits: 0, files: 0, insertions: 0, deletions: 0, outside: [], doneWhen: h.brief.done_when,
+      reply: `(AIB found this turn end unreported while the helper was ${h.state}; this is a short report. Its chat holds the full reply.)
+${last}`,
+      ...(asks && last ? { keep: last } : {}),
+    });
+    await this.registry.update(h.id, (cur) =>
+      cur
+        ? {
+          ...cur,
+          turnEndedAt: ended,
+          cursor: Number(state.cursor) || cur.cursor,
+          reports: [...cur.reports, { n: cur.reports.length + 1, at: this.clock() / 1000, text, delivered: !!cur.fork, how: '' }],
+        }
+        : null);
+    const fresh = this.registry.get(h.id) ?? h;
+    await this.#deliverReports(fresh, parent);
+    return this.registry.get(h.id) ?? fresh;
   }
 
   /**
@@ -3257,8 +3340,15 @@ export class Swarm {
   async #report(h: Helper, chat: Json, ended: string): Promise<boolean> {
     const state = obj(await this.ctx.host.liveState(s(chat.id), h.cursor || 1).catch(() => null));
     const events = Array.isArray(state.events) ? state.events.map(obj) : [];
-    const reply = events.map((e) => obj(obj(e.data).update)).filter((u) => u.sessionUpdate === 'agent_message_chunk')
-      .map((u) => s(obj(u.content).text)).join('');
+    const updates = events.map((e) => obj(obj(e.data).update));
+    const reply = updates.filter((u) => u.sessionUpdate === 'agent_message_chunk').map((u) => s(obj(u.content).text)).join('');
+    // the last message: the chunks after the last tool call or other update (a question there is never cut from a report)
+    let lastMessage = '';
+    for (let i = updates.length - 1; i >= 0; i--) {
+      const u = updates[i];
+      if (u.sessionUpdate === 'agent_message_chunk') lastMessage = s(obj(u.content).text) + lastMessage;
+      else if (u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update') break;
+    }
     let files: string[] = [], insertions = 0, deletions = 0, commits = 0;
     if (this.#wslOf(h) && h.worktree.path && h.worktree.start) { // a WSL helper's counts are read in its distro (helper.facts)
       const facts = await this.#facts(h);
@@ -3306,6 +3396,7 @@ export class Swarm {
       outside: files.filter((f) => !owned(f, h.brief.owns)),
       doneWhen: h.brief.done_when,
       reply,
+      ...(asks && lastMessage ? { keep: lastMessage } : {}),
       auto: !h.brief.read_only && files.length > 0 && !asks && natural && h.state !== 'merged',
     });
     await this.registry.update(h.id, (cur) =>

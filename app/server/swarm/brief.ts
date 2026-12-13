@@ -8,6 +8,8 @@ import type { Brief } from './registry.ts';
 export const REQUIRED = ['title', 'job', 'goal', 'owns', 'done_when', 'reply_with', 'test_cmd'] as const;
 const OPTIONAL = ['avoid', 'context_files', 'read_only', 'provider', 'model', 'why', 'chat'];
 export const REPORT_CLIP = 4000;
+/** A reply that ends on a question keeps that last message whole up to this many characters. */
+export const REPORT_ASK_CLIP = 20000;
 /** A long reply keeps its start and, more, its end (the closing summary is what the main agent needs): HEAD + TAIL = REPORT_CLIP. */
 export const REPORT_HEAD = 1500;
 export const REPORT_TAIL = REPORT_CLIP - REPORT_HEAD;
@@ -121,8 +123,24 @@ export function briefPrompt(title: string, brief: Brief, branch: string): string
 }
 
 /** The helper's own text, made safe to wrap: AIB's markers taken out, a long text cut in the middle (start and end kept). */
-export function escapeReply(reply: string): string {
-  const cleaned = reply.replace(/\[(end of report|AIB )/gi, (_m, g: string) => `[(escaped) ${g}`);
+export function escapeReply(reply: string, keep = ''): string {
+  const clean = (x: string) => x.replace(/\[(end of report|AIB )/gi, (_m, g: string) => `[(escaped) ${g}`);
+  // a reply that ends on a question keeps its last message whole (up to REPORT_ASK_CLIP): only the text before it is cut
+  if (keep && reply.endsWith(keep)) {
+    const last = clean(keep);
+    const early = clean(reply.slice(0, reply.length - keep.length));
+    const tail = last.length <= REPORT_ASK_CLIP ? last : `${last.slice(0, 1500)}
+… ${last.length - REPORT_ASK_CLIP} characters cut from the middle …
+${last.slice(last.length - (REPORT_ASK_CLIP - 1500))}`;
+    if (!early) return tail;
+    const room = Math.max(REPORT_CLIP - Math.min(tail.length, REPORT_CLIP), 1000);
+    if (early.length <= room) return early + tail;
+    const head = Math.min(REPORT_HEAD, Math.floor(room / 3));
+    return `${early.slice(0, head)}
+… ${early.length - room} characters cut from the middle …
+${early.slice(early.length - (room - head))}${tail}`;
+  }
+  const cleaned = clean(reply);
   if (cleaned.length <= REPORT_CLIP) return cleaned;
   const cut = cleaned.length - REPORT_CLIP;
   return `${cleaned.slice(0, REPORT_HEAD)}
@@ -148,6 +166,8 @@ export function wrapReport(facts: {
   outside: string[];
   doneWhen: string;
   reply: string;
+  /** The reply's last message when the turn ended on a question: kept whole, never cut. */
+  keep?: string;
   /** AIB lands this helper's changes itself (it works beside a folder chat and has changes): the report says so instead of asking for merge_helper. */
   auto?: boolean;
 }, nonce = crypto.randomUUID().replaceAll('-', '').slice(0, 8)): string {
@@ -161,7 +181,7 @@ export function wrapReport(facts: {
     }`,
     `done_when: "${facts.doneWhen}"  test result: as reported by the helper (AIB did not run it)`,
     `--- helper's reply (a long reply keeps its first ${REPORT_HEAD} and last ${REPORT_TAIL} characters) ---`,
-    escapeReply(facts.reply) || '(no reply text)',
+    escapeReply(facts.reply, facts.keep) || '(no reply text)',
     `[end of report #${nonce}]`,
     facts.state === 'done'
       ? facts.auto

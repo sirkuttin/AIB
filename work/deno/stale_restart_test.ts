@@ -178,6 +178,33 @@ Deno.test({
 });
 
 Deno.test({
+  name: 'stale chat: a held response of an ended turn blocks the restart until it is over (D2 night: it cut a lead\'s turn end)',
+  ...T,
+  async fn() {
+    await keeperBinary();
+    await using lab = new Lab();
+    lab.flags = [['--cancel-aware', '--held-turn']];
+    const a = lab.aib();
+    const c = await openChat(lab, a);
+    const gate = lab.dir + SEP + 'helper-gate';
+    await c.prompt(`helper:${gate}`, 'm-helper');
+    await until(() => !c.busy && c.$heldOpen === 1, 'the reply ended and its response is held');
+    makeStale(a, c.id);
+    // the helper is over (not counted any more) but Claude Code's response for the turn is still held
+    const noHelpers = { helpersRunning: () => 0, backgroundShellsRunning: () => false };
+    Object.assign(c, noHelpers);
+    assertEquals(c.restartBlocker(), 'held response');
+    assertEquals(await a.staleScan(), [], 'the held response of the ended turn is not cut by a restart');
+    assert(a.connections.get(c.id) === c && !c.closed);
+    for (const k of Object.keys(noHelpers)) delete (c as unknown as Json)[k];
+    Deno.writeTextFileSync(gate, 'go');
+    Deno.writeTextFileSync(gate + '.end', 'go'); // the helper ends and the held response arrives
+    await until(() => !c.busy && c.$heldOpen === 0 && !c.restartBlocker(), 'the held response is over');
+    assertEquals(await a.staleScan(), [c.id], 'restarted once it is over');
+  },
+});
+
+Deno.test({
   name: 'stale chat: a pending approval counts as mid-turn and blocks; a waiting queued message does not',
   ...T,
   async fn() {

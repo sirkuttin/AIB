@@ -321,6 +321,13 @@ export class AttentionWatcher {
     };
   }
 
+  /** The chat of a helper that is not a subagent (a lead, a listed or opened helper). */
+  #isHelperChat(c: Json): boolean {
+    const provider = str(c.provider, 60), session = str(c.sessionId, 300);
+    const helper = helperOf(this.#helpers, { live: str(c.id, 100), lasting: provider && session ? `${provider}:${session}` : '', path: str(c.cwd, 1024) });
+    return !!helper && helper.kind !== 'subagent';
+  }
+
   /** A chat's title as the page shows it: your name for it, the agent's session title, the saved title, its first prompt. */
   /** A chat's project as the page names it: its saved display name, else the folder's last part (a worktree under its repository). */
   projectName(c: Json, prefs: unknown): string {
@@ -456,6 +463,8 @@ export class AttentionWatcher {
       const mark = marks[`${str(c.provider, 60)}:${str(c.sessionId, 300)}`];
       const phase = INBOX.phaseOf(attention, mark, nowSeconds);
       const flags = RULES.flags(this.facts(c, marks), prefs);
+      // a helper's question is "needs you" like a main chat's: its own folder is a worktree, which only holds back its "finished" news
+      const needsFlags = this.#isHelperChat(c) ? RULES.flags({ ...this.facts(c, marks), worktree: false }, prefs) : flags;
       const title = () => this.title(c, names, marks);
       const project = this.projectName(c, prefs);
       const markObj = obj(mark);
@@ -499,8 +508,8 @@ export class AttentionWatcher {
         for (const request of requests) {
           const fk = `needs|${key}|${request}`;
           if (this.fired.has(fk) || news.some((n) => n.fk === fk)) continue;
-          if (RULES.notifies('needs', flags)) {
-            news.push({ key, chat: id, kind: 'needs', title: title(), reason, fk, flags, project, ...(what ? { what } : {}) });
+          if (RULES.notifies('needs', needsFlags)) {
+            news.push({ key, chat: id, kind: 'needs', title: title(), reason, fk, flags: needsFlags, project, ...(what ? { what } : {}) });
           }
           else quiet.push(fk);
         }
@@ -525,8 +534,8 @@ export class AttentionWatcher {
         if (phase === 'asks' && !settled(fk)) continue;
         if (turnKey) quiet.push(turnKey);
         const said = rowOf(key)?.what;
-        if (RULES.notifies('needs', flags)) {
-          news.push({ key, chat: id, kind: 'needs', title: title(), reason: phase, fk, flags, project, ...(said ? { what: said } : {}) });
+        if (RULES.notifies('needs', needsFlags)) {
+          news.push({ key, chat: id, kind: 'needs', title: title(), reason: phase, fk, flags: needsFlags, project, ...(said ? { what: said } : {}) });
         }
         else quiet.push(fk);
         continue;
@@ -652,9 +661,9 @@ export class AttentionWatcher {
     this.#blocked = blocked;
     for (const fk of [...this.#settling.keys()]) if (!done.has(fk)) this.#settling.delete(fk);
     for (const id of [...this.#needKeys.keys()]) if (!seen.has(id)) this.#needKeys.delete(id);
-    if (quiet.length) this.fired.add(quiet);
+    if (quiet.length) this.fired.add(quiet, 'held');
     if (!news.length) return;
-    const fresh = new Set(this.fired.add(news.map((n) => n.fk)));
+    const fresh = new Set(this.fired.add(news.map((n) => n.fk), 'notified'));
     const fires = news.filter((n) => fresh.has(n.fk)).map(({ fk: _fk, flags: _flags, ...fire }) => bare(fire));
     // One fire per chat and kind in one look (several requests of one chat at once are one piece of news).
     const once = new Map<string, Fire>();

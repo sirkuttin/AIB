@@ -296,6 +296,8 @@ export class Connection {
   autonomous = false;
   /** The running prompt's early end: called when its reply ended but Claude Code holds the response for background helpers. */
   $endEarly: { seq: number; fire: () => void } | null = null;
+  /** Held responses of ended turns still open (Claude Code holds a turn's response for its background helpers): a restart now would cut them. */
+  $heldOpen = 0;
   /** Subagent sessions that started (or resumed) running during the current prompt turn: the helpers Claude Code holds it for. */
   $turnHelpers = new Set<string>();
   /** Claude Code subagent sessions seen running (or waiting for the user) live and not yet ended, whichever turn started them. */
@@ -1210,6 +1212,7 @@ export class Connection {
     if (this.rebuildError) return 'read-only';
     if (!this.ready || !this.sessionId || this.$replaying) return 'opening';
     if (this.busy) return 'mid-turn';
+    if (this.$heldOpen > 0) return 'held response';
     if (this.permissions.size || this.elicitations.size) return 'mid-turn';
     if (this.auth) return 'signing in';
     if (this.landing) return 'landing';
