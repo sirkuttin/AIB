@@ -4,7 +4,7 @@
  * unknown, errored, timed-out and missing-branch cases are 'unknown' (not listed). Real git repositories in a temp folder.
  */
 import { gitCommand } from '../../tools/git_env.ts';
-import { assertEquals } from './_assert.ts';
+import { assert, assertEquals } from './_assert.ts';
 import { leftVerdict, projectChanges, settleChecks, type Target } from '../../app/server/worktrees/project_changes.ts';
 
 function git(cwd: string, ...args: string[]): string {
@@ -112,8 +112,15 @@ Deno.test('projectChanges: a left-over list holds only positively unlanded work'
     const missing = { ...rec(gone), id: 'sub-8', branch: 'studio/deleted', description: 'Branch deleted' };
     const subs = Object.fromEntries([rec(gone), rec(real), missing].map((r) => [r.id, r])) as never;
     git(f.repo, 'cherry-pick', gone.branch); // sub-6 landed
-    const out = await projectChanges({ folder: f.repo, stateDir: null, subs, helpers: [], fold: new Set(), unfold: new Set() });
-    assertEquals((out.left as { id: string }[]).map((x) => x.id), ['sub-7']);
+    // a check past the listing's budget answers "unknown" and the next listing has it (by design): unlanded work shows within a few
+    // listings, and landed or branch-less work never shows in any of them
+    let ids: string[] = [];
+    for (let i = 0; i < 5 && !ids.includes('sub-7'); i++) {
+      const out = await projectChanges({ folder: f.repo, stateDir: null, subs, helpers: [], fold: new Set(), unfold: new Set() });
+      ids = (out.left as { id: string }[]).map((x) => x.id);
+      assert(!ids.includes('sub-6') && !ids.includes('sub-8'), `only unlanded work is listed: ${ids}`);
+    }
+    assertEquals(ids, ['sub-7']);
   } finally {
     await f.done();
   }
