@@ -292,6 +292,11 @@ export interface HelperMethods {
     result: { files: string[]; landed: boolean; target: string; pending?: true; landable?: string; stat?: string; patch?: string; truncated?: boolean; patchFile?: string; branch?: string };
   };
   'helper.branch': { params: { project: string; branch: string }; result: { dropped: boolean } };
+  /** The `-landable` branches of a project whose work is in the target by content go (worktrees/landable.ts); `dry` only says which. */
+  'helper.landables': {
+    params: { project: string; target?: string; dry?: boolean; skip?: string[] };
+    result: { results: { branch: string; tip: string; action: 'dropped' | 'would-drop' | 'kept'; why: string }[] };
+  };
   /** A landed helper's copy goes back to the target's tip for its next job (swarm/refresh.ts). */
   'helper.refresh': {
     params: { key: string; target: string; branchTip?: string; landed?: string };

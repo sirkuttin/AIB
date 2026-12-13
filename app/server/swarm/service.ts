@@ -17,6 +17,7 @@ import { isDict, pyStr } from '../core/py.ts';
 import { getLogger } from '../core/log.ts';
 import * as merge from '../worktrees/merge.ts';
 import { branchLanded } from '../worktrees/landed.ts';
+import { settleLandables } from '../worktrees/landable.ts';
 import * as wt from '../worktrees/worktrees.ts';
 import * as agentRegistry from '../agents/agent_registry.ts';
 import { type Helper, helperOf, HOLDING_STATES, type Landing, newHelperId, readHelpers, Registry, RUNNING_STATES } from './registry.ts';
@@ -49,6 +50,7 @@ import { wslRecord } from '../wsl/worktrees.ts';
 import {
   wslHelperApply,
   wslHelperBranchDrop,
+  wslHelperLandables,
   wslHelperFacts,
   wslHelperKeep,
   wslHelperLand,
@@ -1605,6 +1607,7 @@ export class Swarm {
     }
     await clear(); // done for good: conflicts (the helper was asked), can't undo cleanly, or a refusal that a retry won't change
     if (state === 'conflicts') {
+      if (await this.#conflictRepeats(h, out, !!h.landing?.explicit)) return; // the same conflict on the same target tip: said once
       const line = `Helper ${name} didn't land: it conflicts with ${s(out.target) || 'the folder branch'} in ${shown(files)}. ` +
         'The helper was asked to resolve them; call merge_helper again after its next report.';
       await this.note(id, 'swarm-merge', `Didn't land “${h.title}”: it conflicts in ${shown(files.map(baseName))}. The helper was asked to resolve it.`);
@@ -2094,6 +2097,28 @@ export class Swarm {
     return out;
   }
 
+  /**
+   * A conflict is told to the main agent ONCE per new conflict: a retry that clashes in the same files with the target still at the
+   * same tip says nothing new (2026-12-13: recurring "conflicts with master" lines). True when it was told already. An explicit ask
+   * (merge_helper, Land) is always answered. A tip that can't be read tells every time (never silence on a guess).
+   */
+  async #conflictRepeats(h: Helper, out: Json, explicit: boolean): Promise<boolean> {
+    const target = s(out.target) || h.worktree.landOn;
+    let tip = '';
+    try {
+      if (this.#wslOf(h)) tip = s((await this.#facts(h))?.targetTip);
+      else if (target && wt.lexists(this.#targetFolder(h))) tip = await merge.rev(this.#targetFolder(h), `refs/heads/${target}`);
+    } catch { /* told every time */ }
+    if (!tip) return false;
+    const key = `${tip}:${(Array.isArray(out.files) ? out.files.map(String) : []).sort().join('|')}`;
+    if (!explicit && this.registry.get(h.id)?.lastConflict === key) {
+      log.info('swarm: %s conflicts with %s again on the same tip (%s); not told again', h.id, target || 'the branch', tip.slice(0, 8));
+      return true;
+    }
+    await this.registry.patch(h.id, { lastConflict: key });
+    return false;
+  }
+
   /** A subagent landing's outcome: the line in the parent chat, the parent's next-prompt line, and its worktree removed when done. */
   async #afterSubagent(h: Helper, out: Json, parentId: string): Promise<void> {
     const files = Array.isArray(out.files) ? out.files.map(String) : [];
@@ -2187,6 +2212,7 @@ export class Swarm {
     await clear();
     if (state === 'conflicts') {
       await this.registry.patch(h.id, { state: 'failed', reason: 'conflicts' });
+      if (await this.#conflictRepeats(h, out, !!h.landing?.explicit)) return; // the same conflict on the same target tip: said once
       await this.note(
         h.id,
         'swarm-merge',
@@ -2777,14 +2803,65 @@ export class Swarm {
     return false;
   }
 
-  /** The `-landable` branch of a helper (a conflicting landing's clean branch) goes once its commit is in the target. */
+  /**
+   * The `-landable` branch of a helper (a conflicting landing's clean branch) goes once its work is in the target: its commit, or by
+   * CONTENT (worktrees/landable.ts: the main agent merged it by hand, which never puts the landable commit itself in the target).
+   */
   async #dropLandable(h: Helper): Promise<void> {
     const name = `${h.worktree.branch}-landable`;
-    const tip = await merge.rev(h.project, `refs/heads/${name}`);
-    if (!tip) return;
+    if (!(await merge.rev(h.project, `refs/heads/${name}`))) return;
     const target = await this.#target(h).catch(() => '');
-    if (target && (await merge.isAncestor(h.project, tip, `refs/heads/${target}`))) {
-      await wt.git(['branch', '-D', name], h.project, { check: false });
+    for (const r of await settleLandables(h.project, { ...(target ? { target } : {}), skip: (b) => b !== name })) {
+      if (r.action === 'dropped') log.info('swarm: the landable copy %s of %s holds nothing new (%s); removed', r.branch, h.id, r.why);
+    }
+  }
+
+  /** The folders whose `-landable` branches are looked at: every project a helper or subagent of this swarm works in (a folder once). */
+  #landableFolders(chats: Json[] = []): { folder: string; wsl: { distro: string; project: string } | null; working: Set<string> }[] {
+    const out = new Map<string, { folder: string; wsl: { distro: string; project: string } | null; working: Set<string> }>();
+    for (const h of this.registry.all()) {
+      const folder = h.kind === 'subagent' ? h.sub?.folder || h.project : h.project;
+      if (!folder) continue;
+      const loc = wslLoc(folder);
+      const key = loc ? `wsl:${loc.distro}:${loc.linuxPath}` : `win:${osp.normcase(folder)}`;
+      let e = out.get(key);
+      if (!e) out.set(key, e = { folder, wsl: loc ? { distro: loc.distro, project: loc.linuxPath } : null, working: new Set() });
+      // a landing that runs now may be making (or about to remake) its landable branch: not looked at
+      if (this.#working.has(h.id) || (h.landing && h.landing.stage !== 'queued')) e.working.add(`${h.worktree.branch}-landable`);
+    }
+    // the folders of the open chats too: a landable branch outlives its helper's and subagent's records (the work was merged by hand)
+    for (const c of chats) {
+      const folder = s(c.projectRoot);
+      if (!folder || c.closed) continue;
+      const loc = wslLoc(folder);
+      const key = loc ? `wsl:${loc.distro}:${loc.linuxPath}` : `win:${osp.normcase(folder)}`;
+      if (!out.has(key)) out.set(key, { folder, wsl: loc ? { distro: loc.distro, project: loc.linuxPath } : null, working: new Set() });
+    }
+    return [...out.values()];
+  }
+
+  #landableAt = new Map<string, number>();
+  #idleLandableAt = 0;
+
+  /**
+   * Stale `-landable` branches (owner 2026-12-13, D2: three copies from 2026-12-12 kept clashing in the main agent's eyes long after the
+   * work was merged by hand): at start and then once a minute per folder, a landable branch whose work is in the target goes, by
+   * content, for Windows folders here and for WSL ones in the distro (helper.landables). One that is not in the target stays.
+   */
+  async #sweepLandables(chats: Json[]): Promise<void> {
+    const now = this.clock();
+    for (const f of this.#landableFolders(chats)) {
+      const key = f.wsl ? `${f.wsl.distro}:${f.wsl.project}` : osp.normcase(f.folder);
+      if (now - (this.#landableAt.get(key) ?? 0) < 60_000) continue;
+      this.#landableAt.set(key, now);
+      try {
+        const results = f.wsl
+          ? await wslHelperLandables(f.wsl.distro, { project: f.wsl.project, skip: [...f.working] })
+          : wt.lexists(f.folder) ? await settleLandables(f.folder, { limit: 10, skip: (b) => f.working.has(b) }) : [];
+        for (const r of results) if (r.action === 'dropped') log.info('swarm: the landable copy %s in %s holds nothing new (%s); removed', r.branch, f.folder, r.why);
+      } catch (error) {
+        log.exception(error, 'Settling the landable branches of %s failed', f.folder);
+      }
     }
   }
 
@@ -2794,6 +2871,7 @@ export class Swarm {
     if (this.#sweepAt && now - this.#sweepAt < SWEEP_MS) return;
     this.#sweepAt = now;
     for (const h of this.registry.all()) if (h.kind !== 'subagent') await this.#cleanup(h.id, chats);
+    await this.#sweepLandables(chats);
   }
 
   // ---- ending a finished helper (owner 2026-11-23: "if they are done we need to make sure we shut down any processes that they started") ----
@@ -3158,7 +3236,14 @@ export class Swarm {
     await this.#watchBudget().catch((error) => log.info('swarm: looking at aib-shared sizes failed (%s)', error instanceof Error ? error.message : error));
     await this.#adoptStrays().catch((error) => log.info('swarm: looking for worktrees with no record failed (%s)', error instanceof Error ? error.message : error));
     const subs = Object.values(readSubagents(this.ctx.stateDir));
-    if (!subs.length && !this.registry.all().some(pending)) return;
+    if (!subs.length && !this.registry.all().some(pending)) { // nothing at work: only the stale landable copies are looked at (once a minute)
+      if (this.clock() - this.#idleLandableAt < 60_000) return;
+      this.#idleLandableAt = this.clock();
+      const idle = obj(await this.ctx.host.liveList());
+      if (idle.instanceId === 'host-unavailable') return;
+      await this.#sweepLandables((Array.isArray(idle.connections) ? idle.connections : []).map(obj).filter((c) => !c.closed));
+      return;
+    }
     const listing = obj(await this.ctx.host.liveList());
     if (listing.instanceId === 'host-unavailable') return;
     const chats = (Array.isArray(listing.connections) ? listing.connections : []).map(obj).filter((c) => !c.closed);

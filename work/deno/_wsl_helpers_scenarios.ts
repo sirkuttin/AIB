@@ -423,6 +423,36 @@ export async function conflicts(env: Env): Promise<void> {
 }
 
 /**
+ * A stale `-landable` copy (owner 2026-12-13, D2): a closed helper's landing clashes and leaves the copy; the main agent merges the
+ * helper's branch by hand and main moves on. The copy holds nothing new, so the distro drops it at the next sweep, by content (the
+ * landable commit itself is never in main), and the conflict is not told again.
+ */
+export async function staleLandable(env: Env): Promise<void> {
+  await withLab(env, async (lab, repo) => {
+    const b = await lab.start({ title: 'B', owns: ['src/b/**'] });
+    await commitIn(env, b.linux, 'other.txt', 'helper b line\n', 'helper b');
+    await commitIn(env, repo, 'other.txt', 'main other line\n', 'main other');
+    lab.close(b.chat);
+    await lab.swarm.registry.patch(b.id, { state: 'done' });
+    assertEquals((await lab.swarm.tool(PARENT, 'merge_helper', { helper: b.id }))[0], 200);
+    await lab.swarm.poll();
+    const branch = lab.swarm.registry.get(b.id)!.worktree.branch;
+    await until('the landable branch', async () => (await env.git(repo, 'branch', '--list', `${branch}-landable`)).includes('landable'));
+    const told = lab.steers().filter((t) => t.includes('conflicts')).length;
+    // the main agent merges the helper's branch by hand (the helper's line wins), and main moves on
+    await env.git(repo, '-c', 'user.name=t', '-c', 'user.email=t@e', 'merge', '-q', '-X', 'theirs', '--no-edit', branch);
+    await commitIn(env, repo, 'other.txt', 'a later main line\n', 'main moves on');
+    for (const ahead of [120_000, 300_000, 600_000]) {
+      lab.swarm.clock = () => Date.now() + ahead;
+      await lab.swarm.poll();
+    }
+    await until('the stale copy is gone', async () => !(await env.git(repo, 'branch', '--list', `${branch}-landable`)).includes('landable'));
+    assertEquals(await env.git(repo, 'show', 'main:other.txt'), 'a later main line', 'main untouched');
+    assertEquals(lab.steers().filter((t) => t.includes('conflicts')).length, told, 'no further conflict line');
+  });
+}
+
+/**
  * Stop keeps the work on the helper's branch; the stopped helper's work is unlanded work the main agent can list, diff, land or
  * discard (kept on a studio/discarded branch).
  */

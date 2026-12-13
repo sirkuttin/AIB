@@ -84,6 +84,8 @@ export interface Helper {
   ended?: { at: number; why: string; processes: number };
   /** When its worktree and branch were removed (cleanup: after a merge, once its chat is closed). */
   cleanedAt?: number;
+  /** The conflict the main agent was told last: `<target tip>:<files>`. The same conflict on the same tip is never told twice (service.ts #conflictRepeats). */
+  lastConflict?: string;
   /** The chat's name ("<title> (<agent>)") was written to the chat names once; an owner's rename or clear is never put back. */
   named?: boolean;
   /**

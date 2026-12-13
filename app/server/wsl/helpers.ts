@@ -138,6 +138,24 @@ export async function wslHelperBranchDrop(distro: string, project: string, branc
   }
 }
 
+/**
+ * The stale `-landable` branches of a WSL project, settled in its distro (worktrees/landable.ts). Never starts the distro: [] when it is
+ * not running, too old to know the call, or cannot answer now.
+ */
+export async function wslHelperLandables(
+  distro: string,
+  params: HelperMethods['helper.landables']['params'],
+): Promise<HelperMethods['helper.landables']['result']['results']> {
+  const host = peekWslHost(distro);
+  if (!host || host.state !== 'ready') return [];
+  try {
+    return (await host.call('helper.landables', params, { timeoutMs: CALL_MS })).results;
+  } catch (error) {
+    if (!missing(error)) log.warning('wsl: the landable branches of a project could not be settled: %s', why(error));
+    return [];
+  }
+}
+
 /** Remove a helper's worktree by its record key (never confirmed: git refuses a worktree with edits). 'gone' when the distro can't be asked. */
 export async function wslHelperRemove(distro: string, key: string): Promise<'removed' | 'pending' | 'gone'> {
   try {

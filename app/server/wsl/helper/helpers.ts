@@ -9,6 +9,7 @@
  *   helper.facts    what the swarm reads: branch tips, dirty files, the target branch, the report's counts, files a landing changed
  *   helper.work     unlanded work (worktrees/subagent_work.ts): status, a patch, or the work kept on studio/discarded/<name>
  *   helper.branch   drop a helper's branch (or its `-landable` branch) once its work is in the target
+ *   helper.landables  drop the project's stale `-landable` branches whose work is in the target by content
  *   helper.apply    Undo / Merge again (swarm/undo.ts applyChange)
  *   helper.refresh  a landed helper's copy goes back to the target's tip for its next job (swarm/refresh.ts)
  *
@@ -22,6 +23,7 @@ import * as wt from '../../worktrees/worktrees.ts';
 import * as merge from '../../worktrees/merge.ts';
 import { landSubagentWork } from '../../worktrees/subagent_land.ts';
 import { keepWork, workDiff, workStatus } from '../../worktrees/subagent_work.ts';
+import { settleLandables } from '../../worktrees/landable.ts';
 import { applyChange } from '../../swarm/undo.ts';
 import { refreshCopy } from '../../swarm/refresh.ts';
 import { isDict } from '../../core/py.ts';
@@ -244,6 +246,16 @@ export function helperMethods(data: string): Handlers {
       if (!wt.lexists(project)) return { dropped: false };
       const done = await wt.git(['branch', '-D', branch], project, { check: false });
       return { dropped: done.returncode === 0 };
+    },
+
+    /** The project's `-landable` branches whose work is in the target by content go (worktrees/landable.ts): the stale copies of a conflict. */
+    'helper.landables': async (p) => {
+      const project = absPath(p.project, 'project');
+      const asked = text(p.target, 200);
+      if (asked && (!TARGET.test(asked) || asked.startsWith('-'))) throw new RpcError('target must be a branch name', BAD_PARAMS);
+      const skip = new Set(Array.isArray(p.skip) ? p.skip.filter((x): x is string => typeof x === 'string').slice(0, 200) : []);
+      const results = await settleLandables(project, { ...(asked ? { target: asked } : {}), dry: p.dry === true, limit: 10, skip: (b) => skip.has(b) });
+      return { results: results.map(({ branch, tip, action, why }) => ({ branch, tip, action, why })) };
     },
 
     /** A landed helper that is still open as a chat gets its next job: its copy is reset to the target's tip (swarm/refresh.ts). */

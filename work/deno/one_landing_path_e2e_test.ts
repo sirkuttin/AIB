@@ -17,7 +17,7 @@ import { makeRepo, read, runGit, write } from './_worktree_fixtures.ts';
 import { assertInvariants } from './_invariants.ts';
 import { Connection } from '../../app/server/acp/connection.ts';
 import { Aib } from '../../app/server/host/aib.ts';
-import { Swarm } from '../../app/server/swarm/service.ts';
+import { newLanding, Swarm } from '../../app/server/swarm/service.ts';
 import { readHandoffs } from '../../app/server/swarm/handoff.ts';
 import type { Helper } from '../../app/server/swarm/registry.ts';
 import { pathOf } from '../../app/server/state/paths.ts';
@@ -705,5 +705,100 @@ Deno.test({
       OWN_WORK.recheckS = 30;
       stopPids(test.pid, test.child);
     }
+  },
+});
+
+// ---- stale `-landable` copies (owner 2026-12-13, D2: "recurring false conflicts with master") ---------------------------------------
+const branches = (project: string, glob: string) => runGit(project, 'branch', '--list', glob).split('\n').map((l) => l.replace(/^[*+ ]+/, '').trim()).filter(Boolean);
+const conflictLines = (lines: { op: string; text: string }[]) => lines.filter((l) => l.text.includes('did not land') || l.text.includes("didn't land") || l.text.includes('conflicts with'));
+
+Deno.test({
+  ...T,
+  name: 'a conflict leaves a -landable copy; main merges it by hand and moves on: the next sweep drops the copy and no conflict line repeats',
+  async fn() {
+    await using box = new Box();
+    const main = await box.aib.connect('claude', box.project, null, {});
+    await settle(main);
+    const lines = told(box);
+    const { path } = box.subagent(main.id, 'tracked.txt', 'the subagent version\n', 'done', { description: 'Clash', commit: true });
+    write(box.project, 'tracked.txt', 'the main version\n');
+    runGit(box.project, 'commit', '-q', '-am', 'main moved on');
+    await polls(box, 2);
+    await until(() => conflictLines(lines).length > 0, 'the conflict wake', 15);
+    await settle(main);
+    assertEquals(branches(box.project, 'studio/*-landable'), ['studio/sub-test1-landable'], 'the clean copy was made');
+    // the main agent merges the real branch by hand (the sub's version wins the clash), then main moves on again
+    runGit(box.project, 'merge', '-q', '-X', 'theirs', '--no-edit', 'studio/sub-test1');
+    write(box.project, 'tracked.txt', 'a later main version\n');
+    runGit(box.project, 'commit', '-q', '-am', 'main moves on again');
+    // its worktree, branch and record are long gone (a discard or a release): only the stale copy is left behind
+    runGit(box.project, 'worktree', 'unlock', path);
+    runGit(box.project, 'worktree', 'remove', '--force', path);
+    runGit(box.project, 'branch', '-D', 'studio/sub-test1');
+    Deno.writeTextFileSync(pathOf(box.state, 'subagent-worktrees.json'), JSON.stringify({ version: 1, subagents: {} }));
+    assertEquals(branches(box.project, 'studio/*-landable').length, 1);
+    const said = conflictLines(lines).length;
+    box.swarm.clock = () => Date.now() + 120_000;
+    await polls(box, 3);
+    assertEquals(branches(box.project, 'studio/*-landable'), [], 'its work is in main by content: the copy goes');
+    box.swarm.clock = () => Date.now() + 600_000;
+    await polls(box, 4);
+    assertEquals(conflictLines(lines).length, said, 'no further conflict line: ' + JSON.stringify(conflictLines(lines)));
+    assertEquals(read(box.project, 'tracked.txt'), 'a later main version\n', 'main untouched');
+  },
+});
+
+Deno.test({
+  ...T,
+  name: 'a real conflict that stays: told once, and its -landable copy is kept while main moves on without taking its work',
+  async fn() {
+    await using box = new Box();
+    const main = await box.aib.connect('claude', box.project, null, {});
+    await settle(main);
+    const lines = told(box);
+    box.subagent(main.id, 'tracked.txt', 'the subagent version\n', 'done', { description: 'Clash', commit: true });
+    write(box.project, 'tracked.txt', 'the main version\n');
+    runGit(box.project, 'commit', '-q', '-am', 'main moved on');
+    await polls(box, 2);
+    await until(() => conflictLines(lines).length > 0, 'the conflict wake', 15);
+    await settle(main);
+    write(box.project, 'other.txt', 'main moves on elsewhere\n');
+    runGit(box.project, 'add', 'other.txt');
+    runGit(box.project, 'commit', '-q', '-m', 'unrelated main commit');
+    for (const ahead of [120_000, 300_000, 600_000]) {
+      box.swarm.clock = () => Date.now() + ahead;
+      await polls(box, 2);
+    }
+    assertEquals(branches(box.project, 'studio/*-landable'), ['studio/sub-test1-landable'], 'unmerged work is never dropped');
+    assertEquals(conflictLines(lines).length, 1, JSON.stringify(conflictLines(lines)));
+  },
+});
+
+Deno.test({
+  ...T,
+  name: 'a lead whose landing clashes again on the same main tip is not told again; a new main tip that still clashes is told once more',
+  async fn() {
+    await using box = new Box();
+    const main = await box.aib.connect('claude', box.project, null, {});
+    await settle(main);
+    const lines = told(box);
+    const lead = await box.lead(main.id, '', 'tracked.txt', 'the lead version\n');
+    write(box.project, 'tracked.txt', 'the main version\n');
+    runGit(box.project, 'commit', '-q', '-am', 'main moved on');
+    const queue = () =>
+      box.swarm.registry.update(lead.id, (cur) => (cur ? { ...cur, state: 'done', landing: newLanding('merge', 'tool', Date.now(), 1) } : null));
+    await queue();
+    await polls(box, 2);
+    await until(() => conflictLines(lines).length === 1, 'the first conflict line', 15);
+    for (let i = 0; i < 3; i++) {
+      await queue();
+      await polls(box, 2);
+    }
+    assertEquals(conflictLines(lines).length, 1, 'same tip, same files: said once ' + JSON.stringify(conflictLines(lines)));
+    write(box.project, 'tracked.txt', 'the main version, edited again\n');
+    runGit(box.project, 'commit', '-q', '-am', 'main moved again');
+    await queue();
+    await polls(box, 2);
+    await until(() => conflictLines(lines).length === 2, 'the new tip is told', 15);
   },
 });
