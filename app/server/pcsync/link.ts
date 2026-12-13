@@ -125,6 +125,8 @@ export class LinkManager {
   #links = new Map<string, Link>();
   #dialers = new Map<string, Dialer>();
   #pending = new Set<WebSocket>();
+  /** Sockets this PC dialed that have not finished the hello exchange (stop() must close them too). */
+  #dialing = new Set<WebSocket>();
   #running = false;
   #poller: Timer | undefined;
   #seenOnline = new Map<string, boolean>();
@@ -192,7 +194,8 @@ export class LinkManager {
     for (const d of this.#dialers.values()) clearTimeout(d.timer);
     this.#dialers.clear();
     for (const link of [...this.#links.values()]) this.#drop(link, CLOSE.off, 'sync is off');
-    for (const ws of this.#pending) closeSocket(ws, CLOSE.off, 'sync is off');
+    for (const ws of [...this.#pending, ...this.#dialing]) closeSocket(ws, CLOSE.off, 'sync is off');
+    this.#dialing.clear();
     this.#pending.clear();
     this.#seenOnline.clear();
   }
@@ -288,11 +291,13 @@ export class LinkManager {
       } catch {
         return resolve('failed');
       }
+      this.#dialing.add(ws);
       let settled = false;
       const timer = setTimeout(() => done('failed', 4408, 'no answer'), this.timings.connectMs);
       const done = (result: 'linked' | 'failed' | 'refused' | 'duplicate', code = 0, reason = '') => {
         if (settled) return;
         settled = true;
+        this.#dialing.delete(ws);
         clearTimeout(timer);
         if (code) closeSocket(ws, code, reason);
         resolve(result);
@@ -310,6 +315,7 @@ export class LinkManager {
         if (typeof event.data !== 'string' || event.data.length > MAX_HELLO_BYTES) return done('failed', CLOSE.badFrame, 'bad hello');
         const frame = parseFrame(event.data, true);
         if (!frame.ok || frame.value.t !== 'hello' || frame.value.host !== peer.host) return done('failed', CLOSE.badFrame, 'bad hello');
+        if (!this.#running) return done('failed', CLOSE.off, 'sync is off'); // stop() came while this dial was in flight: no link may come up
         const link = this.#register(peer, ws, 'out', own.host, frame.value.caps ?? []);
         done(link ? 'linked' : 'duplicate', link ? 0 : CLOSE.duplicate, 'duplicate');
       };
