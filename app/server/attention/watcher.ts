@@ -366,7 +366,7 @@ export class AttentionWatcher {
   async #requests(c: Json, needs: number): Promise<[string[], string]> {
     const id = str(c.id, 100);
     const elicitations = (Array.isArray(c.elicitations) ? c.elicitations : []).map((e) => str(obj(e).key, 300)).filter(Boolean);
-    const sig = `${needs}|${elicitations.join(',')}|${c.auth ? 1 : 0}`;
+    const sig = `${needs}|${elicitations.join(',')}|${c.auth ? 1 : 0}|${Math.trunc(Number(obj(c.attention).cards) || 0)}`;
     const known = this.#needKeys.get(id);
     if (known && known[0] === sig) return [known[1], known[2]];
     const cursor = Math.max(0, Math.trunc(Number(c.cursor) || 0));
@@ -515,6 +515,7 @@ export class AttentionWatcher {
         }
         continue;
       }
+      this.#needKeys.delete(id); // not waiting any more: the next card is read afresh (and announced)
       const ended = attention.turnEndedAt;
       const turnKey = typeof ended === 'string' && ended ? `turn|${key}|${ended}` : '';
       if (phase === 'stalled') {

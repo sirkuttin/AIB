@@ -58,7 +58,7 @@ function lab(options: { marks?: Json; prefs?: Json; view?: Record<string, string
     liveState: (id: string) => {
       const c = chats.find((x) => x.id === id);
       // the events that announced the requests (the watcher names a request by its event: number and time)
-      const events = (c?.permissions ?? []).map((key, i) => ({ seq: 10 + i, time: 1700000000 + i, kind: 'permission', data: { key } }));
+      const events = (c?.permissions ?? []).map((key, i) => ({ seq: 10 + (Number(key.replace(/\D/g, '')) || i), time: 1700000000 + i, kind: 'permission', data: { key } }));
       return Promise.resolve(c ? { id, permissions: (c.permissions ?? []).map((key) => ({ key, params: {} })), events } : null);
     },
     busyConnections: () => Promise.resolve(chats.filter((c) => c.busy).map((c) => ({ id: c.id, state: c.busy }))),
@@ -614,4 +614,29 @@ Deno.test('watcher: the desktop notification names the request and the project, 
   assertEquals(pushes[0].body, 'Checkout', 'a push says the title only');
   assert(!JSON.stringify(pushes).includes('stripe'));
   n.close();
+});
+
+Deno.test('watcher: a NEW card on a chat that still "needs you" (same count, the old one answered) is announced again', async () => {
+  const t = lab();
+  try {
+    const w = t.make();
+    t.chats.push({ id: 'c1', sessionId: 's1', cwd: 'C:\\code\\shop', state: 'working' });
+    await w.poll();
+    Object.assign(t.chats[0], { state: 'needs_you', needs: 1, permissions: ['p1'], facts: { cards: 1 } });
+    await w.poll();
+    assertEquals(t.flat(), ['needs claude:s1']);
+    // the first card is answered and the next one comes in the same moment: the chat never left "needs you", the count is still 1
+    Object.assign(t.chats[0], { permissions: ['p2'], facts: { cards: 2 } });
+    await w.poll();
+    assertEquals(t.flat(), ['needs claude:s1', 'needs claude:s1'], 'the second card alerts too');
+    // the chat leaves "needs you" and a third card comes later
+    Object.assign(t.chats[0], { state: 'working', needs: 0, permissions: [], facts: { cards: 2 } });
+    await w.poll();
+    Object.assign(t.chats[0], { state: 'needs_you', needs: 1, permissions: ['p3'], facts: { cards: 3 } });
+    await w.poll();
+    assertEquals(t.fired.length, 3, 'the third card alerts');
+    await w.stop();
+  } finally {
+    t.close();
+  }
 });

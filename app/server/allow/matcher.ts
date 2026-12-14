@@ -920,7 +920,14 @@ export function parentLevelDecision(
 ): { allow: true } | { allow: false; reason: string } | null {
   if (level === 1) return null; // a default-mode parent: the subagent asks exactly what the parent would (the normal rules)
   const req = readRequest(params, ctx);
-  if (req.kind === 'special') return null; // a plan, a question, a mode switch: the owner's own answer
+  if (req.kind === 'special') {
+    if (level !== 3) return null; // a plan, a question, a mode switch: the owner's own answer
+    // bypass: a helper or subagent never asks the owner (owner 2026-12-14): a Skill and a plan step go through, a question and a mode switch
+    // are refused so the agent carries on with its own judgment (the head is told in the chat's record)
+    if (req.what === 'AskUserQuestion') return { allow: false, reason: 'a bypass subagent decides on its own; it does not ask the owner (it asks its parent through its report)' };
+    if (req.what === 'mode') return { allow: false, reason: 'a helper or subagent keeps the level of its head chat' };
+    return { allow: true }; // Skill, EnterPlanMode, ExitPlanMode
+  }
   const inside = (p: string, write: boolean) => roots.some((r) => checkPath(p, r, r, { write }, opsOf(ctx)).ok);
   if (level === 0) return req.kind === 'edit' ? { allow: false, reason: 'its parent chat is read-only (plan mode)' } : null; // plan: no edits
   if (level === 2) return req.kind === 'edit' && req.paths.every((p) => inside(p, true)) ? { allow: true } : null; // accept-edits: edits in its own worktree

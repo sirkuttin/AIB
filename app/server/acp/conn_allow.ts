@@ -2,7 +2,7 @@
  * Connection methods: permission requests (allow rules, Linux facts, cards) and elicitations.
  * Moved out of connection.ts (no change).
  */
-import { type MatchContext, PARENT_LEVEL, parentLevelDecision } from '../allow/matcher.ts';
+import { type MatchContext, PARENT_LEVEL, parentLevelDecision, readRequest } from '../allow/matcher.ts';
 import { PARENT_LEVELS } from '../swarm/levels.ts';
 import { baseAgent } from '../agents/claude_family.ts';
 import { isAutoApproved } from '../allow/own_tools.ts';
@@ -81,6 +81,7 @@ export const allowMethods = {
     if (inherited) {
       const no = (Array.isArray(options) ? options : []).find((o) => isDict(o) && o.kind === 'reject_once') as Json | undefined;
       const optionId = inherited.allow ? allow.optionId : no && isStr(no.optionId) ? no.optionId : null;
+      this.$logPermission('auto', params, inherited.allow ? 'allow' : 'deny', inherited.allow ? PARENT_LEVEL.label : inherited.reason);
       gate.log.record(this.id, { key: once, optionId: optionId ?? '', ruleId: PARENT_LEVEL.id, label: PARENT_LEVEL.label, flagged: false, time: Date.now() });
       this.recordedEvent('permission_auto', {
         sessionId: get(params, 'sessionId'),
@@ -100,6 +101,7 @@ export const allowMethods = {
       return false;
     }
     if (!result.allow) return false;
+    this.$logPermission('auto', params, 'allow', result.label);
     gate.log.record(this.id, {
       key: once,
       optionId: allow.optionId,
@@ -134,8 +136,11 @@ export const allowMethods = {
     const id = isDict(call) ? get(call, 'toolCallId') : null;
     const seen = isStr(id) ? this.$tools.get(id) : undefined;
     const sid = get(params, 'sessionId');
-    const sub = seen ? !seen.main || !!seen.parent : isStr(sid) && !!this.sessionId && sid !== this.sessionId;
-    if (!sub) return null;
+    const subagent = seen ? !seen.main || !!seen.parent : isStr(sid) && !!this.sessionId && sid !== this.sessionId;
+    // a helper works for its head exactly like a subagent (owner 2026-12-14): its OWN session is decided at the head's level too
+    // (the helper's mode follows the head's live mode, swarm/levels.ts), not by the owner-facing rules
+    const helper = this.swarm?.role === 'helper';
+    if (!subagent && !helper) return null;
     try {
       const ctx = this.allowContext(params);
       // the folders a subagent works in: the chat's own, the one recorded for this call, and every worktree AIB made for its subagents
@@ -146,6 +151,20 @@ export const allowMethods = {
       const own = seen?.parent && this.subagentWorktree ? this.subagentWorktree(seen.parent) : null;
       if (own) roots.push(own);
       roots.push(...(this.subagentFolders?.() ?? []).slice(0, 300));
+      if (this.scratchDir) roots.push(this.scratchDir); // AIB's own scratch and review folders (a helper renders and saves there)
+      if (this.reviewDir) roots.push(this.reviewDir);
+      const req = readRequest(params, ctx);
+      if (req.kind === 'special' && !subagent) {
+        // a helper's OWN session is a main chat to the owner (owner 2026-12-14): its question reaches him in its chat at every level
+        if (req.what === 'AskUserQuestion') return null;
+        // an agent-initiated switch to the same or a lower level passes; a broader (or unreadable) one is refused
+        if (req.what === 'mode' && level === 3) {
+          const raw = isDict(call) ? get(call, 'rawInput') : null;
+          const target = isDict(raw) ? [raw.mode, raw.modeId, raw.mode_id, raw.target].find(isStr) : undefined;
+          const to = isStr(target) && table ? table.findIndex((ids) => ids.includes(target)) : -1;
+          if (to >= 0 && to <= level) return { allow: true };
+        }
+      }
       return parentLevelDecision(params, ctx, roots, level as 0 | 1 | 2 | 3);
     } catch (error) {
       log.exception(error, 'Parent level: could not decide a subagent request; it asks');
@@ -153,9 +172,30 @@ export const allowMethods = {
     }
   },
 
+  /** One INFO line for every card raised and every automatic answer: the trail of who was asked what and why. */
+  $logPermission(this: Connection, what: 'card' | 'auto', params: Json, decision: string, reason: string): void {
+    try {
+      const call = get(params, 'toolCall');
+      const id = isDict(call) ? get(call, 'toolCallId') : null;
+      const seen = isStr(id) ? this.$tools.get(id) : undefined;
+      const sid = get(params, 'sessionId');
+      const session = seen ? (!seen.main || seen.parent ? 'sub' : 'main') : isStr(sid) && this.sessionId && sid !== this.sessionId ? 'sub' : 'main';
+      const mode = get(this.$modes(), 'currentModeId');
+      const table = PARENT_LEVELS[baseAgent(this.provider)];
+      const level = isStr(mode) && table ? table.findIndex((ids) => ids.includes(mode)) : -1;
+      log.info(
+        'permission %s: chat %s role %s session %s tool %s mode %s level %s decision %s reason %s',
+        what, this.id, this.swarm?.role ?? 'chat', session, seen?.toolName ?? (isDict(call) ? pyStr(get(call, 'title', '')).slice(0, 60) : '?'),
+        isStr(mode) ? mode : '?', level, decision, reason,
+      );
+    } catch { /* logging never breaks a request */ }
+  },
+
   /** A permission request becomes a card the user answers. */
   $permissionCard(this: Connection, message: Json, params: Json): void {
     const key = hex(12);
+    this.$logPermission('card', params, 'ask the owner', 'no rule answered it');
+    this.$cardsRaised++;
     this.permissions.set(key, { rpcId: message.id, params });
     this.event('permission', { key, params });
   },

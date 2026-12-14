@@ -1251,10 +1251,46 @@ print("hello")
         mk(2, 'npm test', 'execute', { tool: 'Bash', claude: { command: 'npm test' }, codex: { command: ['bash', '-lc', 'npm test'], cwd: base } });
         mk(3, 'Edit outside', 'edit', { tool: 'Write', claude: { file_path: outside }, codex: { changes: { [outside]: { type: 'add', content: 'x' } } }, locations: [{ path: outside }] });
         mk(4, 'pkill node', 'execute', { tool: 'Bash', claude: { command: 'pkill node' }, codex: { command: ['bash', '-lc', 'pkill node'], cwd: base } });
+        if (shape === 'claude') {
+          mk(5, 'Skill', 'other', { tool: 'Skill', claude: { skill: 'x' }, codex: {} });
+          mk(6, 'AskUserQuestion', 'other', { tool: 'AskUserQuestion', claude: { questions: [] }, codex: {} });
+        }
         subAsks = { key, outFile, want: calls.length, got: {}, labels: Object.fromEntries(calls.map((c) => [c.id, c.label])) };
         for (const c of calls) {
           updateOn(c.child, { sessionUpdate: 'tool_call', toolCallId: c.id, title: c.label, kind: c.call.kind, status: 'pending', _meta: c.call._meta });
           emit({ id: c.id, method: 'session/request_permission', params: { sessionId: c.child, toolCall: c.call, options: option } });
+        }
+      } else if (promptText.startsWith('main-asks:')) {
+        // 'main-asks:<claude|codex>:<outfile>': the chat's OWN (main) session asks (a helper's own request, not a subagent's): a shell
+        // command with a $VAR path, a hard-blocked worktree removal, a command outside the folder, and (claude) a Skill and an
+        // AskUserQuestion. The outcomes go to <outfile> like 'sub-asks:'.
+        const [, shape, ...rest] = promptText.split(':');
+        const outFile = rest.join(':');
+        const base = sessionCwd || process.cwd();
+        const calls = [];
+        const option = [{ optionId: 'allow_once', name: 'Allow once', kind: 'allow_once' }, { optionId: 'reject_once', name: 'Reject', kind: 'reject_once' }];
+        const mk = (i, label, kind, tool, claude, codex) => {
+          const id = `subq-main-${i}`;
+          const meta = { claudeCode: { toolName: tool } };
+          calls.push({ id, label, call: shape === 'claude'
+            ? { toolCallId: id, title: label, kind, status: 'pending', rawInput: claude, _meta: meta }
+            : { toolCallId: id, title: label, kind, status: 'pending', rawInput: codex } });
+        };
+        const sh = (command) => [{ command }, { command: ['bash', '-lc', command], cwd: base }];
+        mk(0, 'rm -f $S/*', 'execute', 'Bash', ...sh('S=out; rm -f $S/*'));
+        mk(1, 'worktree remove', 'execute', 'Bash', ...sh('git worktree remove x'));
+        const up = path.resolve(base, '..');
+        // outside its folder: Codex names the command's cwd; Claude's shell cwd is the chat's, so it edits a file outside instead
+        if (shape === 'claude') mk(2, 'cd outside', 'edit', 'Write', { file_path: path.join(up, 'outside-main-' + process.pid, 'x.txt') }, {});
+        else mk(2, 'cd outside', 'execute', 'Bash', {}, { command: ['bash', '-lc', 'ls'], cwd: up });
+        if (shape === 'claude') {
+          mk(3, 'Skill', 'other', 'Skill', { skill: 'x' }, {});
+          mk(4, 'AskUserQuestion', 'other', 'AskUserQuestion', { questions: [] }, {});
+        }
+        subAsks = { key, outFile, want: calls.length, got: {}, labels: Object.fromEntries(calls.map((c) => [c.id, c.label])) };
+        for (const c of calls) {
+          updateOn(SID(), { sessionUpdate: 'tool_call', toolCallId: c.id, title: c.label, kind: c.call.kind, status: 'pending', _meta: c.call._meta });
+          emit({ id: c.id, method: 'session/request_permission', params: { sessionId: SID(), toolCall: c.call, options: option } });
         }
       } else if (promptText === 'child-ask') {
         waiting.child = key;

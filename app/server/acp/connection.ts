@@ -205,6 +205,8 @@ export class Connection {
   eventImageBytes = 0;
   permissions = new Map<string, AgentRequest>();
   elicitations = new Map<string, AgentRequest>();
+  /** Approval cards raised since this chat started (attention().cards; the watcher's cache of a waiting chat's requests). */
+  $cardsRaised = 0;
   withdrawn = new Map<string, string>();
   auth: AuthState | null = null;
   authMethods: AuthMethod[] = [];
@@ -1465,6 +1467,7 @@ export class Connection {
     return {
       state,
       needs: state === 'closed' ? 0 : needs,
+      cards: this.$cardsRaised, // how many approval cards this chat ever raised: a new card is new news even at the same count
       turnEndedAt: iso(this.turnEndedAt),
       endedHow: this.turnFailedAt && this.turnFailedAt >= (this.turnEndedAt ?? 0) ? 'failed' : this.$turnEndedHow,
       busySince: iso(started),

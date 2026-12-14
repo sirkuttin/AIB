@@ -27,6 +27,7 @@ class Lab {
   readonly work = this.dir + SEP + 'app';
   readonly host: FakeWslHost;
   readonly aibs: Aib[] = [];
+  modes = false; // the fake offers Claude's modes (a test that picks a mode)
   constructor() {
     Deno.mkdirSync(this.work + SEP + 'src', { recursive: true });
     Deno.mkdirSync(this.dir + SEP + 'other', { recursive: true });
@@ -42,7 +43,8 @@ class Lab {
     aib.connectionFactory = (_command, cwd, provider, options) => {
       const wsl = options?.wsl ? { ...options.wsl, program: undefined } : options?.wsl;
       // every agent names its session differently (two chats of one project at once)
-      return new Connection([NODE, FAKE_UNIQUE, '--cancel-aware'], cwd, provider, {
+      const picked = this.modes;
+      return new Connection([NODE, FAKE_UNIQUE, '--cancel-aware', ...(picked ? ['--claude-modes'] : [])], cwd, provider, {
         ...options,
         wsl,
       });
@@ -141,5 +143,38 @@ Deno.test({
     assertEquals(status, 200, JSON.stringify(saved));
     assertEquals((saved as Json).alsoAllowed, 1);
     await until(() => said(b).includes('allow outcome=yes;'), 'b answered by the new rule', 10);
+  },
+});
+
+Deno.test({
+  name: "allow wsl chat: a bypass WSL helper's OWN session is answered at the head's level, never a card (owner bug 2026-12-14)",
+  ...T,
+  async fn() {
+    await keeperBinary();
+    await using lab = new Lab();
+    lab.modes = true;
+    const aib = lab.aib();
+    aib.allow!.store.setEnabled(true);
+    const c = await aib.connect('claude', REF, null, { picks: { mode: 'bypassPermissions' } }) as Connection;
+    c.swarm = { role: 'helper', parent: 'head' };
+    const file = lab.dir + SEP + 'own.json';
+    await aib.liveCall('prompt', { id: c.id, text: `main-asks:claude:${file}`, clientMessageId: 'h1' });
+    const asked: string[] = [];
+    await until(() => {
+      for (const [key, p] of [...c.permissions]) {
+        asked.push(String(((p.params as Json).toolCall as Json).title));
+        c.permission(key, 'reject_once');
+      }
+      try {
+        return Deno.statSync(file).isFile;
+      } catch {
+        return false;
+      }
+    }, `the outcomes (mode ${JSON.stringify((c.settings.modes as Json)?.currentModeId)}, cards ${[...c.permissions.values()].map((p) => JSON.stringify((p.params as Json).toolCall))})`, 15);
+    assertEquals(asked, ['AskUserQuestion'], 'only the helper own question reaches the owner');
+    const got = JSON.parse(Deno.readTextFileSync(file)) as Record<string, string>;
+    assertEquals(got['rm -f $S/*'], 'allow_once');
+    assertEquals(got['worktree remove'], 'reject_once');
+    assertEquals(got['Skill'], 'allow_once');
   },
 });

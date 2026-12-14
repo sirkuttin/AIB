@@ -69,6 +69,8 @@ interface Facts {
   helperEnded: boolean;
   stale: { main: string[]; helper: string[] };
   resumedJobs: number;
+  /** A bypass helper's OWN session's `rm -f $S/*` in its worktree: the decision at its head's level (null: it would ask the owner). */
+  ownRequest: string;
 }
 
 async function gather(): Promise<Facts> {
@@ -138,8 +140,17 @@ async function gather(): Promise<Facts> {
     await pause(150);
   }
   const resumedJobs = box.swarm.registry.get(first.id)?.jobs?.length ?? 0;
+  const bypassHead = await box.main('bypassPermissions');
+  const bypassHelper = (await box.helperOf(bypassHead, { provider: 'claude', why: 'own request parity' })).chat;
+  const own = {
+    sessionId: bypassHelper.sessionId,
+    toolCall: { toolCallId: 'own-1', title: 'rm', kind: 'execute', rawInput: { command: 'S=out; rm -f $S/*' } },
+    options: [],
+  };
+  const answer = (bypassHelper as unknown as { $parentLevelAnswer(p: unknown): { allow: boolean } | null }).$parentLevelAnswer(own);
+  const ownRequest = answer === null ? 'asks the owner' : answer.allow ? 'allow' : 'deny';
   assertInvariants(box.state, (await box.aib.liveList()) as never);
-  return { parentLevel, helperLevel, mainHelpersCounted, phoneRows, helperEnded, stale, resumedJobs, autoLanded };
+  return { parentLevel, helperLevel, mainHelpersCounted, phoneRows, helperEnded, stale, resumedJobs, autoLanded, ownRequest };
 }
 
 const readTree = (project: string, file: string): boolean => runGit(project, 'ls-tree', '-r', '--name-only', 'HEAD').split(/\r?\n/).includes(file);
@@ -258,6 +269,11 @@ const CAPABILITIES: Capability[] = [
       row !== 'helper' || !nativeOffByConfig('opencode') || actionsOf('helper', 'helper').includes('start') ? OK : no(
         'an agent whose native subagents are off (OpenCode-style) has no isolated parallel work inside a helper: it cannot start helpers (owner decision), so its own subagents stay on and are asked not to edit files',
       ),
+  },
+  {
+    name: 'own-request-head-level',
+    note: "a helper's OWN session request is decided at its head's level like a subagent's (bypass: answered, never a card for the owner)",
+    run: (row) => row !== 'helper' || facts.ownRequest === 'allow' ? OK : no(`a bypass helper's own request: ${facts.ownRequest}, want allow`),
   },
   {
     name: 'undo-per-job',
