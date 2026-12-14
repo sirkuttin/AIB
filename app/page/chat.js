@@ -6110,7 +6110,8 @@
     const key = aliasKey(c),
       a = paneActEntry(key),
       now = Date.now();
-    let cmdsRead = null;
+    let cmdsRead = null,
+      dataAt = now; // when what this read holds was current (a read served from the cache holds an older snapshot)
     if (c.live && !c.live.closed) {
       /* One read stream per chat: a split pane's mirror (tickMirrors) and the main list read this chat on their own timers; this
          timer runs at the same pace but drifts against them, so it takes any read made within one poll period instead of its own
@@ -6122,6 +6123,8 @@
         collectChildrenFor(a.kids, next, entry);
       }
       a.rows = sortAgents([...a.kids.values()]);
+      // a turn that ended after that snapshot must be read again (else the idle head keeps no "N finished" until the 5 min backstop)
+      if (entry.pulledAt) dataAt = Math.min(now, entry.pulledAt - 1000);
     } else if (isPseudoKey(c.key)) a.rows = [];
     else if (!a.histAt || now - a.histAt > 5000) {
       a.histAt = now;
@@ -6145,7 +6148,7 @@
         } else a.commands = r.commands || [];
       } catch {}
     }
-    a.at = now;
+    a.at = dataAt;
     a.hsig = helperSigOf(key);
   }
   /* Which chats Activity lists: the sidebar's own status words (status-words.js) say Working. */
