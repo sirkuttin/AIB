@@ -88,10 +88,14 @@ export { lastUserText };
 
 export async function applyToastClick(d: ToastActDeps, click: ToastClick): Promise<ToastOutcome> {
   const { act, chat, code } = parseToastArgs(click.args);
+  log.info('notifications: toast click %s (chat %s)', act || '-', chat || '-');
   const opened = (reason: string, target: NotifyTarget | null = openTarget(chat)): ToastOutcome => {
+    log.info('notifications: toast click %s: %s; opening %s', act || '-', reason, target ? `${target.type}${target.key ? ' ' + target.key : ''}` : 'AIB');
     try {
       d.open(target);
-    } catch { /* never fatal */ }
+    } catch (error) {
+      log.info('notifications: toast click could not open (%s)', error);
+    }
     return { done: false, act, reason };
   };
   if (act === 'inbox') return opened('opened', { type: 'inbox' });
@@ -222,7 +226,8 @@ export function startWindowsToasts(
     codes,
     rowOf: (key) => ctx.inbox.latest()?.rows.find((r) => r.key === key) ?? null,
     onActivated: (click) => {
-      if (deps) void applyToastClick(deps, click).catch(() => {});
+      if (!deps) return void log.info('notifications: toast click dropped (the click handler is not ready)');
+      void applyToastClick(deps, click).catch((error) => log.info('notifications: toast click failed (%s)', error));
     },
   });
   deps = toastActDeps(ctx, codes, open, (chat) => toasts.remove(chat));
@@ -239,7 +244,9 @@ export function startWindowsToasts(
   const runPending = () =>
     running = running.then(async () => {
       const out: ToastOutcome[] = [];
-      for (const click of takePending(o.stateDir)) {
+      const pending = takePending(o.stateDir);
+      if (pending.length) log.info('notifications: %d toast click(s) made while AIB was closed', pending.length);
+      for (const click of pending) {
         out.push(await applyToastClick(d, click).catch(() => ({ done: false as const, act: '', reason: 'error' })));
       }
       return out;

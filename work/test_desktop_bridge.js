@@ -422,6 +422,23 @@ test('the Notifications section note: AIB\'s own in the app, the browser\'s perm
   assert.match(note(false), /These apply to this browser only: desktop notifications need this browser's permission\./);
 });
 
+test('multi-window: an inbox target about a chat is answered "no" by a window that does not own that chat', () => {
+  const S = N._state;
+  const opened = [];
+  S.host = {
+    openChat: (k) => opened.push(['chat', k]),
+    openInbox: (k) => opened.push(['inbox', k]),
+    mayOpen: (k) => k !== 'claude:other-window',
+  };
+  withGlobals({ focus() {} }, () => {
+    assert.equal(N.openFromDesktop({ type: 'inbox', key: 'claude:other-window' }), 'no');
+    assert.equal(N.openFromDesktop({ type: 'inbox', key: 'claude:mine' }), 'mine');
+    assert.equal(N.openFromDesktop({ type: 'inbox' }), 'mine', 'the grouped notification has no key: any window');
+  });
+  assert.deepEqual(opened, [['inbox', 'claude:mine'], ['inbox', undefined]]);
+  S.host = null;
+});
+
 test('a click on the app\'s notification opens its chat (openFromDesktop)', () => {
   const S = N._state;
   const opened = [];

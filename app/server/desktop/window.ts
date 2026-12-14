@@ -629,8 +629,25 @@ export class DesktopApp implements WindowsHost {
       return true;
     }
     if (!this.windows.visible().length) await this.showWindow('notification click');
-    const choose: ChooseTarget = target.type === 'chat' ? { chat: target.key } : {};
-    const won = await this.#deliver(() => chooseOrder(choose, this.windows.chooser()), target, tries, waitMs);
+    // An inbox target about one chat (what every notification sends) goes to the window that owns that chat: its project window
+    // lists the chat's row (a window's inbox hides other windows' chats), so the main window's inbox would show nothing. A pop-out
+    // showing the chat is given the chat itself.
+    const key = target.type === 'chat' ? target.key : target.key ?? '';
+    const choose: ChooseTarget = key ? { chat: key } : {};
+    const popOut = target.type === 'inbox' && key ? this.windows.chooser().find((w) => w.kind === 'chat' && w.chat === key) : undefined;
+    if (popOut) {
+      const got = await this.#deliver(() => ({ order: [popOut.w], needsMain: false }), { type: 'chat', key }, 2, waitMs);
+      if (got) {
+        log.info('notify click → window %s opened the chat (its pop-out)', got);
+        return true;
+      }
+    }
+    let won = await this.#deliver(() => chooseOrder(choose, this.windows.chooser()), target, tries, waitMs);
+    if (!won && target.type === 'inbox' && key) {
+      // nobody owns that row: the plain inbox, in the main window or the last used one
+      log.info('notify click → no window owns %s; opening the inbox in the main or last used window', key);
+      won = await this.#deliver(() => chooseOrder({}, this.windows.chooser()), { type: 'inbox' }, tries, waitMs);
+    }
     if (won) {
       log.info('notify click → window %s opened the %s', won, target.type);
       return true;

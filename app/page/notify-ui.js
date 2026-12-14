@@ -192,7 +192,7 @@
   // A {type: 'inbox', key} target opens the inbox on that chat's request, highlighted: the chat on screen does not change.
   function openFromDesktop(target) {
     if (!S.host) return false;
-    if (target && target.type === 'chat' && typeof S.host.mayOpen === 'function' && !S.host.mayOpen(target.key)) return 'no';
+    if (target && (target.type === 'chat' || (target.type === 'inbox' && target.key)) && typeof S.host.mayOpen === 'function' && !S.host.mayOpen(target.key)) return 'no';
     // a routed project or doc (K3 route): this window opens it, or says it is not its own (a pop-out, another window's project)
     if (target && target.type === 'project')
       return typeof S.host.openProject === 'function' && S.host.openProject(String(target.key || '')) ? 'mine' : 'no';

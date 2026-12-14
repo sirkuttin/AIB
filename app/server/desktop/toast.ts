@@ -501,6 +501,8 @@ export class WindowsToasts implements OsNotify {
       return w?.(m);
     }
     if (op === 'activated') {
+      const seen = parseToastArgs(typeof m.args === 'string' ? m.args : '');
+      log.info('notifications: toast click received from the helper (act %s, chat %s)', seen.act || '-', seen.chat || '-'); // never the code
       const inputs: Record<string, string> = {};
       for (const [k, v] of Object.entries(obj(m.inputs))) if (typeof v === 'string') inputs[k.slice(0, 40)] = v.slice(0, 8000);
       try {
@@ -539,6 +541,7 @@ export class WindowsToasts implements OsNotify {
       proc.send({ op: 'show', id, tag, group: TOAST_GROUP, ...content });
     });
     if (answer?.op === 'shown') {
+      log.info('notifications: toast shown (chat %s, via %s)', chat || '-', this.mechanism);
       if (chat) this.#shown.set(tag, { chat, sig });
       return { shown: true, code: 1 };
     }
