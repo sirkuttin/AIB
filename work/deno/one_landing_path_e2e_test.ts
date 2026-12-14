@@ -620,10 +620,10 @@ import { processAlive } from '../../app/server/platform/process_info.ts';
  */
 async function stray(cwd: string, argPath: string): Promise<{ pid: number; child: number }> {
   const out = Deno.makeTempFileSync({ prefix: 'aib-stray-' });
-  const sleeper = 'const c=require("child_process").spawn(process.execPath,["-e","setTimeout(()=>{},600000)"],{stdio:"ignore"});' +
+  const sleeper = 'const c=require("child_process").spawn(process.execPath,["-e","setTimeout(()=>{},600000)"],{stdio:"ignore",windowsHide:true});' +
     'require("fs").writeFileSync(process.argv[1]+".tmp",process.pid+" "+c.pid);require("fs").renameSync(process.argv[1]+".tmp",process.argv[1]+".ok");setTimeout(()=>{},600000)';
   const launcher = `require("child_process").spawn(process.execPath,["-e",${JSON.stringify(sleeper)},${JSON.stringify(out)},${JSON.stringify(argPath)}],` +
-    `{cwd:${JSON.stringify(cwd)},detached:true,stdio:"ignore"}).unref();`;
+    `{cwd:${JSON.stringify(cwd)},detached:true,stdio:"ignore",windowsHide:true}).unref();`;
   const done = await new Deno.Command(NODE_BIN, { args: ['-e', launcher], stdin: 'null', stdout: 'null', stderr: 'null' }).output();
   assert(done.success, 'launcher ran');
   await until(() => {
