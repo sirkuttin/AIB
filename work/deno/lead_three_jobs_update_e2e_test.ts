@@ -176,10 +176,11 @@ Deno.test({
     for (const [i, id] of ids.entries()) work(swarm.registry.get(id)!, `${LEADS[i].owns}/job1.txt`);
     await swarm.poll();
     for (const id of ids) await until(async () => { await swarm.poll(); return !!swarm.registry.get(id)?.landing; }, 'the landing queued', 30);
-    // job 2 for the Level lead is messaged DURING its job-1 landing: it waits (never refused) and goes on release
+    // job 2 for the Level lead is messaged while its job-1 landing only WAITS (queued behind another landing): it is delivered at once
+    // (owner 2026-12-14: a message never waits behind a waiting landing), and job 1 still lands on release
     const during = await swarm.tool(main.id, 'message_helper', { helper: ids[0], text: 'second job for the Level lead' });
     assertEquals(during[0], 200, JSON.stringify(during[1]));
-    assert(String((during[1] as Json).delivered).startsWith('queued'), JSON.stringify(during[1]));
+    assert(!String((during[1] as Json).delivered).startsWith('queued'), JSON.stringify(during[1]));
     assert(!inMain(lab, 'level/job1.txt'), 'job 1 is not landed yet');
     main.landingRelease('other-landing');
     const userTexts = (id: string) => chatOf(id).events.filter((e) => e.kind === 'user').map((e) => String((e.data as Json).text));
@@ -191,7 +192,7 @@ Deno.test({
       }
     }
     for (const [i] of ids.entries()) assert(inMain(lab, `${LEADS[i].owns}/job1.txt`), `${LEADS[i].title}: job 1 landed`);
-    assert(userTexts(ids[0]).some((t) => t.includes('second job for the Level lead')), 'the queued message reached the same chat after the landing');
+    assert(userTexts(ids[0]).some((t) => t.includes('second job for the Level lead')), 'the message reached the same chat');
     await settle(chatOf(ids[0]));
 
     // 2. every lead is mid-job-2: the main agent messages it (the Level lead's first message was judged while the others landed, so it gets
