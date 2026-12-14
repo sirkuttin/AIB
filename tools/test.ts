@@ -1186,6 +1186,12 @@ async function mainPrerelease(options: Options): Promise<number> {
   );
   lines.push(full.line);
   ok &&= full.ok;
+  // the node page tests (work/test_*.js): only the smoke tier ran them, so 5 page-test failures reached a green prerelease (2026-12-14)
+  if (!options.filters.length) {
+    const node = await runNodePageTests(log);
+    lines.push(node.line);
+    ok &&= node.ok;
+  }
   const alone = { ...options, jobs: 1 };
   const perf = await runDeno(
     testFiles('perf', [], options.wsl),

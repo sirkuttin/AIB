@@ -6598,7 +6598,7 @@
     if (el.hidden !== v) el.hidden = v;
   }
   function setAttr(el, k, v) {
-    if (el.getAttribute(k) !== v) el.setAttribute(k, v);
+    if (typeof el.getAttribute !== 'function' || el.getAttribute(k) !== v) el.setAttribute(k, v);
   }
   function setLabel(el, name, count) {
     const sig = name + '' + count;

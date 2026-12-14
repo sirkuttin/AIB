@@ -33,7 +33,7 @@
   if (E) {
     const setAttribute = E.setAttribute;
     E.setAttribute = function (name, value) {
-      if (arguments.length === 2 && this.getAttribute(name) === String(value)) return;
+      if (arguments.length === 2 && typeof this.getAttribute === 'function' && this.getAttribute(name) === String(value)) return;
       return setAttribute.apply(this, arguments);
     };
     wrap(E, 'className', (el, v) => el.className === String(v));
