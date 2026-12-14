@@ -21,10 +21,11 @@ export class Box {
   readonly state = pathOf(this.dir, 'state');
   readonly project = makeRepo(pathOf(this.dir, 'proj'));
   readonly aib: Aib;
-  readonly swarm: Swarm;
+  swarm!: Swarm;
   /** A chat started while this is on refuses every setting (a mode the agent will not take). */
   refuse = false;
-  constructor() {
+  /** `swarm: false`: the caller builds the Swarm (the full box in _workflow_box.ts builds it the production way). */
+  constructor(opts: { swarm?: boolean } = {}) {
     setSwarmEnabled(this.state, true);
     runGit(this.project, 'config', 'user.name', 't');
     runGit(this.project, 'config', 'user.email', 't@t');
@@ -39,8 +40,10 @@ export class Box {
         options ?? {},
       );
     this.aib = aib;
-    this.swarm = new Swarm({ stateDir: this.state, host: aib, settings: aib.settings });
-    this.swarm.openMs = 30_000;
+    if (opts.swarm !== false) {
+      this.swarm = new Swarm({ stateDir: this.state, host: aib, settings: aib.settings });
+      this.swarm.openMs = 30_000;
+    }
   }
   async main(mode: string, extra: Json = { ownCopy: true }): Promise<Connection> {
     return await this.aib.connect('claude', this.project, null, { ...extra, picks: { mode } }) as Connection;

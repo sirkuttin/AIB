@@ -1,0 +1,594 @@
+{
+  "workflows": [
+    {
+      "id": "w1",
+      "title": "Head + 3 leads: reports, notify, click, right window",
+      "steps": [
+        "head starts 3 leads",
+        "leads land and report",
+        "owner is notified",
+        "owner clicks the notification",
+        "the right window shows the right chat"
+      ],
+      "gap": "the click target and the right window are the notification-routing builder's; reports and the notification are proven by the partial test",
+      "partial": [
+        "workflow_head_lead_question_e2e_test.ts :: workflow: a landed lead's notice-started turn ends on a question"
+      ]
+    },
+    {
+      "id": "w2",
+      "title": "Message a lead during a queued or running landing",
+      "steps": [
+        "lead job 1 landing",
+        "head messages the lead",
+        "message delivered at once",
+        "job 2 runs and lands"
+      ],
+      "e2e": [
+        "lead_three_jobs_update_e2e_test.ts :: three listed leads x three jobs; job 2 messaged during job 1"
+      ]
+    },
+    {
+      "id": "w3",
+      "title": "Bypass head: helper requests never reach the owner (all surfaces)",
+      "steps": [
+        "head at bypass",
+        "helper asks for an edit or a command",
+        "AIB answers",
+        "no card, toast, inbox row, push or tray count"
+      ],
+      "gap": "decided at the matcher level only; no test checks every owner-visible surface",
+      "partial": [
+        "helper_own_request_level_test.ts :: helper own request ("
+      ]
+    },
+    {
+      "id": "w4",
+      "title": "Lead's native subagents land through the lead and show in Activity",
+      "steps": [
+        "lead starts subagents",
+        "Activity lists them under the lead",
+        "they finish",
+        "they land on the lead branch",
+        "the lead lands"
+      ],
+      "e2e": [
+        "lead_subagents_activity_e2e_test.ts :: show under its row in Activity",
+        "helper_parent_level_scenario_test.ts :: subagent finishes: it lands on the helper's branch through the helper"
+      ]
+    },
+    {
+      "id": "w5",
+      "title": "Builder lands during the head's long turn",
+      "steps": [
+        "head mid-turn",
+        "builder finishes",
+        "AIB lands it by itself",
+        "head told"
+      ],
+      "e2e": [
+        "helper_auto_land_scenario_test.ts :: helper of a bypass chat in its own copy lands by itself when it finishes naturally while the main chat is mid-turn"
+      ]
+    },
+    {
+      "id": "w6",
+      "title": "Merge mid-work and a conflict, told once over hours",
+      "steps": [
+        "main moves while a lead works",
+        "lead lands with a conflict",
+        "owner and head told once",
+        "no repeat over hours"
+      ],
+      "gap": "no e2e on the whole workflow yet"
+    },
+    {
+      "id": "w7",
+      "title": "Unlanded work handed off: land, diff or discard",
+      "steps": [
+        "work stays unlanded",
+        "head or owner sees it",
+        "land, diff or discard",
+        "the list is empty"
+      ],
+      "gap": "only the WSL variant (wsl_unlanded_e2e_test.ts) has an e2e; the Windows hand-off has none"
+    },
+    {
+      "id": "w8",
+      "title": "Stopped lead is messaged, finishes and lands",
+      "steps": [
+        "lead stopped",
+        "not landed by itself",
+        "message",
+        "it finishes",
+        "lands",
+        "reports"
+      ],
+      "gap": "no e2e on the whole workflow yet"
+    },
+    {
+      "id": "w9",
+      "title": "Sign-in expires: one alert, then resume",
+      "steps": [
+        "agent sign-in expires",
+        "one alert",
+        "work stops, not failed",
+        "owner signs in",
+        "alert clears",
+        "work resumes"
+      ],
+      "e2e": [
+        "signed_out_alert_test.ts :: login expires in WSL: one sign-in alert, the builders stopped"
+      ]
+    },
+    {
+      "id": "w10",
+      "title": "List, fork and move a helper",
+      "steps": [
+        "helper listed under its chat",
+        "fork it",
+        "move it back",
+        "archive takes it"
+      ],
+      "e2e": [
+        "left_list_helpers_e2e_test.ts :: left-list helpers: listed helpers sit under"
+      ]
+    },
+    {
+      "id": "w11",
+      "title": "Update while leads are mid-job",
+      "steps": [
+        "three leads mid-job",
+        "feed update installs",
+        "states equal, control in force",
+        "job lands"
+      ],
+      "e2e": [
+        "lead_three_jobs_update_e2e_test.ts :: a feed update mid-job-2: every state equal"
+      ]
+    },
+    {
+      "id": "w12",
+      "title": "Approval while away: toast, then Allow",
+      "steps": [
+        "owner away",
+        "request",
+        "toast",
+        "Allow on the toast",
+        "agent continues"
+      ],
+      "e2e": [
+        "toast_e2e_test.ts :: inbox v3.1 phase 4: Allow on a toast approves an ordinary request"
+      ]
+    },
+    {
+      "id": "w13",
+      "title": "Notification click with 2+ windows or a pop-out",
+      "steps": [
+        "two windows or a pop-out",
+        "notification",
+        "click",
+        "the window that holds the chat comes forward"
+      ],
+      "gap": "the notification-routing builder is fixing click routing now; its test belongs here"
+    },
+    {
+      "id": "w14",
+      "title": "Two windows: only one chimes",
+      "steps": [
+        "two windows in the background",
+        "a chat needs you",
+        "one sound only"
+      ],
+      "e2e": [
+        "multi_window_attention_e2e_test.ts :: multi-window D1: two windows in the background, only the sound owner"
+      ]
+    },
+    {
+      "id": "w15",
+      "title": "Status report is quiet, a real question is Needs you",
+      "steps": [
+        "lead status report",
+        "no notification",
+        "lead ends on a question",
+        "Needs you and a notification"
+      ],
+      "e2e": [
+        "attention_helper_question_test.ts :: a lead (helper chat in a worktree folder) that ends on a question notifies"
+      ]
+    },
+    {
+      "id": "w16",
+      "title": "Toast click while AIB is quit",
+      "steps": [
+        "AIB quit",
+        "toast clicked",
+        "AIB starts",
+        "the right chat opens"
+      ],
+      "gap": "no e2e on the whole workflow yet"
+    },
+    {
+      "id": "w17",
+      "title": "Tray chat slots",
+      "steps": [
+        "chats need you",
+        "tray count and the chat slots in the tray menu",
+        "click a slot",
+        "chat opens"
+      ],
+      "gap": "the tray count is read in the full box; the menu slots have no test"
+    },
+    {
+      "id": "w18",
+      "title": "Mute and quiet hours",
+      "steps": [
+        "mute or quiet hours on",
+        "chats need you",
+        "no desktop notification or push",
+        "the inbox still shows them"
+      ],
+      "gap": "no e2e on the whole workflow yet"
+    },
+    {
+      "id": "w19",
+      "title": "Phone: push, tap, approve, continue",
+      "steps": [
+        "phone push",
+        "tap",
+        "the card",
+        "approve",
+        "the agent continues"
+      ],
+      "gap": "approve and continue are covered, the push and tap are not",
+      "partial": [
+        "remote_phone_e2e_test.ts :: end to end: from the phone, answer a form question and approve once"
+      ]
+    },
+    {
+      "id": "w20",
+      "title": "Phone push buttons",
+      "steps": [
+        "push with buttons",
+        "approve from the button",
+        "refused when risky, expired or used"
+      ],
+      "e2e": [
+        "push_buttons_e2e_test.ts :: phone notification buttons (server)"
+      ]
+    },
+    {
+      "id": "w21",
+      "title": "Phone: new chat",
+      "steps": [
+        "phone New chat",
+        "options",
+        "a chat starts in the project",
+        "the PC shows it"
+      ],
+      "gap": "only the options list is tested, not starting the chat",
+      "partial": [
+        "remote_newchat_options_e2e_test.ts :: phone New chat options"
+      ]
+    },
+    {
+      "id": "w22",
+      "title": "Phone: steer",
+      "steps": [
+        "phone Send while the chat works",
+        "steered, shown once",
+        "idle: ordinary prompt"
+      ],
+      "e2e": [
+        "steer_phone_e2e_test.ts :: PS1 phone Send steers a working steerable chat"
+      ]
+    },
+    {
+      "id": "w23",
+      "title": "Phone offline",
+      "steps": [
+        "phone loses the PC",
+        "offline state",
+        "comes back",
+        "catches up"
+      ],
+      "e2e": [
+        "remote_phone_e2e_test.ts :: phone page at 375 px: pair through the page"
+      ]
+    },
+    {
+      "id": "w24",
+      "title": "Phone: update",
+      "steps": [
+        "update ready",
+        "phone shows it",
+        "confirm",
+        "Updating across the restart",
+        "Updated"
+      ],
+      "e2e": [
+        "remote_update_e2e_test.ts :: phone page: Update ready line"
+      ]
+    },
+    {
+      "id": "w25",
+      "title": "Chat open on the phone: no desktop notice",
+      "steps": [
+        "chat open on the phone",
+        "it needs you",
+        "no desktop notification"
+      ],
+      "gap": "only a unit test (remote_presence_test.ts) covers it"
+    },
+    {
+      "id": "w26",
+      "title": "Phone and PC answer the same card",
+      "steps": [
+        "card open on both",
+        "phone answers",
+        "PC card goes",
+        "no second answer"
+      ],
+      "gap": "no e2e on the whole workflow yet"
+    },
+    {
+      "id": "w27",
+      "title": "Update while chats work keeps modes, models, queues, scheduled sends and windows",
+      "steps": [
+        "chats working with modes, models, queues, scheduled sends and windows",
+        "update",
+        "all kept"
+      ],
+      "gap": "modes and control are covered; queues, scheduled sends and windows are not",
+      "partial": [
+        "update_mid_work_e2e_test.ts :: update mid work ("
+      ]
+    },
+    {
+      "id": "w28",
+      "title": "Quit with work, then start",
+      "steps": [
+        "chat working",
+        "Quit AIB",
+        "keeper holds it",
+        "AIB starts",
+        "chat continues"
+      ],
+      "e2e": [
+        "keeper_quit_e2e_test.ts :: real binaries: quit mid-turn, AIB.exe exits and the keeper holds the chat"
+      ]
+    },
+    {
+      "id": "w29",
+      "title": "Crash: the keeper restarts AIB",
+      "steps": [
+        "AIB killed mid-turn",
+        "the keeper starts it",
+        "the chat goes on",
+        "the question shows once"
+      ],
+      "e2e": [
+        "keeper_crash_e2e_test.ts :: keeper e2e: kill AIB mid-turn: the keeper starts it again"
+      ]
+    },
+    {
+      "id": "w30",
+      "title": "Windows reboot, tray start, resume",
+      "steps": [
+        "reboot",
+        "AIB starts in the tray",
+        "chats resume",
+        "notifications work with no window"
+      ],
+      "gap": "only the tray-only start with phone access is tested",
+      "partial": [
+        "remote_tray_e2e_test.ts :: phone access on: a tray-only start"
+      ]
+    },
+    {
+      "id": "w31",
+      "title": "Idle chat restarts for new tools",
+      "steps": [
+        "new tools or settings",
+        "idle chat restarts",
+        "its history and queue are kept",
+        "busy chat waits"
+      ],
+      "gap": "stale_restart_test.ts covers the rules in-process, no e2e"
+    },
+    {
+      "id": "w32",
+      "title": "Two windows, two projects",
+      "steps": [
+        "two project windows",
+        "both come back after a restart",
+        "closing one leaves the other"
+      ],
+      "e2e": [
+        "multi_window_desktop_e2e_test.ts :: real binary: a project opens in its own window"
+      ]
+    },
+    {
+      "id": "w33",
+      "title": "Pop-out, notification and restart",
+      "steps": [
+        "chat popped out",
+        "notification",
+        "click",
+        "restart",
+        "the pop-out returns"
+      ],
+      "gap": "no e2e on the whole workflow yet"
+    },
+    {
+      "id": "w34",
+      "title": "Queue, send now and steer",
+      "steps": [
+        "type while working",
+        "steered, shown once",
+        "queue",
+        "send now"
+      ],
+      "e2e": [
+        "steer_e2e_test.ts :: S1 [A]"
+      ]
+    },
+    {
+      "id": "w35",
+      "title": "Send later",
+      "steps": [
+        "schedule a message",
+        "listed, edited, cancelled",
+        "sent at its time",
+        "sent late after a quit"
+      ],
+      "gap": "only the WSL variant (wsl_send_later_e2e_test.ts) has an e2e"
+    },
+    {
+      "id": "w36",
+      "title": "Always-allow rules",
+      "steps": [
+        "Always on a card",
+        "the next request is allowed by the rule",
+        "rules file edited outside AIB switches them off"
+      ],
+      "e2e": [
+        "allow_e2e_test.ts :: allow rules e2e: safe read auto-allowed, Always on a card"
+      ]
+    },
+    {
+      "id": "w37",
+      "title": "Files, changes and editor while the agent edits",
+      "steps": [
+        "agent edits",
+        "Changes updates",
+        "owner edits the same file in the editor",
+        "no lost edit"
+      ],
+      "gap": "no e2e on the whole workflow yet"
+    },
+    {
+      "id": "w38",
+      "title": "Docs and artifacts",
+      "steps": [
+        "agent writes a doc or an artifact",
+        "it opens in its panel",
+        "the owner edits",
+        "the agent sees the edit"
+      ],
+      "gap": "no e2e on the whole workflow yet"
+    },
+    {
+      "id": "w39",
+      "title": "Terminal survives an update",
+      "steps": [
+        "terminal running",
+        "update",
+        "same shell, no gap, typing works"
+      ],
+      "gap": "a crash is covered (keeper_terminal_e2e_test.ts), an update is not"
+    },
+    {
+      "id": "w40",
+      "title": "New project window",
+      "steps": [
+        "open a project in a new window",
+        "a chat typed there starts in that project"
+      ],
+      "e2e": [
+        "new_chat_project_e2e_test.ts :: a chat typed in a new project's window starts in that project"
+      ]
+    },
+    {
+      "id": "w41",
+      "title": "WSL: head and leads through the night",
+      "steps": [
+        "WSL head with leads",
+        "leads land overnight",
+        "reports and notifications reach the owner"
+      ],
+      "gap": "the Windows night is helper_leads_night_test.ts; no WSL end-to-end night"
+    },
+    {
+      "id": "w42",
+      "title": "WSL: update and away for 2 hours",
+      "steps": [
+        "WSL chats",
+        "update",
+        "owner away 2 hours",
+        "nothing lost or repeated"
+      ],
+      "gap": "no e2e on the whole workflow yet"
+    },
+    {
+      "id": "w43",
+      "title": "WSL: subagent lands",
+      "steps": [
+        "WSL subagent",
+        "own worktree in the distro",
+        "lands with its own work only"
+      ],
+      "e2e": [
+        "wsl_subagents_e2e_test.ts :: wsl e2e: a subagent of a WSL project gets its own worktree in the distro"
+      ]
+    },
+    {
+      "id": "w44",
+      "title": "WSL: notifications and inbox",
+      "steps": [
+        "WSL chat needs you",
+        "notification works",
+        "inbox row",
+        "Mark handled"
+      ],
+      "e2e": [
+        "linux_notify_wsl_e2e_test.ts :: linux notifications (WSL, KDE-like server)",
+        "inbox_wsl_handled_e2e_test.ts :: inbox: Mark handled clears a WSL chat"
+      ]
+    },
+    {
+      "id": "w45",
+      "title": "WSL: phone",
+      "steps": [
+        "WSL chat",
+        "phone reads it",
+        "answers a card",
+        "push reaches the phone"
+      ],
+      "gap": "no e2e on the whole workflow yet"
+    },
+    {
+      "id": "w46",
+      "title": "PC sync",
+      "steps": [
+        "two PCs pair",
+        "Connected",
+        "files, docs and projects sync"
+      ],
+      "e2e": [
+        "pcsync_link_e2e_test.ts :: connect: both PCs show Connected"
+      ]
+    },
+    {
+      "id": "w47",
+      "title": "Remote control",
+      "steps": [
+        "another computer pairs",
+        "opens the computer page",
+        "a limited Settings"
+      ],
+      "e2e": [
+        "remote_pc_page_e2e_test.ts :: computer page in a browser: loader -> /pc.html"
+      ]
+    },
+    {
+      "id": "w48",
+      "title": "Suite hygiene: no windows, nothing of the owner's touched",
+      "steps": [
+        "run the suite",
+        "no window, dialog or console opens",
+        "no file of the owner's changes"
+      ],
+      "gap": "no test checks that the suite itself opens no window and leaves the owner's files alone"
+    }
+  ]
+}
