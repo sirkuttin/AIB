@@ -17,6 +17,7 @@ import { makeRepo, runGit, write } from './_worktree_fixtures.ts';
 import { Connection } from '../../app/server/acp/connection.ts';
 import { Aib } from '../../app/server/host/aib.ts';
 import { hiddenFromLists, type Helper } from '../../app/server/swarm/registry.ts';
+import { newLanding } from '../../app/server/swarm/service.ts';
 import { Swarm } from '../../app/server/swarm/service.ts';
 import { setSwarmEnabled } from '../../app/server/swarm/settings.ts';
 import { pathOf } from '../../app/server/state/paths.ts';
@@ -285,7 +286,7 @@ Deno.test({
 
 Deno.test({
   ...T,
-  name: 'a message that arrives while the lead\'s last job is landing waits for the landing, then reaches the same chat on a fresh copy',
+  name: "owner rule 2026-12-14: a message to a lead whose landing only WAITS (queued) is delivered at once; the earlier work still lands correctly",
   async fn() {
     await using box = new Box();
     const main = await box.aib.connect('claude', box.project, null, {});
@@ -296,36 +297,61 @@ Deno.test({
     await until(() => box.swarm.registry.get(id)?.state === 'working', 'working', 30);
     await settle(box.chatOf(box.swarm.registry.get(id)!));
     work(box.swarm.registry.get(id)!, 'level/job1.txt');
-    // another landing holds the folder chat's landing lock, so this lead's landing waits, queued
+    // the head's own long job (another landing lock stands in for a background process) keeps this lead's landing queued
     assertEquals(main.landingLock('other-landing', 'test', 'Another landing', 600_000), '');
     await box.swarm.poll();
-    await until(() => !!box.swarm.registry.get(id)?.landing, 'the landing queued', 20);
+    await until(() => box.swarm.registry.get(id)?.landing?.stage === 'queued', 'the landing queued', 20);
     const lead = box.swarm.registry.get(id)!;
-    const sent = await box.swarm.tool(main.id, 'message_helper', { helper: id, text: 'queued job for the level lead' });
-    assertEquals(sent[0], 200, JSON.stringify(sent[1]));
-    assert(String((sent[1] as Json).delivered).startsWith('queued'), JSON.stringify(sent[1]));
-    assertEquals(box.swarm.registry.get(id)!.waitingMessages?.map((m) => m.text), ['queued job for the level lead'], 'the message is kept in the record');
-    // the web process restarts while it waits: a new Swarm over the same state still has it (S1 review gap 4)
-    await box.swarm.stopWatching();
-    box.swarm = new Swarm({ stateDir: box.state, host: box.aib, settings: box.aib.settings });
-    box.swarm.openMs = 30_000;
-    assertEquals(box.swarm.registry.get(id)!.waitingMessages?.length, 1, 'a restart did not lose the message');
     const userTexts = () => box.chatOf(lead).events.filter((e) => e.kind === 'user').map((e) => String((e.data as Json).text));
-    assert(!userTexts().some((t) => t.includes('queued job')), 'nothing reached the lead while its landing waited');
+    const sent = await box.swarm.tool(main.id, 'message_helper', { helper: id, text: 'wind down now' });
+    assertEquals(sent[0], 200, JSON.stringify(sent[1]));
+    assert(!String((sent[1] as Json).delivered).startsWith('queued'), `delivered, not held: ${JSON.stringify(sent[1])}`);
+    assertEquals(box.swarm.registry.get(id)!.waitingMessages ?? [], [], 'nothing waits in the record');
+    assert(userTexts().some((t) => t.includes('wind down now')), 'the lead got it at once, while its landing still waited');
     assert(!inMain(box, 'level/job1.txt'), 'not landed yet');
+    // the wait ends: the earlier work lands (the lead is idle again after its short turn; its branch holds the job)
+    await settle(box.chatOf(lead));
     main.landingRelease('other-landing');
-    const deadline = Date.now() + 60_000;
-    while (Date.now() < deadline && !userTexts().some((t) => t.includes('queued job'))) {
+    await landed(box, [id], new Map(), 'job 1');
+    assert(inMain(box, 'level/job1.txt'), 'the earlier work landed');
+    assertEquals(box.swarm.registry.get(id)!.waitingMessages ?? [], [], 'delivered once');
+    assertInvariants(box.state, (await box.aib.liveList()) as never);
+  },
+});
+
+Deno.test({
+  ...T,
+  name: "owner rule 2026-12-14: a message during the landing's real merge seconds is held and delivered right after; old queued ones flush while a landing only waits",
+  async fn() {
+    await using box = new Box();
+    const main = await box.aib.connect('claude', box.project, null, {});
+    const release = await box.userTurn(main);
+    const started = await box.swarm.tool(main.id, 'start_helper', brief(LEADS[0], { chat: true }));
+    await release();
+    const id = String((started[1] as Json).helper);
+    await until(() => box.swarm.registry.get(id)?.state === 'working', 'working', 30);
+    await settle(box.chatOf(box.swarm.registry.get(id)!));
+    const lead = box.swarm.registry.get(id)!;
+    const userTexts = () => box.chatOf(lead).events.filter((e) => e.kind === 'user').map((e) => String((e.data as Json).text));
+    // the merge is running (stage 'landing'): the message is held in the record with a plain answer
+    await box.swarm.registry.patch(id, { landing: { ...newLanding('merge', 'tool', Date.now(), 0), stage: 'landing' } });
+    const held = await box.swarm.tool(main.id, 'message_helper', { helper: id, text: 'during the merge' });
+    assertEquals(held[0], 200, JSON.stringify(held[1]));
+    assert(String((held[1] as Json).delivered).includes('few seconds while its work lands'), JSON.stringify(held[1]));
+    assertEquals(box.swarm.registry.get(id)!.waitingMessages?.length, 1, 'held');
+    assert(!userTexts().some((t) => t.includes('during the merge')), 'not delivered while the merge runs');
+    // the landing is only waiting now, with an older held message in the record: both are flushed at the next poll
+    await box.swarm.registry.update(id, (cur) => (cur ? { ...cur, landing: { ...newLanding('merge', 'tool', Date.now(), 0), waitsFor: 'its turn' }, waitingMessages: [...(cur.waitingMessages ?? []), { text: 'older held one', at: Date.now() / 1000 }] } : null));
+    assertEquals(main.landingLock('other-landing', 'test', 'Another landing', 600_000), '');
+    const flushed = () => userTexts().some((t) => t.includes('during the merge')) && (box.swarm.registry.get(id)!.waitingMessages ?? []).length === 0;
+    for (let i = 0; i < 40 && !flushed(); i++) {
       await box.swarm.poll();
       await pause(100);
     }
-    assert(inMain(box, 'level/job1.txt'), 'the landing finished first');
-    assert(userTexts().some((t) => t.includes('queued job for the level lead')), 'then the message reached the same chat');
-    const now = box.swarm.registry.get(id)!;
-    assertEquals(now.chat.lasting, lead.chat.lasting);
-    assertEquals(runGit(now.worktree.path, 'rev-parse', 'HEAD').trim(), runGit(box.project, 'rev-parse', 'main').trim(), 'its copy was cut fresh after the landing');
-    assertEquals(now.waitingMessages ?? [], [], 'delivered once');
-    assertInvariants(box.state, (await box.aib.liveList()) as never);
+    assert(flushed(), JSON.stringify([userTexts(), box.swarm.registry.get(id)!.waitingMessages]));
+    // the second one went the normal way too (steered into the first one's running turn): nothing waits any more
+    assertEquals(box.swarm.registry.get(id)!.waitingMessages ?? [], [], 'the queue is empty');
+    main.landingRelease('other-landing');
   },
 });
 

@@ -862,6 +862,11 @@ export class Swarm {
     return { stopped, kept };
   }
 
+  /** A landing that RUNS now (it holds the lock: any stage but 'queued'); a queued one only waits and holds nothing. */
+  #landingRuns(h: Helper): boolean {
+    return !!h.landing && h.landing.stage !== 'queued';
+  }
+
   /**
    * message: the main agent's text reaches the helper's chat like a user's "Send while working": steered into the turn when it works,
    * a new turn when it is idle (which is a restart: the entry goes back to working). The helper reads it as from its main agent.
@@ -871,9 +876,11 @@ export class Swarm {
     const body = text.trim();
     if (!body) throw new Refusal('empty', 'message needs `text`');
     if (h.kind === 'subagent') throw new Refusal('no_chat', `${h.id} is a subagent with no chat of its own; it cannot be messaged`);
-    if (h.landing || this.#working.has(h.id)) { // its last job is landing: nothing touches its copy until that is done; the message follows
+    // held ONLY while a landing really runs (the merge seconds); a landing that only waits (queued: busy main chat, a background process,
+    // a held gate, a passed deadline) never holds a message back (owner rule 2026-12-14)
+    if (this.#landingRuns(h) || this.#working.has(h.id)) {
       await this.registry.update(h.id, (cur) => (cur ? { ...cur, waitingMessages: [...(cur.waitingMessages ?? []), { text: body, at: this.clock() / 1000 }] } : null));
-      return { ok: true, helper: h.id, delivered: 'queued: its last job is landing; the message reaches it as soon as the landing is done' };
+      return { ok: true, helper: h.id, delivered: 'queued for a few seconds while its work lands; the message reaches it right after' };
     }
     return await this.#deliverMessage(h, body);
   }
@@ -3208,7 +3215,7 @@ export class Swarm {
   /** The messages a helper's landing held (kept in its record, so a restart loses none): each goes the normal way once the landing is done. */
   async #deliverQueued(h: Helper): Promise<void> {
     const queued = h.waitingMessages ?? [];
-    if (!queued.length || h.landing || this.#working.has(h.id)) return;
+    if (!queued.length || this.#landingRuns(h) || this.#working.has(h.id)) return;
     await this.registry.update(h.id, (cur) => {
       if (!cur) return null;
       const next = { ...cur };
@@ -3221,7 +3228,7 @@ export class Swarm {
       } catch (error) {
         // landing again, busy, or its chat is not open YET after an AIB restart (the take-over reopens it): the rest waits
         const back = error instanceof Refusal && error.code === 'closed' && this.#chatExpectedBack(this.registry.get(h.id) ?? h);
-        if (this.registry.get(h.id)?.landing || (error instanceof Refusal && error.code === 'busy') || back) {
+        if (this.#landingRuns(this.registry.get(h.id) ?? h) || (error instanceof Refusal && error.code === 'busy') || back) {
           await this.registry.update(h.id, (cur) => (cur ? { ...cur, waitingMessages: [...queued.slice(i), ...(cur.waitingMessages ?? [])] } : null));
           return;
         }
@@ -3293,7 +3300,7 @@ export class Swarm {
         h = this.registry.get(h.id) ?? h;
       }
       // not during the take-over at start: the helper chats are reopened then, and a message delivered before is refused as "closed"
-      if (h.waitingMessages?.length && !h.landing && !this.#working.has(h.id) && !listing.takingOver) {
+      if (h.waitingMessages?.length && !this.#landingRuns(h) && !this.#working.has(h.id) && !listing.takingOver) {
         await this.#deliverQueued(h);
         h = this.registry.get(h.id) ?? h;
       }
