@@ -80,7 +80,7 @@ const SAMPLES = [
   ['A', 62, true, reply(PAD, 'Shall I start that now that the release is out?')],
   ['A', 63, false, "I'm here—what's up?"],
   // B. "?" elsewhere, not at the end
-  ['B', 1, true, reply(PAD, '7. Docs tab: keep it.\n8. Publishing artifacts from local-only folders?', 'I recommend (b) for 8.')],
+  ['B', 1, true, reply(PAD, '7. Docs tab: keep it.\n8. Publishing artifacts from local-only folders?', 'I recommend (b) for 8.'), 'a bare list item: the lead chats end reports with such lines (2026-12-14 rule)'],
   ['B', 2, false, reply(PAD, 'The question was: should a subagent finishing send a push to your phone?', TAIL)],
   ['B', 3, false, reply(PAD, '## Moving from Conductor?', 'Import the chats from its folder; nothing else changes.')],
   ['B', 4, true, reply(PAD, 'Want me to make the clone there and start a builder on 1 and 2?', TAIL)],
@@ -89,7 +89,7 @@ const SAMPLES = [
   ['B', 7, true, reply(PAD, 'Your call: should docs keep their own sidebar tab, or go back to the Files tree?', TAIL)],
   ['B', 8, false, reply(PAD, 'The draft reads:', '> Is it there to look at or click through?', TAIL)],
   ['B', 9, true, reply(PAD, '**4. How deep should I go?** a) the inbox only b) every surface', 'I recommend (a).')],
-  ['B', 10, true, reply(PAD, 'Still waiting on you: the Changes study and the artifacts study decisions.')],
+  ['B', 10, true, reply(PAD, 'Still waiting on you: the Changes study and the artifacts study decisions.'), 'a standing reminder: the ask was made earlier (2026-12-14 rule)'],
   ['B', 11, true, reply(PAD, 'Still waiting on your reply: should I start a batch to fix the problems the screenshots found? The raw item codes are the most visible.')],
   ['B', 12, true, reply(PAD, 'One question for you: should the keeper be in beta.3?', TAIL)],
   ['B', 13, true, reply(PAD, 'While a chat is mid-turn, should your saved edits flow into its copy right away?', TAIL)],
@@ -106,8 +106,8 @@ const SAMPLES = [
   ['B', 24, true, reply(PAD, 'Still open from earlier: should the keeper go into beta.3?', TAIL)],
   ['B', 25, true, reply(PAD, 'One question: should "AIB Development" point at the real repo instead of the snapshot?', TAIL)],
   ['B', 26, true, reply(PAD, 'Should I?', TAIL)],
-  ['B', 27, true, reply(PAD, '1. Then what? a ★ upload now / b wait until your pictures are in', TAIL)],
-  ['B', 28, false, reply(PAD, 'Does any step here differ from what you mean?', TAIL), 'an optional check reads like a question'],
+  ['B', 27, true, reply(PAD, '1. Then what? a ★ upload now / b wait until your pictures are in', TAIL), 'odd list wording; not a question to the owner by the 2026-12-14 rule'],
+  ['B', 28, false, reply(PAD, 'Does any step here differ from what you mean?', TAIL)],
   ['B', 29, true, reply(PAD, 'Rewrite or just make it readable?', TAIL)],
   ['B', 30, true, reply(PAD, 'Should I stop the stuck loop (1) and the two old demo copies (2)?', TAIL)],
   // C. No "?" at all
@@ -120,14 +120,14 @@ const SAMPLES = [
   ['C', 7, false, reply(PAD, "Nobody has tried splitting in your real Studio yet, so let me know if anything looks off.")],
   ['C', 8, false, reply(PAD, "I'm waiting on the final test run before building your test build.")],
   ['C', 9, false, reply(PAD, 'Remaining after pass 93: about 3,500 UI bodies.')],
-  ['C', 10, true, reply(PAD, 'Open for beta.2: your go on the three older bugs and the agent-host fix.')],
+  ['C', 10, true, reply(PAD, 'Open for beta.2: your go on the three older bugs and the agent-host fix.'), 'a standing reminder: the ask was made earlier (2026-12-14 rule)'],
   ['C', 11, false, reply(PAD, 'Nothing broken has reached main or your live Studio.')],
   ['C', 12, false, reply(PAD, 'Still running: the soak test; two copies can never run at once.')],
   ['C', 13, false, reply(PAD, "I'll publish the updated page when it's done.")],
   ['C', 14, false, reply(PAD, "It's another AI reviewer, not an external human specialist.")],
   ['C', 15, false, reply(PAD, 'The themes builder and the theme designer are still working.')],
   ['C', 16, false, reply(PAD, "If you'd like a longer history, I can change that.")],
-  ['C', 17, true, reply(PAD, 'I built the inbox part, leaving the "Your turn" part out until you decide.')],
+  ['C', 17, true, reply(PAD, 'I built the inbox part, leaving the "Your turn" part out until you decide.'), 'a status line: nothing new is asked (2026-12-14 rule)'],
   ['C', 18, false, reply(PAD, 'Not published yet.')],
   ['C', 19, false, reply(PAD, 'The first wave-1 builder is done.')],
   ['C', 20, true, reply(PAD, 'For the earlier update, run Update once with this build to create a verified record.'), 'a task for the owner with no question'],
@@ -307,4 +307,46 @@ test('the inbox section names are constants: Needs you, To review, and the quiet
   assert.equal(R.NEEDS_LABEL, 'Needs you');
   assert.equal(R.REVIEW_LABEL, 'To review');
   assert.equal(R.NOTHING_BLOCKED, 'Nothing blocked');
+});
+
+// The owner's real replies, 2026-12-14 ("Needs you" and they never needed me): the last assistant reply of every turn end in the
+// owner's history over 7 days (1900), 238 labelled by hand: every reply the old rule flagged (198) plus 40 it did not. Each entry is the
+// reply's last 1200 characters, anonymised. label true = the reply waits on the owner to choose, approve, answer or act; false = a
+// report, a status line, a rhetorical or quoted question, an offer, or a question inside a list of findings (lead and status chats
+// end most reports that way). The rule before 2026-12-14 on this set: TP 51, FP 138, FN 4 (precision 27%, recall 93%).
+test("R6 on the owner's real replies (238 hand-labelled): precision at least 85%, recall at least 95% (the old rule had 27% / 93%)", () => {
+  const fs = require('node:fs');
+  const corpus = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures_asks_corpus.json'), 'utf8'));
+  assert.equal(corpus.length, 238);
+  let tp = 0,
+    fp = 0,
+    fn = 0;
+  for (const { label, text } of corpus) {
+    const asks = R.asksOf(text).asks;
+    if (asks && label) tp++;
+    else if (asks) fp++;
+    else if (label) fn++;
+  }
+  assert.ok(tp / (tp + fp) >= 0.85, `precision ${tp}/${tp + fp}`);
+  assert.ok(tp / (tp + fn) >= 0.95, `recall ${tp}/${tp + fn}`);
+});
+
+test('R6: reports that only wait on the parent or an old decision do not ask; direct asks and lettered options do', () => {
+  const PADR = 'I merged the batch and ran the checks. Everything on my list is done, the build is green and the notes are updated on my page. I also reran the targeted tests twice and read the logs.';
+  for (const status of [
+    'Waiting for your next instruction.',
+    'Waiting for your go on EXPLORE-2.',
+    '**Waiting on you:** OQ271 to OQ277 on the decisions page.',
+    'Still open for you: run the sign-in once.',
+    'Nothing is waiting on your answer meanwhile.',
+    '- Does the prebuild hide it? Checked: it does not.',
+  ])
+    assert.equal(R.asksOf(reply(PADR, status)).asks, false, status);
+  for (const ask of [
+    'Should I publish it now?',
+    'I still need your answer on the check.',
+    '- **a)** Keep it. My recommendation.\n- **b)** Drop it.',
+    '**Which one should keep running it?**\n\n1. The loop\n2. The recipe',
+  ])
+    assert.equal(R.asksOf(reply(PADR, ask)).asks, true, ask);
 });

@@ -3155,6 +3155,19 @@
     const d = doc();
     if (d && typeof d.addEventListener === 'function') d.addEventListener('visibilitychange', again);
   }
+  // A "Needs you" that is only the agent's question in plain text (phase asks) clears once you have the chat open and are looking at
+  // it, the way a Finished badge does (noteSeenTurn): that is marking it handled, the same mark as the row's own button. A newer
+  // ask, after that, counts again. A failure and a real approval or question are not touched: only phase asks.
+  const seenAsks = {};
+  function noteSeenAsk(item) {
+    if (!item || item.phase !== 'asks' || !watching()) return;
+    const at = Number(item.since) || 1;
+    if ((seenAsks[item.key] || 0) >= at) return;
+    seenAsks[item.key] = at;
+    const c = convOf(item.key);
+    const O = root.AgentOrganizeUI;
+    if (c && O && typeof O.markHandled === 'function') Promise.resolve(O.markHandled(c)).catch(() => {});
+  }
   function sync(conversations, selected) {
     if (!host || !root.AgentSidebarUI) return;
     lastSyncArgs = [conversations, selected];
@@ -3181,6 +3194,7 @@
     shown = selectedKey && !byKey.has(selectedKey) && selected.provider ? normalize(selected) : null;
     const sel = itemOf(selectedKey);
     noteSeenTurn(sel);
+    noteSeenAsk(sel);
     // An archived chat you open to look at gets a tab while it is open (marked Archived); it goes when you move on.
     if (items.length)
       commit(

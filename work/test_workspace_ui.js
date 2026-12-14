@@ -419,3 +419,24 @@ test('approvals: neutral buttons with a teal-outlined default; risky commands sh
   assert.equal(row('claude:a3').querySelector('.ws-qa-full').textContent, 'Hide command');
 });
 
+test("a plain-text ask ('Needs you') clears by itself once you have that chat open; a failure and other chats are left alone", async () => {
+  const now = Date.now() / 1000;
+  const asking = conv('q9', 'C:/work/beta', { live: liveChat({ id: 'L9', attention: { state: 'idle', asksAt: now - 60, question: 'Should I publish it?' } }) });
+  const failed = conv('f9', 'C:/work/beta', { live: liveChat({ id: 'L8', attention: { state: 'idle', failedAt: now - 60, error: 'Prompt is too long' } }) });
+  const other = conv('o9', 'C:/work/beta', { live: liveChat({ id: 'L7', attention: { state: 'idle' } }) });
+  const list = [asking, failed, other];
+  const t = setup({ conversations: list, scripts: ['inbox-rules.js', ...SCRIPTS] });
+  const marked = [];
+  t.ctx.AgentOrganizeUI = { markHandled: async (c) => marked.push(c.id) };
+  t.sync(list, other);
+  t.sync(list, failed);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(marked, [], 'another chat, or a failed one, is open: the ask stays');
+  t.sync(list, asking);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(marked, ['q9'], 'opening the asking chat marks it handled');
+  t.sync(list, asking);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(marked, ['q9'], 'once per ask');
+});
+

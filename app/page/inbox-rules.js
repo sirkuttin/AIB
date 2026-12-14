@@ -49,18 +49,29 @@
   }
 
   // ---- plain-text questions: rule R6 ---------------------------------------------------------------------------------------
-  // A reply asks you something when, outside code (fenced or inline), `>` quotes and quoted text:
-  //   * its last paragraph has a "?", or
-  //   * one of its sentences is a question aimed at you (you, your, should I, want me, which ..., a choice "A or B?", a numbered
-  //     decision), or
-  //   * it says it is waiting on you ("waiting on you", "your call", "still open", "need your answer", "your go" ...).
-  // Replies under ASK_MIN_CHARS never ask. Measured on the owner's own 7 days: 86% precise, 90% of real questions found.
-  const OWNER_WORDS =
-    /\b(you|your|yours|should i|shall i|should we|shall we|want me|do i|can i|may i|which|ok to|okay to|good to|go ahead)\b/i;
-  const ASKING_START = /^(should|shall|may|can|could|would|will|do|does|did|want|are you|have you)\b/i;
+  // A reply asks you something when, outside code (fenced or inline), `>` quotes and quoted text, it waits on you to choose,
+  // approve, answer or act before the agent goes on:
+  //   * its last sentence is a question ("A or B?", "What were you hoping to do with it?"), or
+  //   * a sentence anywhere is a direct ask: "Should I ...?", "Do you want ...?", "Want me to ...?", "Which ... do you ...?",
+  //     "Can you ...?", "Your call: ...?" (a question inside a list of findings, or a rhetorical "or" question, is not), or
+  //   * it lists lettered options (a) / b) / c)) and says which it recommends, or
+  //   * it says it needs your answer ("I still need your answer", "decision for you", "your call").
+  // Not an ask: status lines that only wait on the parent or an old decision ("Waiting for your next instruction", "Waiting on you:
+  // OQ271", "Still open for you: ..."), offers ("if you want, I can ..."), "Want me to ...?" does count (it blocks the next step).
+  // Replies under ASK_MIN_CHARS never ask.
+  // Measured 2026-12-14 on the owner's own last 7 days (1900 turn ends, 238 labelled by hand; work/fixtures_asks_corpus.json): the old
+  // rule flagged 198 turns and 26% of them were real (lead and status chats ended with "Waiting for your go ..." and lists of
+  // questions); this rule flags 74, 90% real, and finds 98% of the real asks (work/test_inbox_rules.js holds the labelled set).
+  const DIRECT_ASK =
+    /\b(should\b|shall (i|we)\b|want me\b|do you (want|need|have|prefer|think|mind)\b|would you (like|prefer)\b|can you\b|could you\b|will you\b|are you (ok|okay|happy|sure)\b|do i\b|may i\b|can i\b|ok to\b|okay to\b|good to\b|go ahead\b|your call\b|which (do|would|one|of|route|way|option|should|tv|app|chat|first)\b|what (do|did|would|are) you\b|how do you (want|like)\b|how (many|deep|long|often) (should|can|could|do))/i;
+  const ASKING_START = /^(should|shall|may|can|could|would|will|do you|want|are you|have you)\b/i;
   const PENDING =
-    /\b(waiting (on|for) (you|your)\b|your call\b|still open\b|need your (answer|reply|go|decision|input|ok|okay)\b|your go\b|until you decide\b|your (answer|decision) (is )?(still )?(needed|pending)\b)/i;
+    /\b(i (still )?need (your|one|an) (answer|reply|decision|input|call|go|ok|okay)\b|need your (answer|reply|call|decision|input|ok|okay)\b|decisions? for you\b|one (decision|question) for you\b|(still )?waiting (on|for) your (answer|reply|decision|click|approval|ok|okay)\b|your (answer|decision) (is )?(still )?(needed|pending)\b|is (still )?waiting for you to (decide|choose|answer|reply|approve)\b|tell me which (you|one)\b)/i;
+  const NOTHING_WAITS = /\b(nothing|none|no one|nobody)\b[^.\n]{0,40}\b(waits?|waiting|needs?|open)\b[^.\n]*/gi;
+  const LIST_ITEM = /^\s*(\d+[.)]|[-*+•])\s/;
   const REPORTED = /\bthe question (was|is)\b/i;
+  const OPTION_LINE = /^\s*(?:[-*+•]\s*)?(?:\*\*)?\(?([a-d])[.)](?:\*\*)?[\s:]/i;
+  const RECOMMENDS = /\b(recommend\w*|my pick|my choice|i('d| would) (pick|choose|go with)|your call)\b/i;
 
   // The reply as prose: no code, no `>` quotes, no quoted text; each kept line knows whether it is a heading.
   function proseLines(text) {
@@ -69,11 +80,11 @@
     for (const raw of String(text || '').split(/\r?\n/)) {
       if (/^\s*(```|~~~)/.test(raw)) {
         fence = !fence;
-        out.push({ text: '', heading: false });
+        out.push({ text: '', heading: false, raw: '' });
         continue;
       }
       if (fence || /^\s*>/.test(raw)) {
-        out.push({ text: '', heading: false });
+        out.push({ text: '', heading: false, raw: '' });
         continue;
       }
       let line = raw
@@ -83,7 +94,7 @@
       const t = line.trim();
       const heading = /^#{1,6}\s/.test(t) || /^(\*\*|__)[^*_]+(\*\*|__)$/.test(t);
       line = line.replace(/\*\*|__/g, '');
-      out.push({ text: line, heading });
+      out.push({ text: line, heading, raw });
     }
     return out;
   }
@@ -105,14 +116,10 @@
     }
     return out;
   }
-  function aimedAtYou(q, line, heading) {
-    if (REPORTED.test(line)) return false;
-    if (OWNER_WORDS.test(q)) return true;
-    if (heading) return false; // a heading phrased as a question ("Why not make it offline?") asks nobody
+  // Is this question sentence a direct ask of you (not a rhetorical or reported one)?
+  function isDirectAsk(q) {
     const bare = q.replace(/^[\s\-*+•\d.)]+/, '');
-    if (ASKING_START.test(bare) || ASKING_START.test(bare.split(':').pop().trim())) return true; // "One question: should ...?"
-    if (/\bor\b/i.test(q)) return true; // a choice: "Rewrite or just make it readable?"
-    return /^\s*(\d+[.)]|[-*+•])\s/.test(line); // a numbered or listed decision
+    return DIRECT_ASK.test(q) || ASKING_START.test(bare) || ASKING_START.test(bare.split(':').pop().trim()); // "One question: should ...?"
   }
   const clip = (s, n) => {
     const t = String(s || '')
@@ -126,14 +133,28 @@
     if (whole.trim().length < ASK_MIN_CHARS) return { asks: false, question: '' };
     const lines = proseLines(whole);
     let found = '';
-    for (const l of lines) {
-      for (const q of questionsIn(l.text)) if (aimedAtYou(q, l.text, l.heading)) found = q;
-      if (!l.heading) {
-        const p = l.text.match(PENDING);
-        if (p) found = l.text.trim();
+    let options = 0; // lines that open a lettered option (a) / b) / c))
+    let recommends = false;
+    let optionLine = '';
+    for (let k = 0; k < lines.length; k++) {
+      const l = lines[k];
+      if (!l.text.trim()) continue;
+      if (REPORTED.test(l.text)) continue;
+      if (OPTION_LINE.test(l.raw)) {
+        options++;
+        if (!optionLine) optionLine = l.text.trim();
       }
+      if (RECOMMENDS.test(l.text)) recommends = true;
+      // a short question that is a paragraph of its own ("Rewrite or just make it readable?") is a choice put to you
+      const alone = !LIST_ITEM.test(l.text) && (k === 0 || !lines[k - 1].text.trim()) && (k + 1 >= lines.length || !lines[k + 1].text.trim());
+      // (a bold line "**Which one should run it?**" asks too)
+      for (const q of questionsIn(l.text)) if (isDirectAsk(q) || (alone && q === l.text.trim() && q.length <= 120 && /\bor\b/i.test(q))) found = q;
+      if (l.heading) continue;
+      // "nothing is waiting on your answer" says the opposite
+      if (PENDING.test(l.text.replace(NOTHING_WAITS, ' '))) found = l.text.trim();
     }
-    // the last paragraph: the lines after the last blank line (headings and code count as nothing)
+    if (!found && options >= 2 && recommends) found = optionLine;
+    // the message ends on a question: the last sentence of the last paragraph (headings and code count as nothing)
     let end = lines.length;
     while (end > 0 && !lines[end - 1].text.trim()) end--;
     let start = end;
@@ -142,9 +163,12 @@
       .slice(start, end)
       .filter((l) => !l.heading)
       .map((l) => l.text)
-      .join(' ');
-    const lastQ = questionsIn(last).filter((q) => !REPORTED.test(last));
-    if (lastQ.length) found = lastQ[lastQ.length - 1];
+      .join(' ')
+      .trim();
+    if (last.endsWith('?') && !REPORTED.test(last)) {
+      const qs = questionsIn(last);
+      if (qs.length) found = qs[qs.length - 1];
+    }
     return found ? { asks: true, question: clip(found, 300) } : { asks: false, question: '' };
   }
 
