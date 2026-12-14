@@ -37,9 +37,8 @@
         "AIB answers",
         "no card, toast, inbox row, push or tray count"
       ],
-      "gap": "decided at the matcher level only; no test checks every owner-visible surface",
-      "partial": [
-        "helper_own_request_level_test.ts :: helper own request ("
+      "e2e": [
+        "workflow_bypass_helper_e2e_test.ts :: workflow: bypass head, helper works: its own requests never reach the owner"
       ]
     },
     {
