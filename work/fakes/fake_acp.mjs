@@ -1175,7 +1175,9 @@ print("hello")
       const blocks = params.prompt;
       const images = blocks.filter((b) => b.type === 'image');
       const attached = blocks.filter((b) => ['resource', 'audio'].includes(b.type) || (b.type === 'text' && (b.text ?? '').startsWith('Attached file:')));
-      const promptText = userText(blocks); // Studio's live-sync note comes first and is not the user's words
+      let promptText = userText(blocks); // Studio's live-sync note comes first and is not the user's words
+      // a head's message_helper wraps the words in a note: the test's `say:` command is the rest of it
+      if (promptText.startsWith('[Message from your main agent') && promptText.includes('\nsay:')) promptText = promptText.slice(promptText.indexOf('\nsay:') + 1);
       if (args.models && promptText.trim() === 'settings?') {
         say(currentSettingsText());
         result(key, { stopReason: 'end_turn' });

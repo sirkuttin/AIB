@@ -10,9 +10,9 @@
         "owner clicks the notification",
         "the right window shows the right chat"
       ],
-      "gap": "the click target and the right window are the notification-routing builder's; reports and the notification are proven by the partial test",
-      "partial": [
-        "workflow_head_lead_question_e2e_test.ts :: workflow: a landed lead's notice-started turn ends on a question"
+      "e2e": [
+        "workflow_head_lead_question_e2e_test.ts :: workflow: a landed lead's notice-started turn ends on a question",
+        "workflow_head_leads_notify_click_e2e_test.ts :: workflow w1+w13: head with 3 listed leads"
       ]
     },
     {
@@ -168,7 +168,9 @@
         "click",
         "the window that holds the chat comes forward"
       ],
-      "gap": "the notification-routing builder is fixing click routing now; its test belongs here"
+      "e2e": [
+        "workflow_head_leads_notify_click_e2e_test.ts :: workflow w1+w13: head with 3 listed leads"
+      ]
     },
     {
       "id": "w14",
