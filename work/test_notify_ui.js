@@ -173,8 +173,8 @@ test('grouping: transitions inside the window coalesce, outside start a new grou
   let d = N.describe(r.group);
   assert.equal(d.title, '1 needs you \u00b7 1 to review');
   assert.equal(d.silent, false, 'something needs you: not silent');
-  assert.equal(d.body, 'A\nB');
-  assert.deepEqual(d.target, { type: 'inbox' });
+  assert.equal(d.body, 'B: Needs your approval\nA', 'the chat that needs you leads');
+  assert.deepEqual(d.target, { type: 'inbox', key: 'b' }, 'a group holding a needs opens that chat, not a plain inbox');
   assert.equal(d.tag, 'studio-attention', 'a stable tag replaces the older notification');
   r = N.addToGroup(
     r.group,
@@ -186,13 +186,36 @@ test('grouping: transitions inside the window coalesce, outside start a new grou
   );
   d = N.describe(r.group);
   assert.equal(d.title, '1 needs you \u00b7 3 to review');
-  assert.equal(d.body, 'A\nB\nC\nand 1 more');
+  assert.equal(d.body, 'B: Needs your approval\nA\nC\nand 1 more');
+  assert.deepEqual(d.target, { type: 'inbox', key: 'b' });
   const later = N.addToGroup(r.group, [{ key: 'e', kind: 'needs', title: 'E' }], 1000 + N.GROUP_MS + 1);
   assert.deepEqual(
     later.group.entries.map((x) => x.key),
     ['e'],
   );
   assert.equal(N.describe(later.group).title, 'E');
+});
+
+test('grouping: the click target of a group (the newest needs, else one project, else the plain inbox)', () => {
+  const turn = (key, project) => ({ key, kind: 'turn', title: key.toUpperCase(), project });
+  const asks = (key, project, reason) => ({ key, kind: 'needs', title: key.toUpperCase(), project, reason });
+  const g = (items) => N.describe(N.addToGroup(null, items, 0).group).target;
+  // several finish while one asks: the click opens the asking chat, whatever its position
+  assert.deepEqual(g([turn('a', 'p'), asks('b', 'p', 'asks'), turn('c', 'q'), turn('d', 'p')]), { type: 'inbox', key: 'b' });
+  // two ask: the newest; a failed chat never outranks one that asks
+  assert.deepEqual(g([asks('a', 'p', 'asks'), asks('b', 'p', 'question')]), { type: 'inbox', key: 'b' });
+  assert.deepEqual(g([asks('a', 'p', 'asks'), asks('b', 'p', 'failed')]), { type: 'inbox', key: 'a' });
+  assert.deepEqual(g([asks('a', 'p', 'failed'), asks('b', 'p', 'failed')]), { type: 'inbox', key: 'b' });
+  // a chat that asks again is the newest
+  const r1 = N.addToGroup(null, [asks('a', 'p', 'asks'), asks('b', 'p', 'asks')], 0);
+  assert.deepEqual(N.describe(N.addToGroup(r1.group, [asks('a', 'p', 'question')], 100).group).target, { type: 'inbox', key: 'a' });
+  // only finished turns: one project -> its newest chat (its window's inbox); several projects (or unknown) -> the plain inbox
+  assert.deepEqual(g([turn('a', 'p'), turn('b', 'p')]), { type: 'inbox', key: 'b' });
+  assert.deepEqual(g([turn('a', 'p'), turn('b', 'q')]), { type: 'inbox' });
+  assert.deepEqual(g([turn('a'), turn('b')]), { type: 'inbox' });
+  // the text says what asks
+  const d = N.describe(N.addToGroup(null, [turn('a', 'p'), turn('b', 'p'), asks('c', 'p', 'question'), turn('d', 'p'), turn('e', 'p')], 0).group);
+  assert.equal(d.body, 'C: Has a question for you\nA\nB\nand 2 more');
 });
 
 test('grouping: the same chat is listed once and needs-you wins; a sound plays once per level', () => {

@@ -158,8 +158,12 @@
         if (src.what) e.what = String(src.what);
         return e;
       };
-      if (at >= 0) g.entries[at] = entry(g.entries[at]);
-      else g.entries.push(entry(null));
+      if (at >= 0) {
+        const next = entry(g.entries[at]);
+        // a chat that needs you again is the newest news (describe's click key is the newest "needs")
+        if (it.kind === 'needs') g.entries.splice(at, 1), g.entries.push(next);
+        else g.entries[at] = next;
+      } else g.entries.push(entry(null));
       if (it.sound && (!best || SOUND_RANK[it.sound] > SOUND_RANK[best])) best = it.sound;
     }
     let sound = null;
@@ -235,13 +239,30 @@
         target: { type: 'inbox', key: list[0].key },
         silent,
       };
-    const names = list.slice(0, 3).map((x) => clipText(x.title || 'Conversation', 80));
+    // A group never loses what needs you (owner: "notifications, when clicked, don't take us anywhere"): the click carries the key of
+    // the newest chat that needs you, so it opens in the window that owns that chat, and the text leads with it ("B: Has a question
+    // for you", then the others). A group of finished turns only: one project -> its newest chat's key (the window that owns the
+    // project, whose inbox lists them all); several projects -> the plain inbox (the main window, which lists every project).
+    const needs = list.filter((x) => x.kind === 'needs');
+    // (a chat that needs your answer leads over one that failed)
+    const asking = needs.filter((x) => reasonFor(x) !== 'failed');
+    const pool = asking.length ? asking : needs;
+    const lead = pool.length ? pool[pool.length - 1] : null;
+    const first = list[list.length - 1];
+    const projects = new Set(list.map((x) => String(x.project || '').trim()));
+    const oneProject = projects.size === 1 && !projects.has('');
+    const key = lead ? lead.key : oneProject && first && first.key ? first.key : '';
+    const ordered = lead ? [lead, ...list.filter((x) => x !== lead)] : list;
+    const names = ordered.slice(0, 3).map((x, i) => {
+      const t = clipText(x.title || 'Conversation', 80);
+      return x === lead ? clipText(t + ': ' + (REASON_LINES[reasonFor(x)] || 'Needs you'), 120) : t;
+    });
     if (list.length > 3) names.push('and ' + (list.length - 3) + ' more');
     return {
       tag: TAG,
       title: clipText(tally(list), MAX_TITLE),
       body: clipText(names.join('\n'), MAX_BODY),
-      target: { type: 'inbox' },
+      target: key ? { type: 'inbox', key } : { type: 'inbox' },
       silent,
     };
   }

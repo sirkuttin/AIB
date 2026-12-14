@@ -297,7 +297,10 @@ export class DesktopNotifications {
 
   async show(req: NotifyRequest): Promise<ShowResult> {
     if (!this.os) return { shown: false, reason: 'this system has no notifications AIB can use' };
-    if (!this.allowed()) return { shown: false, reason: 'too many notifications in a row; try again in a moment' };
+    // The flood guard may drop a quiet one (a Finished-only notification, the Settings test) but never news that needs the owner:
+    // a real notification with a sound and a target chat is let through (it still counts toward the guard).
+    const needsYou = req.silent !== true && !req.test && !!req.target && 'key' in req.target && !!req.target.key;
+    if (!this.allowed() && !needsYou) return { shown: false, reason: 'too many notifications in a row; try again in a moment' };
     let result: ShowResult;
     try {
       result = await this.os.show(req.title, req.body, req.silent === true, req);

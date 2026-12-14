@@ -256,7 +256,9 @@ Deno.test('notification rules: one desktop notification says "<project> · <the 
   assertEquals(RULES.TO_REVIEW, 'To review');
   // grouped wording stays
   const two = RULES.addToGroup(g, [{ key: 'k2', title: 'B', kind: 'needs', reason: 'failed', project: 'blog' }], 10).group;
-  assertEquals([RULES.describe(two).title, RULES.describe(two).target], ['1 needs you · 1 failed', { type: 'inbox' }]);
+  // the group's click carries the chat that needs your answer (not the failed one), so it opens in the window that owns it
+  assertEquals([RULES.describe(two).title, RULES.describe(two).target], ['1 needs you · 1 failed', { type: 'inbox', key: 'claude:a' }]);
+  assertEquals(RULES.describe(two).body, 'Checkout: Needs your approval\nB');
 });
 
 Deno.test('notification rules: risky commands (push, force push, delete) are never one tap', () => {

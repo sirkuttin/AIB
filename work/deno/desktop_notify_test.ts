@@ -655,3 +655,21 @@ Deno.test("a notification click can open the inbox on one chat's request (inbox 
   assertEquals(cleanNotifyRequest({ title: "a", body: "b", target: { type: "inbox", key: 7 } }).target, { type: "inbox" });
   assertEquals(cleanNotifyRequest({ title: "a", body: "b", target: { type: "inbox", key: "k".repeat(500) } }).target, { type: "inbox" });
 });
+
+Deno.test("the flood guard drops quiet notifications and the test, never one that needs the owner", async () => {
+  const f = fakeOs();
+  let calls = 0;
+  const n = new DesktopNotifications(f.os, () => {}, () => (++calls, false)); // the guard is spent
+  const req = (silent: boolean, key?: string, test = false) => ({
+    title: "t",
+    body: "b",
+    target: key ? { type: "inbox" as const, key } : { type: "inbox" as const },
+    test,
+    silent,
+  });
+  assertEquals((await n.show(req(true, "claude:a"))).shown, false, "a finished-turn group is dropped");
+  assertEquals((await n.show(req(false, undefined, true))).shown, false, "the Settings test is dropped");
+  assertEquals((await n.show(req(false))).shown, false, "a plain, keyless one is dropped");
+  assertEquals((await n.show(req(false, "claude:b"))).shown, true, "one that needs you, with its chat, is shown");
+  assertEquals(calls, 4, "every one still counts toward the guard");
+});

@@ -83,19 +83,8 @@ Deno.test({
     const route = await withToasts(appDir, m.app, helper);
     // the box's desktop notifier is the real app's: the watcher's notifications go through the real toast route
     box.ctx.desktopNotify = m.app.notifications;
-    // the flood guard (6 per 30 s) is not what is under test: the lead turns of a fast fixture night would use it up
-    (m.app.notifications as unknown as { allowed: () => boolean }).allowed =
-      () => true;
-    // the owner's setting "Needs you only" (Settings > Notifications): finished turns are no desktop notification, so a report is quiet
-    await box.ctx.viewPrefs.update({
-      set: {
-        "studio-notifications-app": JSON.stringify({
-          desktop: true,
-          sound: "needs",
-          notifyFor: "needs",
-        }),
-      },
-    });
+    // The owner's defaults: the flood guard (6 per 30 s) is on and the setting is "Needs you + To review" (notifyFor "both"), so the
+    // lead reports are finished-turn notifications that group with B's question within 60 s. B's click must still open B's chat.
     // the page's answer (K6): a project window owns the chats of its project; the main window does not show them
     const ownKeys = new Set<string>();
     m.byId("w2").mayOpen = (key) => ownKeys.has(key);
@@ -297,10 +286,10 @@ Deno.test({
         "the head chat had no other kind of needs",
       );
       const desktop = box.attentionLog().filter((s) => s.to === "desktop");
-      assertEquals(
-        helper.shown.length,
-        desktop.length,
-        "every desktop notification the watcher sent was shown by the real toast route",
+      // (the flood guard may drop a finished-turn notification, never one that needs the owner)
+      assert(
+        helper.shown.length <= desktop.length,
+        "the toast route shows no more than the watcher sent",
       );
 
       // the inbox the page reads equals the tray number
@@ -328,17 +317,23 @@ Deno.test({
       assertEquals(await box.trayCount(), needRows.length);
 
       // 5. the click on B's notification: the toast the watcher's own target made
-      const sentB = desktop.find((s) =>
+      // B's question may be folded into a group of finished-turn notices (60 s): every notification that carries B's question (the
+      // last one is the group as the owner sees it) must target B's chat.
+      const sentB = desktop.filter((s) =>
         s.fires.some((f) => f.kind === "needs" && f.chat === leads[1].chat.id)
-      )!;
-      const target = (sentB.text as Json).target as Json;
+      );
+      assert(sentB.length > 0, "B's question was notified");
+      const target = (sentB[sentB.length - 1].text as Json).target as Json;
       assertEquals(
         target?.key,
         leads[1].key,
         "the watcher's target is B's chat",
       );
-      const toast = helper.shown[desktop.indexOf(sentB)];
-      assert(toast, "the toast of B's notification");
+      const toast = [...helper.shown].reverse().find((t) =>
+        launchOf(t.xml).includes(encodeURIComponent(leads[1].key)) ||
+        launchOf(t.xml).includes(leads[1].key)
+      );
+      assert(toast, "the toast of B's notification was shown (never dropped)");
       const launch = launchOf(toast.xml);
       assert(
         launch.includes(encodeURIComponent(leads[1].key)) ||
