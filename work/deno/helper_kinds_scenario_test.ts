@@ -35,7 +35,8 @@ Deno.test({
   name: 'main -> unlisted helper and listed lead: each starts 2 subagents and uses its AIB tools like a main chat; its subagents land like a main chat\'s',
   async fn() {
     await using box = new Box();
-    const main = await box.main('bypassPermissions');
+    // default mode: the fake's brief turn asks for approval and waits (a bypass head decides a helper's own requests by itself, so the turn would end at once)
+    const main = await box.main('default');
     const plain = await box.helperOf(main, { title: 'Plain helper' });
     const lead = await box.helperOf(main, { title: 'Design lead' });
     await box.swarm.registry.patch(lead.id, { listed: true, byUser: true, listedAt: Date.now() / 1000 } as never);

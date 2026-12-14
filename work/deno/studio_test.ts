@@ -454,6 +454,7 @@ Deno.test({
       // the inbox's facts (inbox-rules.js) next to the old four
       'asksAt',
       'busySince',
+      'cards', // approval cards raised so far: the watcher's needs signature reads it
       'endedHow', // the run's end (lifecycle S1)
       'error',
       'failKind',
