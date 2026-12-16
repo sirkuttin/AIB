@@ -214,7 +214,8 @@ const ARTIFACTS_TEXT = 'Artifacts of this chat. action "list": id, title, kind, 
   'unarchives), only when the user asks. You cannot delete artifacts.';
 
 const DOC_TEXT = 'AIB doc: a shared, editable document in the project (the user\'s Docs tab). Use it for any doc or document the user ' +
-  'asks for, never claude.ai Docs, Google Docs or a docs skill. Actions: list; create (doc, markdown, docTitle); read (mode outline|full|' +
+  'asks for, and plans, specs or notes, even MVP.md (AIB doc only). ' +
+  'Never claude.ai Docs, Google Docs or a docs skill. Actions: list; create (doc, markdown, docTitle); read (mode outline|full|' +
   'block|search, page, id, query); edit (ops, page); changes (sinceRev: start later turns with it); page (change add|rename|move|delete); ' +
   'comments, comment, reply, resolve; claim; history, undo, restore (only when the user asks); help (topic: read|edit|comments|pages|' +
   'history|drawings). The user types in docs while you work: a read returns `rev` and per block `id` + `h`. Re-word with a find target ' +

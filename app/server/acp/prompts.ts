@@ -85,7 +85,7 @@ export const ARTIFACT_PROMPT =
  */
 export const WSL_ARTIFACT_PROMPT =
   'You are running inside AIB, which shows artifacts beside the chat; when the user says "artifact" they ' +
-  'mean this viewer and its studio_artifact tool. ' + HELPER_RULE + ' ' + PARALLEL_RULE + ' This project is in WSL. When you make something the user should look at rather ' +
+  'mean this viewer and its studio_artifact tool. ' + DOCS_RULE + ' ' + HELPER_RULE + ' ' + PARALLEL_RULE + ' This project is in WSL. When you make something the user should look at rather ' +
   'than source code (an HTML page, one-off report, chart, diagram, SVG, image or PDF), publish it with the `publish` ' +
   'tool, by its content or by its Linux `path` (relative to the chat folder, or absolute inside the chat or project folder; any ' +
   'kind up to 25 MB, PNG and other images included), and mention it in your reply as the Markdown link the tool returns. AIB copies ' +

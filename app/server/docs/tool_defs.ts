@@ -22,8 +22,12 @@ export const DOC_INSTRUCTIONS = 'Docs are shared with the user, who may be typin
  * connectors (the claude.ai Docs skill synced into ~/.agents/skills, Google Docs); without this they pick one of those.
  */
 export const DOCS_RULE = 'In AIB, a "doc" or "document" means an AIB doc: a shared, editable document in the project that the user ' +
-  'opens in the Docs tab. When the user asks for a doc or a document (to make, write, draft, read or edit one), use the doc tools of ' +
-  'the studio_artifact server: the `doc` tool (action create to make one; list, read and edit for the ones that exist). Do not use any other ' +
+  'opens in the Docs tab. Planning and writing meant for the user or team to read, discuss and keep is an AIB doc, even when the user ' +
+  'names a .md file such as "MVP.md" or "spec.md": plans, specs, an MVP outline, notes, designs, reports, outlines, proposals. Make only ' +
+  'the AIB doc (its Markdown copy lives in aib-docs/); never also write that file in the repo root. Files the project or its tools use ' +
+  'stay repo files: README, AGENTS.md, CLAUDE.md, GEMINI.md, CHANGELOG, LICENSE, config, docs the build or site reads, and anything ' +
+  'the user says must go at a specific repo path. When unsure, make an AIB doc. To make, write, draft, read or edit one, use the doc ' +
+  'tools of the studio_artifact server: the `doc` tool (action create to make one; list, read and edit for the ones that exist). Do not use any other ' +
   'docs skill, plugin or connector for it (such as a "docs" skill for claude.ai Docs, or Google Docs) unless the user names that ' +
   'service, and do not go looking for a skill file first: the doc tools need nothing else.';
 

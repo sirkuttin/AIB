@@ -54,6 +54,7 @@ import {
   parentLevelDecision,
   readRequest,
 } from "../../app/server/allow/matcher.ts";
+import { DOCS_RULE } from "../../app/server/docs/tool_defs.ts";
 import { ARTIFACT_PROMPT, INSTRUCTIONS_MARK } from "../../app/server/acp/prompts.ts";
 import { stripAibContext } from "../../app/server/transcripts/normalize.ts";
 import { makeMethods } from "../../app/server/wsl/helper/methods.ts";
@@ -502,6 +503,18 @@ interface Behaviour {
 }
 
 const BEHAVIOURS: Behaviour[] = [
+  {
+    name: "doc-rule-covers-named-planning-md",
+    // "outline an MVP.md" is an AIB doc, not a repo-root file: every agent that gets AIB's tools reads the rule in the first-message instructions
+    run(_a, f) {
+      if (f.error || !f.offersTools) return OK;
+      const t = f.instructions.first;
+      return yes(
+        t.includes(DOCS_RULE) && t.includes("MVP.md") && t.includes("never also write that file in the repo root"),
+        "the doc rule that covers named planning .md files does not reach this agent",
+      );
+    },
+  },
   {
     name: "instructions-delivered",
     // the fake takes no ACP systemPrompt, so AIB's instructions (the artifact prompt with HELPER_RULE and PARALLEL_RULE) go in front of

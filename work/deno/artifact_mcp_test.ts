@@ -50,6 +50,7 @@ function maskDenoOnly(line: string): string {
   (reply.result as Json).tools = [];
   return pyJsonDumps(reply, false);
 }
+const isInitialize = (line: string) => typeof ((JSON.parse(line)?.result ?? {}) as Json).instructions === 'string';
 const isToolList = (line: string) => Array.isArray(((JSON.parse(line)?.result ?? {}) as Json).tools);
 
 interface Recorded {
@@ -293,6 +294,19 @@ Deno.test('a "doc" means an AIB doc: the MCP instructions, doc_create and publis
   }
   assert(describe('doc').startsWith('AIB doc'), 'the words agents search for come first');
   assert(describe('publish').includes('Not for docs, plans, specs or notes (use doc)'), 'publish sends docs to doc');
+});
+
+Deno.test('the doc rule covers named planning .md files, the same in every channel', async () => {
+  for (const words of ['MVP.md', 'spec.md', 'an MVP outline', 'proposals', 'never also write that file in the repo root', 'README', 'AGENTS.md', 'CLAUDE.md', 'GEMINI.md', 'CHANGELOG', 'LICENSE', 'specific repo path', 'When unsure, make an AIB doc', 'claude.ai Docs', 'Google Docs']) {
+    assert(DOCS_RULE.includes(words), `rule: ${words}`);
+  }
+  assert(INSTRUCTIONS.includes(DOCS_RULE), 'MCP server instructions');
+  assert(ARTIFACT_PROMPT.includes(DOCS_RULE), 'ACP system prompt');
+  assert(WSL_ARTIFACT_PROMPT.includes(DOCS_RULE), 'WSL ACP system prompt');
+  await using lab = new Lab();
+  const tools = ((await lab.shim().request('tools/list')).result as Json).tools as Json[];
+  const doc = tools.find((t) => t.name === 'doc')!.description as string;
+  for (const words of ['MVP.md', 'AIB doc only']) assert(doc.includes(words), `doc tool: ${words}`);
 });
 
 Deno.test('the ACP system prompt says the same about docs as the MCP instructions', () => {
@@ -620,6 +634,7 @@ Deno.test('differential: artifact_mcp.py and the Deno server give the same repli
   const [denoLines, denoRequests] = await runScript(DENO_TOOL, lab.dir, lab.fake, env);
   assertEquals(denoLines.length, pyLines.length);
   for (let i = 0; i < pyLines.length; i++) {
+    if (isInitialize(denoLines[i])) continue; // the instructions are AIB's current words (held by the doc-rule tests), not the retired tool's
     if (isToolList(denoLines[i])) continue; // the recorded list is the retired tool's (a fingerprint): the new lists are held below
     assertEquals(maskDenoOnly(masked(denoLines[i])), pyLines[i], `reply ${i + 1}`);
   }
