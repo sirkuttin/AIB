@@ -216,7 +216,7 @@
     const modes = settings && settings.modes;
     const withPending = (chip, key, nameOf) => {
       const p = pendingOf(key);
-      if (p) chip.pending = { key, value: p.value, name: nameOf(p.value) };
+      if (p) chip.pending = { key, value: p.value, name: nameOf(p.value), ...(p.when ? { when: p.when } : {}) };
       return chip;
     };
     let modeChip = null,
@@ -352,6 +352,7 @@
         agents: Array.isArray(model.agents) ? model.agents : null,
       });
     const hasPanel = !!(
+      !model.noPanel &&
       settings &&
       ((modes && Array.isArray(modes.availableModes) && modes.availableModes.length) ||
         (Array.isArray(settings.configOptions) && settings.configOptions.length))
@@ -786,7 +787,8 @@
         warn.setAttribute('aria-label', chip.warn);
         button.append(warn);
       }
-      button.append(el(doc, 'span', chip.pending ? chip.pending.name + ' → after this turn' : chip.value, 'chip-v'));
+      const waits = chip.pending && chip.pending.when === 'connect'; // picked before the chat connected: goes with the next message
+      button.append(el(doc, 'span', chip.pending ? chip.pending.name + (waits ? '' : ' → after this turn') : chip.value, 'chip-v'));
       if (interactive) button.append(el(doc, 'span', '▾', 'chip-caret'));
       const action = o.busy
         ? 'Change ' + chip.label.toLowerCase() + ' (applied when this turn ends)'
@@ -794,7 +796,9 @@
       let base =
         chip.title || (interactive ? (o.disabled ? chip.label + ': changes between turns' : action) : chip.label);
       if (chip.pending)
-        base = chip.label + ': currently ' + chip.value + '; changes to ' + chip.pending.name + ' when this turn ends.';
+        base = waits
+          ? chip.label + ': ' + chip.pending.name + ', set before your message goes (it was ' + chip.value + ').'
+          : chip.label + ': currently ' + chip.value + '; changes to ' + chip.pending.name + ' when this turn ends.';
       button.title = base + (chip.warn ? '\n' + chip.warn : '') + (chip.hint ? '\n' + chip.hint : '');
       if (o.disabled && interactive) button.classList.add('chip-locked');
       wrap.append(button);
@@ -849,7 +853,8 @@
           if (menu.node && menu.trigger === button) return closeMenu(true);
           const rows = menuItems(chip.subset);
           const shown = chip.pending ? chip.pending.value : rows.current;
-          for (const r of rows.items) if (chip.pending && r.value === chip.pending.value) r.tag = 'after this turn';
+          for (const r of rows.items)
+            if (chip.pending && r.value === chip.pending.value && chip.pending.when !== 'connect') r.tag = 'after this turn';
           const notes = [];
           if (o.disabled) notes.push('Settings change between turns.');
           else if (o.busy) notes.push('The agent is working: what you pick is queued and applied when this turn ends.');

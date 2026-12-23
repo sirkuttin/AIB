@@ -713,7 +713,9 @@ export class Aib {
       if (c.provider === agent && c.ready && !c.closed) this.rememberOptions(c);
     }
     let hit = this.agentOptions.lookup(agent, cwd);
-    if (hit || body.probe !== true) return { agent, options: hit, probed: false };
+    // with a saved chat's id: its own picks too, so its composer shows them before it connects
+    const picks = isStr(body.sessionId) ? this.chatPicks.get(agent, body.sessionId) : null;
+    if (hit || body.probe !== true) return { agent, options: hit, probed: false, ...(picks ? { picks } : {}) };
     const key = `${agent}|${cwd}`;
     const failedAt = this.#probeFailed.get(key);
     if (failedAt !== undefined && this.clock() - failedAt < PROBE_COOLDOWN_SECONDS) {

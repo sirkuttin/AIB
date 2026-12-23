@@ -26,6 +26,7 @@ import { basename, home, join, normcase, normpath, WIN } from '../platform/ospat
 import {
   processAlive as winProcessAlive,
   processList,
+  processName as winProcessName,
   processStartTime as winProcessStartTime,
   processStrings,
   restartManagerHolders,
@@ -39,6 +40,15 @@ export const FORMAT_VERSION = 1;
 export const MAX_ANNOUNCEMENT_BYTES = 4096;
 export const DEFAULT_TTL_SECONDS = 30;
 export const HEARTBEAT_SECONDS = 10;
+/** A heartbeat this many ttls old, from a process whose start time cannot be read, no longer counts (a reused pid looks like that). */
+export const UNVERIFIED_TTLS = 4;
+/** A process that started this long after a note's last heartbeat is not the one that wrote it. */
+export const REUSE_SLACK_SECONDS = 5;
+/** The client names AIB announces under, and the programs an AIB can be (compiled app, `deno run`, the older Python one). */
+const AIB_CLIENTS = new Set(['agent-studio', 'aib']);
+const AIB_PROGRAMS = new Set(
+  ['aib', 'deno', 'agentstudio', 'agent-studio', 'python', 'python3', 'pythonw'].flatMap((n) => [n, `${n}.exe`]),
+);
 export const ACTIVE_WINDOW_SECONDS = 120; // a transcript written this recently counts as weak evidence
 export const RECENT_WINDOW_SECONDS = 900; // hint scans look only at transcripts this fresh
 /** Agent processes in the chat's folder are only noted, never asked about, once nobody but AIB wrote the transcript for this long. */
@@ -153,6 +163,29 @@ export function processStartTime(pid: number): number | null {
     return null;
   }
 }
+
+/** The program name of a process, or null when it cannot be told. */
+export function processName(pid: number): string | null {
+  if (WIN) return winProcessName(pid);
+  try {
+    return Deno.readTextFileSync(`/proc/${pid}/comm`).trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+/** What the announcement registry asks about a note's process (a test gives its own). */
+export interface ProcessFacts {
+  alive(pid: number, expectedStart: number | null): boolean | null;
+  startTime(pid: number): number | null;
+  name(pid: number): string | null;
+}
+
+const REAL_PROCESSES: ProcessFacts = {
+  alive: (pid, start) => processAlive(pid, start),
+  startTime: (pid) => processStartTime(pid),
+  name: (pid) => processName(pid),
+};
 
 /** true/false when it can be told, null when unknown. A differing start time means PID reuse. */
 export function processAlive(pidIn: unknown, expectedStart: number | null = null): boolean | null {
@@ -590,6 +623,7 @@ export interface RegistryOptions {
   clock?: () => number;
   hostname?: string | null;
   pid?: number | null;
+  processes?: ProcessFacts;
 }
 
 interface Claim {
@@ -615,6 +649,7 @@ export class OwnerRegistry {
   readonly hostname: string;
   readonly pid: number;
   readonly #start: number | null;
+  readonly #processes: ProcessFacts;
   #claimed = new Map<string, Claim>();
   writeError = '';
 
@@ -628,6 +663,7 @@ export class OwnerRegistry {
     this.hostname = options.hostname || hostName();
     this.pid = options.pid ?? Deno.pid;
     this.#start = options.pid == null ? processStartTime(this.pid) : null;
+    this.#processes = options.processes ?? REAL_PROCESSES;
   }
 
   #path(provider: string, sessionId: string): string {
@@ -730,14 +766,40 @@ export class OwnerRegistry {
       const fresh = item.age <= item.ttl + 5;
       const sameHost = !item.hostname || item.hostname.toLowerCase() === this.hostname.toLowerCase();
       if (sameHost) {
-        const alive = processAlive(item.pid, item.pidStart);
-        item.status = alive === false ? 'dead' : fresh ? 'live' : 'stale';
+        item.status = this.#localStatus(item, fresh);
+        // a note of AIB's own that is provably dead (a reboot cut AIB off before it could withdraw it) is taken away
+        if (item.status === 'dead' && !item.own && AIB_CLIENTS.has(item.clientName.toLowerCase())) {
+          try {
+            Deno.removeSync(path);
+          } catch { /* another reader removed it */ }
+        }
       } else {
         item.status = fresh ? 'remote' : 'expired';
       }
       entries.push(item);
     }
     return [entries, problems];
+  }
+
+  /**
+   * The status of a note written on this computer. The process at its pid is the writer only when it started before the note's
+   * last heartbeat: after a reboot Windows gives the number to something else (often a protected process whose start time cannot
+   * be read at all, so an old heartbeat from such a pid does not count either).
+   */
+  #localStatus(item: RegistryEntry, fresh: boolean): 'live' | 'stale' | 'dead' | 'expired' {
+    if (this.#processes.alive(item.pid, item.pidStart) === false) return 'dead';
+    const started = this.#processes.startTime(item.pid);
+    const sameProcess = started !== null && item.pidStart !== null && Math.abs(started - item.pidStart) <= REUSE_SLACK_SECONDS;
+    if (!sameProcess) {
+      if (started !== null && started > item.heartbeat + REUSE_SLACK_SECONDS) return 'dead';
+      // AIB's own old notes held by a program that is no AIB are not another app
+      if (AIB_CLIENTS.has(item.clientName.toLowerCase())) {
+        const program = this.#processes.name(item.pid);
+        if (program !== null && !AIB_PROGRAMS.has(program.toLowerCase())) return 'dead';
+      }
+    }
+    if (fresh) return 'live';
+    return started === null && item.age > UNVERIFIED_TTLS * item.ttl ? 'expired' : 'stale';
   }
 }
 

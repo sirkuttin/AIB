@@ -66,6 +66,7 @@ export interface ConnectionRecovery {
     receipt: Receipt,
   ): void;
   queueChanged(connection: Connection): void;
+  connectionUsed?(connection: Connection): void;
   connectionClosed(connection: Connection): void;
   store?:
     | { unknownReceipts(provider: string, sessionId: string): unknown[] }

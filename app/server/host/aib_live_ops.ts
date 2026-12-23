@@ -46,6 +46,8 @@ op('connect', true, async function (body) {
   if (typeof background !== 'boolean') throw new ValueError('background must be a boolean');
   const continueAnyway = body.continueAnyway ?? false;
   if (typeof continueAnyway !== 'boolean') throw new ValueError('continueAnyway must be a boolean');
+  const quiet = body.quiet ?? false;
+  if (typeof quiet !== 'boolean') throw new ValueError('quiet must be a boolean');
   const provider = need(body, 'provider');
   const cwd = need(body, 'cwd');
   // Second guard: a page that starts a chat in "its" project names that project; a folder of another project is refused, so a
@@ -59,6 +61,7 @@ op('connect', true, async function (body) {
   const connection = await this.connect(provider as string, cwd as string, (body.resume ?? null) as string | null, {
     background,
     continueAnyway,
+    quiet,
     picks: readPicks(body.picks),
     helperOf: readHelperOf(body.helperOf),
     forkFrom: typeof body.forkFrom === 'string' && body.forkFrom.length < 200 ? body.forkFrom : null,

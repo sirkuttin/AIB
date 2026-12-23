@@ -1077,6 +1077,8 @@ print("hello")
         if (args.breadth) breadthAnnounce();
       }
     } else if (method === 'session/new' || method === 'session/load') {
+      // a slow resume: a test acts while the chat is still connecting
+      if (method === 'session/load' && env.AIB_FAKE_LOAD_DELAY_MS) await new Promise((resolve) => setTimeout(resolve, Number(env.AIB_FAKE_LOAD_DELAY_MS)));
       if (!authOk()) emit({ id: key, error: { code: -32000, message: 'Authentication required', data: { reason: 'auth_required' } } });
       else if (args.setup_question && !setupAnswer) pendingSetup = [key, method, params];
       else if (args.setup_fail) emit({ id: key, error: { code: -32000, message: 'Fixture setup failure' } });

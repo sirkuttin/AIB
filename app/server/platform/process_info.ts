@@ -133,6 +133,15 @@ export function processEnvironment(pid: number): string[] | null {
   }
 }
 
+/** The exe name of a process (the Toolhelp list names every process, protected ones too); null when there is none. */
+export function processName(pid: number): string | null {
+  try {
+    return processList().find((p) => p.pid === pid)?.exe || null;
+  } catch {
+    return null;
+  }
+}
+
 /** Process creation time as epoch seconds, or null. */
 export function processStartTime(pid: number): number | null {
   const k = kernel32();

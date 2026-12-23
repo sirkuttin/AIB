@@ -8,7 +8,7 @@
  * Read-only. Nothing here writes, locks or deletes a registry file (a stale one is the CLI's to clean up).
  */
 import { join, WIN } from '../platform/ospath.ts';
-import { processAlive, processStartTime } from '../platform/process_info.ts';
+import { processAlive, processName, processStartTime } from '../platform/process_info.ts';
 import { OwnershipConflict } from './ownership.ts';
 
 export interface SessionRecord {
@@ -86,6 +86,18 @@ export function filetimeSeconds(value: string): number | null {
   return Number(BigInt(value)) / 10_000_000 - 11644473600;
 }
 
+/** The programs a Claude Code session runs as. */
+const CLAUDE_PROGRAMS = new Set(['claude.exe', 'node.exe', 'bun.exe', 'deno.exe', 'claude', 'node', 'bun', 'deno']);
+
+/** What liveOnWindows asks about a record's process (a test gives its own). */
+export interface ProcessFacts {
+  alive(pid: number): boolean | null;
+  startTime(pid: number): number | null;
+  name(pid: number): string | null;
+}
+
+const REAL_PROCESSES: ProcessFacts = { alive: (pid) => processAlive(pid), startTime: processStartTime, name: processName };
+
 let hostDomain: string | null = null;
 function windowsDomain(): string {
   if (hostDomain === null) {
@@ -102,21 +114,25 @@ function windowsDomain(): string {
  * Whether the record's process holds it now on this Windows computer: same pid domain (when the record names one), the process runs,
  * and its creation time matches `procStart` (a reused pid does not). Unknown liveness counts as alive (the record is fresh evidence).
  */
-export function liveOnWindows(record: SessionRecord): boolean {
+export function liveOnWindows(record: SessionRecord, facts: ProcessFacts = REAL_PROCESSES): boolean {
   if (record.pidDomain && windowsDomain() && record.pidDomain.toLowerCase() !== windowsDomain()) return false;
   if (record.pidDomain && !record.pidDomain.toLowerCase().startsWith('win32:')) return false;
-  const alive = processAlive(record.pid);
+  const alive = facts.alive(record.pid);
   if (alive === false) return false;
   const expected = filetimeSeconds(record.procStart);
-  if (expected !== null) {
-    const started = processStartTime(record.pid);
-    if (started !== null && Math.abs(started - expected) > 2) return false;
+  const started = facts.startTime(record.pid);
+  if (started === null) {
+    // unreadable (another user's or a protected process: what a reused pid looks like after a reboot): it must at least be a
+    // program Claude Code runs as
+    const program = facts.name(record.pid);
+    return program === null || CLAUDE_PROGRAMS.has(program.toLowerCase());
   }
-  return true;
+  if (expected !== null) return Math.abs(started - expected) <= 2;
+  return !(record.startedAt > 0 && started > record.startedAt / 1000 + 5); // a process younger than the record did not write it
 }
 
 /** The records of live processes (Windows rules on Windows; elsewhere the caller checks liveness: see the WSL helper). */
-export function liveRecords(configDir: string, alive: (r: SessionRecord) => boolean = WIN ? liveOnWindows : () => true): SessionRecord[] {
+export function liveRecords(configDir: string, alive: (r: SessionRecord) => boolean = WIN ? (r) => liveOnWindows(r) : () => true): SessionRecord[] {
   return readRecords(configDir).filter((r) => {
     try {
       return alive(r);

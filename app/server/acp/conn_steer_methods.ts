@@ -119,6 +119,7 @@ export const steerMethods = {
     this.$refuseReadOnly();
     const [, , , fingerprint] = this.preparePrompt(text, clientMessageId, attachments);
     if (this.closed || !this.ready || !this.sessionId) throw new ValueError('This connection is not ready');
+    this.$used();
     const id = clientMessageId || crypto.randomUUID().replaceAll('-', '');
     const q = this.queue;
     const inLane = q.findSteer(id);

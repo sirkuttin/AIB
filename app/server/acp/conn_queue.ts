@@ -205,6 +205,7 @@ export const queueMethods = {
     this.$refuseReadOnly();
     const [, , , fingerprint] = this.preparePrompt(text, clientMessageId, attachments);
     if (this.closed || !this.ready || !this.sessionId) throw new ValueError('This connection is not ready');
+    this.$used();
     const q = this.queue;
     const id = clientMessageId || crypto.randomUUID().replaceAll('-', '');
     const known = q.scheduled.find((item) => item.id === id);
@@ -317,6 +318,7 @@ export const queueMethods = {
     if (this.closed || !this.ready || !this.sessionId) {
       throw new ValueError('This connection is not ready');
     }
+    this.$used();
     const itemId = clientMessageId || crypto.randomUUID().replaceAll('-', '');
     const receipt = clientMessageId ? this.$knownReceipt(itemId) : null;
     const queued = this.queue.find(itemId) ??

@@ -619,7 +619,7 @@
     return selected ? imageCapability() : !!newDraft && imageFeatureEnabled;
   }
   function imageCapability() {
-    return imageFeatureEnabled && !!selected && !!snapshot;
+    return imageFeatureEnabled && !!selected && (!!snapshot || asleep(selected) || !!current);
   }
   function renderAttachments() {
     const box = $('attachmentList');
@@ -654,7 +654,11 @@
     const hasItems = items.length > 0;
     box.hidden = !hasItems;
     $('attachmentNote').textContent =
-      window.AttachmentsUI?.note({ imageFeature: imageFeatureEnabled, snapshot, hasItems }) || '';
+      window.AttachmentsUI?.note({
+        imageFeature: imageFeatureEnabled,
+        snapshot: snapshot || (selected ? { promptCapabilities: { image: true, embeddedContext: true, audio: true } } : null),
+        hasItems,
+      }) || '';
     $('attachImages').disabled = !attachAvailable() || !!sendingKey || startingNew;
   }
   function releaseAttachment(item) {
@@ -773,7 +777,8 @@
   }
   const attachHost = {
     store: attachmentStore,
-    caps: () => (selected ? snapshot?.promptCapabilities : { image: true, embeddedContext: true, audio: true }),
+    // before the connection the agent has not said what it takes: it is kept, and checked when it goes
+    caps: () => (selected && snapshot ? snapshot.promptCapabilities : { image: true, embeddedContext: true, audio: true }),
     key: () => curKey(),
     available: () => attachAvailable(),
     addImage: addImageFiles,
@@ -1125,8 +1130,10 @@
       known.add(c.provider + ':' + c.id);
       const recovered = owned ? undefined : recoveredBy.get(c.provider + ':' + c.id);
       const reconnectError = owned ? undefined : failedBy.get(c.provider + ':' + c.id);
+      // one still connecting because it was opened looks as it did until it is ready
+      const shownLive = owned && !(owned.quiet && owned.ready === false) ? owned : undefined;
       if (c.hasMessages || owned || recovered)
-        conversations.push({ ...c, live: owned, recovered, ...(reconnectError !== undefined ? { reconnectError } : {}) });
+        conversations.push({ ...c, live: shownLive, recovered, ...(reconnectError !== undefined ? { reconnectError } : {}) });
     }
     for (const c of live.connections) {
       if (!c.closed && !matched.has(c.id)) {
@@ -1216,9 +1223,10 @@
       !selected.live.closed &&
       selected.live.ready !== false &&
       !continuingKey &&
+      !connecting.has(aliasKey(selected)) &&
       !newDraft
     ) {
-      openConversation(selected).catch(fail);
+      attach(selected).catch(fail);
     }
   }
   // Tool rows name a chat's folder in the project's words: its own copy (worktree) and its project folder map to the project.
@@ -1269,7 +1277,10 @@
       )
       .sort(
         (a, b) =>
-          Number(!!b.live) - Number(!!a.live) || (b.created || 0) - (a.created || 0) || a.key.localeCompare(b.key),
+          // a chat connected only because it was opened keeps its place
+          Number(!!b.live && !b.live.quiet) - Number(!!a.live && !a.live.quiet) ||
+          (b.created || 0) - (a.created || 0) ||
+          a.key.localeCompare(b.key),
       );
     const nested = nestListed(rows);
     rows.splice(0, rows.length, ...nested);
@@ -1455,6 +1466,7 @@
     current = c.live?.id || '';
     beginConversation(c);
     renderConversations();
+    scheduleOpenConnect();
     await refresh();
   }
   function renderHeader() {
@@ -1596,6 +1608,8 @@
     sendMenu?.update(composer);
     // The shortcuts while the agent works: the Send button's tooltip and the ▾ menu (no hint row under the box: its height stays put)
     $('send').title = composer.working && composer.keyHint ? composer.keyHint : '';
+    // before the connection: the saved chat's composer is ready to use (see scheduleOpenConnect)
+    const waking = !connected && !gone && (asleep(selected) || (!!current && !snapshot));
     $('send').textContent = opening ? 'Opening…' : 'Send';
     $('send').hidden = false;
     $('send').disabled =
@@ -1661,9 +1675,10 @@
       $('composerChips'),
       {
         id: current,
-        settings: connected ? snapshot.settings : null,
+        settings: connected ? snapshot.settings : waking ? savedSettings(selected) : null,
         inUse: connected ? snapshot.inUse : null,
-        pending: connected ? snapshot.pendingChanges : null,
+        pending: connected ? snapshot.pendingChanges : waking ? pendingBefore(selected) : null,
+        noPanel: waking,
         failures: connected ? snapshot.changeFailures : null,
         commands: snapshot?.breadth?.commands,
         usage: connected ? snapshot.breadth?.usage : null,
@@ -1684,11 +1699,15 @@
       },
       {
         settingsPanel: $('settings'),
-        disabled: !connected || snapshot?.closed,
+        disabled: waking ? false : !connected || snapshot?.closed,
         busy: !!snapshot?.busy,
-        onMode: (modeId) => post('mode', { id: current, modeId }),
-        onConfig: (configId, value, type) => post('config', { id: current, configId, value, type }),
-        onCancelPending: (key) => post('cancel-pending', { id: current, key }),
+        onMode: (modeId) => (current ? post('mode', { id: current, modeId }) : pickBefore(selected, 'mode', modeId)),
+        onConfig: (configId, value, type) =>
+          current ? post('config', { id: current, configId, value, type }) : pickBefore(selected, pickKindOf(selected, configId), value),
+        onCancelPending: (key) =>
+          current
+            ? post('cancel-pending', { id: current, key })
+            : pickBefore(selected, key === 'mode' ? 'mode' : pickKindOf(selected, key.slice(7)), null),
         onTools: () => window.AIBToolServersUI?.openFor(selected.projectRoot || selected.cwd),
         onInsertText: (text) => {
           const box = $('prompt');
@@ -1706,11 +1725,14 @@
         : queueMode
         ? 'Enter to queue it for when this turn ends · Shift+Enter for a new line · Interrupt stops the current turn; background work may continue.'
         : 'Enter to send · Shift+Enter for a new line · Interrupt stops the current turn; background work may continue.'
-      : 'Enter to continue & send · Shift+Enter for a new line. Drafts are saved in this browser. Continue only after this conversation has stopped in other apps.';
+      : waking
+        ? 'Enter to send · Shift+Enter for a new line · Interrupt stops the current turn; background work may continue.'
+        : 'Enter to continue & send · Shift+Enter for a new line. Drafts are saved in this browser. Continue only after this conversation has stopped in other apps.';
     window.AgentOwnershipUI?.renderHint(
       $('ownershipHint'),
       selected,
-      connected,
+      // nothing to warn of on a chat about to connect: no line that would go again a moment later
+      connected || (waking && !ownershipHints[selected.provider + ':' + selected.id]),
       ownershipHints[selected.provider + ':' + selected.id],
       ownershipCertainty,
     );
@@ -3607,18 +3629,18 @@
   // A chat still opening whose Beta agent was just signed in through AIB's terminal: connectAndWaitOnce drops that agent process
   // (its sign-in wait is cancelled) and opens the chat again with a fresh one. connection id -> restart().
   const setupRestarts = new Map();
-  async function connectAndWaitOnce(payload) {
+  async function connectAndWaitOnce(payload, shown) {
     for (let attempt = 0; ; attempt++) {
-      const outcome = await connectAttempt(payload, attempt < 2);
+      const outcome = await connectAttempt(payload, attempt < 2, shown);
       if (outcome !== 'restart') return outcome;
     }
   }
-  async function connectAttempt(payload, mayRestart) {
+  async function connectAttempt(payload, mayRestart, shown = () => true) {
     const started = await post('connect', { ...payload, background: true }),
       id = started.id;
     let closedPolls = 0,
       restart = false;
-    setupWatch = id;
+    if (shown()) setupWatch = id;
     if (mayRestart) setupRestarts.set(id, () => (restart = true));
     try {
       for (;;) {
@@ -3627,7 +3649,8 @@
           return 'restart';
         }
         const snap = await get('/api/live/state', { id });
-        showSetupPrompts(id, snap);
+        if (shown()) showSetupPrompts((setupWatch = id), snap);
+        else if (setupWatch === id) showSetupPrompts((setupWatch = ''), null);
         if (snap.closed) {
           if (snap.setupDone || ++closedPolls > 5)
             throw Error(snap.error || 'The agent closed the connection while the conversation was opening.');
@@ -3636,8 +3659,7 @@
       }
     } finally {
       setupRestarts.delete(id);
-      setupWatch = '';
-      showSetupPrompts(id, null);
+      if (setupWatch === id) showSetupPrompts((setupWatch = ''), null);
     }
   }
   function renderQuestions() {
@@ -4614,8 +4636,219 @@
     }
     return listed;
   }
+  // ---- A saved chat connects when you open it (no message needed) ---------------------------------------------------------------
+  // The chat you open and stay on for OPEN_CONNECT_MS is connected in the background: the agent loads the conversation and nothing is
+  // sent to it. Until then the composer works from the chat's saved picks and the last lists its agent reported: a model, mode or
+  // effort changed here goes in before the first message, and attachments wait with the draft. Another app's chat, a discarded or
+  // read-only one, and one AIB is already reconnecting are left alone; a refused connect says nothing until you send.
+  const OPEN_CONNECT_MS = Number(window.__aibTestOpenConnectMs) || 700,
+    PICK_KINDS = ['model', 'mode', 'effort'];
+  const connecting = new Map(), // chat key -> the background connect in flight
+    picked = new Map(), // chat key -> {model|mode|effort: value} changed in the composer before the connection
+    pickHeld = new Map(), // chat key -> why the next message is held: the agent did not take a pick
+    savedChats = new Map(); // chat key -> {picks, options}: what the composer shows before the connection
+  let openTimer = 0;
+  const asleep = (c) =>
+    !!(
+      c &&
+      !current &&
+      !newDraft &&
+      c.id &&
+      c.cwd &&
+      !(c.live && !c.live.closed) &&
+      !isDiscarded(c) &&
+      !AgentChoice.isRetired(c.provider) &&
+      !c.elsewhere &&
+      !c.recovered?.reconnecting
+    );
+  function scheduleOpenConnect() {
+    clearTimeout(openTimer);
+    if (!asleep(selected)) return;
+    const key = aliasKey(selected);
+    loadSavedChat(selected);
+    openTimer = setTimeout(() => {
+      if (!selected || aliasKey(selected) !== key || continuingKey || connecting.has(key) || !asleep(selected)) return;
+      if (document.visibilityState === 'hidden') return;
+      wake(selected);
+    }, OPEN_CONNECT_MS);
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') scheduleOpenConnect();
+  });
+  function loadSavedChat(c) {
+    const key = aliasKey(c);
+    return post('agent-options', { agent: c.provider, cwd: c.cwd, sessionId: c.id, probe: false })
+      .then((r) => {
+        savedChats.set(key, { picks: r?.picks || {}, options: r?.options || {} });
+        if (selected && aliasKey(selected) === key) renderHeader();
+      })
+      .catch(() => {}); // an older host, or a remote PC that does not say: the chips come with the connection
+  }
+  /* The chat's settings as the chips read them, from its saved picks and the remembered lists (before the connection). */
+  function savedSettings(c) {
+    const key = aliasKey(c),
+      saved = savedChats.get(key) || { picks: {}, options: {} },
+      local = AgentChoice.loadOptions(localStorage, c.provider),
+      settings = { configOptions: [] };
+    for (const kind of PICK_KINDS) {
+      const list = saved.options?.[kind] || local[kind] || null,
+        value = saved.picks?.[kind] || list?.current || '';
+      if (!list && !value) continue;
+      const rows = (list?.choices || []).map((o) => ({ ...o }));
+      if (value && !rows.some((o) => o.value === value)) rows.push({ value, name: value });
+      if (!rows.length) continue;
+      const current = value || rows[0].value;
+      if (kind === 'mode' && (!list || list.kind === 'mode'))
+        settings.modes = {
+          currentModeId: current,
+          availableModes: rows.map((o) => ({ id: o.value, name: o.name, description: o.description || '' })),
+        };
+      else {
+        const options = [],
+          groups = new Map();
+        for (const o of rows) {
+          if (!o.group) options.push(o);
+          else {
+            if (!groups.has(o.group)) {
+              groups.set(o.group, { name: o.group, options: [] });
+              options.push(groups.get(o.group));
+            }
+            groups.get(o.group).options.push(o);
+          }
+        }
+        settings.configOptions.push({
+          id: list?.configId || kind,
+          name: kind === 'model' ? 'Model' : kind === 'mode' ? 'Mode' : 'Effort',
+          category: kind === 'effort' ? 'thought_level' : kind,
+          type: 'select',
+          currentValue: current,
+          options,
+        });
+      }
+    }
+    return settings;
+  }
+  /* The current value of each kind in a chat's settings: {kind: {value, configId?, name(v)}}. */
+  function pickTargets(settings) {
+    const out = {},
+      modes = settings?.modes,
+      options = Array.isArray(settings?.configOptions) ? settings.configOptions : [],
+      flat = (o) => window.AgentConfigUI?.flatChoices(o) || [],
+      option = (test) => options.find((o) => o && typeof o.id === 'string' && test(o) && flat(o).length),
+      entry = (o) => ({ value: o.currentValue, configId: o.id, name: (v) => flat(o).find((c) => c.value === v)?.name || v });
+    const model = option((o) => o.category === 'model' || o.id === 'model'),
+      effort = option((o) => o.category === 'thought_level' || /^(effort|reasoning|thought|thinking)/i.test(o.id)),
+      mode = option((o) => o.category === 'mode' || o.id === 'mode');
+    if (model) out.model = entry(model);
+    if (effort) out.effort = entry(effort);
+    if (modes?.availableModes?.length)
+      out.mode = { value: modes.currentModeId, name: (v) => modes.availableModes.find((m) => m.id === v)?.name || v };
+    else if (mode) out.mode = entry(mode);
+    return out;
+  }
+  // The pick made (or undone) in the composer before the connection.
+  function pickBefore(c, kind, value) {
+    const key = aliasKey(c),
+      at = pickTargets(savedSettings(c))[kind],
+      next = { ...picked.get(key) };
+    if (value == null || (at && at.value === value)) delete next[kind];
+    else next[kind] = value;
+    if (Object.keys(next).length) picked.set(key, next);
+    else picked.delete(key);
+    pickHeld.delete(key);
+    renderHeader();
+  }
+  const pickKindOf = (c, configId) => {
+    const at = pickTargets(savedSettings(c));
+    return PICK_KINDS.find((k) => at[k]?.configId === configId);
+  };
+  /* The changes waiting for the connection, as the chips show a queued change. */
+  function pendingBefore(c) {
+    const at = pickTargets(savedSettings(c));
+    return Object.entries(picked.get(aliasKey(c)) || {})
+      .filter(([kind]) => at[kind])
+      .map(([kind, value]) => ({ key: at[kind].configId ? 'config:' + at[kind].configId : 'mode', value, when: 'connect' }));
+  }
+  /* The connection is ready: make sure what was picked (and what the chips showed) is what the agent runs. A pick it does not take
+     holds the next message and says so, so nothing goes out on another model by surprise. */
+  async function settlePicks(c, key, snap) {
+    const saved = savedChats.get(key)?.picks || {},
+      changed = picked.get(key) || {},
+      refused = [];
+    picked.delete(key);
+    let settings = snap?.settings;
+    for (const kind of PICK_KINDS) {
+      const value = changed[kind] || saved[kind];
+      if (!value) continue;
+      const result = (snap?.pickResults || []).find((r) => r.kind === kind),
+        at = pickTargets(settings)[kind];
+      if (!changed[kind] && result?.ok !== false) continue; // the saved pick went in (or there was nothing to put back)
+      if (at && at.value === value) continue;
+      try {
+        if (!at) throw Error('not offered');
+        if (at.configId) await post('config', { id: snap.id, configId: at.configId, value, type: 'select' });
+        else await post('mode', { id: snap.id, modeId: value });
+      } catch {
+        const before = pickTargets(savedSettings(c))[kind];
+        refused.push(
+          'the ' + kind + ' “' + (at || before)?.name(value) + '”' + (at ? ' (it is on “' + at.name(at.value) + '”)' : ''),
+        );
+      }
+    }
+    if (refused.length)
+      pickHeld.set(
+        key,
+        'Not sent: ' + nameOf(c.provider) + ' did not take ' + refused.join(' or ') + '. Choose another, or press Send again to go on without it.',
+      );
+    return refused.length === 0;
+  }
+  function wake(c) {
+    const key = aliasKey(c),
+      target = { ...c };
+    const run = (async () => {
+      try {
+        const result = await connectAndWaitOnce(
+          { provider: target.provider, cwd: target.cwd, resume: target.id, quiet: true, picks: { ...picked.get(key) } },
+          () => !!selected && aliasKey(selected) === key,
+        );
+        if (!(await settlePicks(target, key, result)) && selected && aliasKey(selected) === key) fail(Error(pickHeld.get(key)));
+        await listConversations();
+        const conversation = conversations.find((x) => x.live?.id === result.id);
+        if (conversation && selected && aliasKey(selected) === key && !current) await attach(conversation);
+        return result;
+      } catch {
+        return null; // refused (another app, a folder that is gone, sign-in cancelled): sending says why, as before
+      }
+    })().finally(() => {
+      connecting.delete(key);
+      if (selected && aliasKey(selected) === key) renderHeader();
+    });
+    connecting.set(key, run);
+    return run;
+  }
+  /* The open chat becomes connected where it is: its list, its draft and your place stay, only what the connection adds appears. */
+  async function attach(c) {
+    clearTimeout(openTimer);
+    current = c.live.id;
+    selected = c;
+    snapshot = null;
+    cursor = 0;
+    eventsId = '';
+    mainKeep = 0;
+    mainSignature = '';
+    settingsSignature = '';
+    approvalSignature = '';
+    commands = [];
+    commandSignature = '';
+    children.clear();
+    agents = [];
+    sessionStorage.setItem('studio-selected', c.key);
+    renderConversations();
+    await refresh();
+  }
   async function continueConversation() {
     if (!selected || continuingKey || elsewhereLocked(selected)) return;
+    clearTimeout(openTimer);
     const target = { ...selected },
       key = aliasKey(target),
       draft = $('prompt').value;
@@ -4624,7 +4857,12 @@
     clearError();
     renderHeader();
     try {
-      const result = await connectAndWait({ provider: target.provider, cwd: target.cwd, resume: target.id });
+      // the connect that opening the chat started, else one now (which may ask about another app)
+      let result = connecting.has(key) ? await connecting.get(key) : null;
+      if (!result) {
+        result = await connectAndWait({ provider: target.provider, cwd: target.cwd, resume: target.id, picks: { ...picked.get(key) } });
+        await settlePicks(target, key, result);
+      }
       await listConversations();
       // Connecting a chat must not redirect a user who has switched to another one.
       if (!selected || aliasKey(selected) !== key) return;
@@ -4633,7 +4871,13 @@
         throw Error(
           'The agent opened, but its conversation is not listed yet. Your draft is saved; select the conversation again.',
         );
-      await openConversation(conversation);
+      if (!current) await attach(conversation);
+      if (pickHeld.has(key)) {
+        const why = pickHeld.get(key);
+        pickHeld.delete(key);
+        fail(Error(why + ' Your draft has been kept.'));
+        return;
+      }
       const images = selectedAttachments(key).slice();
       if (draft.trim() || images.length) {
         const fingerprint = await imageFingerprint(images),
@@ -4673,8 +4917,15 @@
     const key = aliasKey(c);
     let id = c.live && !c.live.closed ? c.live.id : '';
     if (!id) {
-      const result = await connectAndWait({ provider: c.provider, cwd: c.cwd, resume: c.id });
+      const result =
+        (connecting.has(key) && (await connecting.get(key))) ||
+        (await connectAndWait({ provider: c.provider, cwd: c.cwd, resume: c.id }));
       id = result.id;
+    }
+    if (pickHeld.has(key)) {
+      const why = pickHeld.get(key);
+      pickHeld.delete(key);
+      throw Error(why);
     }
     const clientMessageId = attemptId(key, value, '');
     let snap = c.live;
@@ -4720,6 +4971,12 @@
     e.preventDefault();
     if (!current && newDraft && !selected) {
       startNewChat();
+      return;
+    }
+    if (selected && pickHeld.has(aliasKey(selected))) {
+      const why = pickHeld.get(aliasKey(selected));
+      pickHeld.delete(aliasKey(selected));
+      fail(Error(why + ' Your draft has been kept.'));
       return;
     }
     if (!current && selected) {
@@ -5332,7 +5589,7 @@
     return data;
   }
   function pseudoNote(c) {
-    if (isStoredKey(c.key)) return 'This chat ended in AIB. Its history is kept; send a message to open it again.';
+    if (isStoredKey(c.key)) return 'This chat ended in AIB. Its history is kept.';
     if (isDiscarded(c) && !c.recovered)
       return 'This chat\u2019s worktree was discarded. AIB has no saved transcript of it to show, and it cannot be continued.';
     return c.recovered

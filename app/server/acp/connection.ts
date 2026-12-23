@@ -356,6 +356,11 @@ export class Connection {
    */
   startPicks: (Partial<Record<'model' | 'mode' | 'effort', string>> & { modeAnyOf?: string[] }) | null = null;
   /**
+   * Connected only because a saved chat was opened, and nothing was sent to it yet. AIB sends nothing to it by itself (waiting
+   * helper reports stay waiting), it is not reopened after a restart, and it keeps its place in the list. The first message ends it.
+   */
+  quiet = false;
+  /**
    * Fork this session (ACP session/fork) instead of starting a new one: the session id of the chat a user forked (Fork this session,
    * swarm/service.ts). `forkHow` is what happened: "copy" (the agent forked its own session), "summary" (the agent does not advertise
    * fork, or refused it: a new session; the caller sends a written summary first), "" (not a fork).
@@ -1555,6 +1560,13 @@ export class Connection {
   }
 
   /** Wire form of this connection. light=true is the sidebar listing: no events and no permission bodies. */
+  /** A message is about to go: the chat is in use from now on (see `quiet`). */
+  $used(): void {
+    if (!this.quiet) return;
+    this.quiet = false;
+    this.recovery?.connectionUsed?.(this);
+  }
+
   public(after = 0, light = false): Json {
     const events = this.events;
     // Being rebuilt from the keeper's record: no events yet, and the page keeps its cursor (the rebuilt chat numbers them the same).
@@ -1572,6 +1584,7 @@ export class Connection {
       busy: this.busy,
       closed: this.closed,
       ownerTouched: this.ownerTouched,
+      ...(this.quiet ? { quiet: true } : {}),
       error: this.error,
       // open elsewhere: another app holds this chat; `released` once AIB let go of it (ownership/handoff.ts)
       ...(this.elsewhere ? { elsewhere: { app: this.elsewhere.app, released: this.elsewhere.released } } : {}),

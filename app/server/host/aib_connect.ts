@@ -243,7 +243,12 @@ export const connectMethods = {
       c.sessionId = resume || null;
       if (!resume && options.picks) c.startPicks = { ...options.picks };
       // a saved chat started again (update restart, Continue, reopened, history): its own saved picks go in again (state/chat_picks.ts)
-      else if (resume) c.startPicks = this.chatPicks.get(provider, resume);
+      else if (resume) {
+        // what was changed in the composer before this chat connected goes over the saved picks
+        const saved = this.chatPicks.get(provider, resume);
+        c.startPicks = saved || options.picks ? { ...saved, ...options.picks } : null;
+        c.quiet = !!options.quiet;
+      }
       if (!resume && options.forkFrom) c.forkFrom = options.forkFrom;
       c.recovery = this.recovery as never;
       this.connections.set(c.id, c);
@@ -310,6 +315,10 @@ export const connectMethods = {
             throw new Error(`This helper's permission level (${refusedMode.value}) was refused by the agent (${String(refusedMode.message ?? 'not taken')}); it was closed instead of running at another level`);
           }
           this.rememberPicks(c, !!resume); // a new chat's picks are saved now; a reopened one keeps its record (one that had none gets what it runs)
+          if (resume && options.picks) { // a pick changed before the connection, and taken: it is the chat's own from now on
+            const taken = c.pickResults.filter((r) => r.ok === true && options.picks![r.kind as PickKind]);
+            if (taken.length) this.chatPicks.set(provider, c.sessionId!, Object.fromEntries(taken.map((r) => [r.kind, String(r.value)])));
+          }
           this.rememberOptions(c);
           void this.limits.refresh(c); // chat opened: Codex / Vibe limits (at most once a minute per account)
           if (this.recovery) this.recovery.connectionReady(c);

@@ -245,6 +245,8 @@ export interface RecoverableConnection {
   keepRecordOnClose?: boolean;
   queue: Pick<MessageQueue, 'toSaved'>;
   queueRestore(saved: SavedItem[]): void;
+  /** Connected only because it was opened (Connection.quiet): not one to reopen after a restart until something is sent. */
+  quiet?: boolean;
 }
 
 /** Hook object an AIB installs on each Connection; never throws into the caller. */
@@ -267,7 +269,8 @@ export class Recovery {
   connectionReady(connection: RecoverableConnection): void {
     if (this.shuttingDown || !connection.sessionId) return;
     connection.persisted = true;
-    this.store.rememberConversation(connection.provider, connection.sessionId, connection.cwd, '', connection.projectRoot ?? null);
+    // one that was already to be reopened (a restart) stays so
+    if (!connection.quiet || this.store.conversations.has(`${connection.provider}:${connection.sessionId}`)) this.connectionUsed(connection);
     if (this.queues) {
       const saved = this.queues.get(connection.provider, connection.sessionId);
       if (saved.length) {
@@ -279,6 +282,12 @@ export class Recovery {
         connection.queueRestore(saved);
       }
     }
+  }
+
+  /** Remember the chat as open, to be reopened after a restart. */
+  connectionUsed(connection: RecoverableConnection): void {
+    if (this.shuttingDown || !connection.sessionId) return;
+    this.store.rememberConversation(connection.provider, connection.sessionId, connection.cwd, '', connection.projectRoot ?? null);
   }
 
   queueChanged(connection: RecoverableConnection): void {

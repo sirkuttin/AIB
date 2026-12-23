@@ -34,7 +34,9 @@ export type OwnerProbe = (provider: string, sessionId: string, excludedPids?: It
 export interface ConnectOptions {
   background?: boolean;
   continueAnyway?: boolean;
-  /** The New chat page's picks, applied before the first prompt (Connection.startPicks). New chats only. */
+  /** A saved chat connected because it was opened: nothing was sent, and nothing AIB sends by itself goes to it (Connection.quiet). */
+  quiet?: boolean;
+  /** Picks applied before the first prompt (Connection.startPicks): the New chat page's, or ones changed before a saved chat connected. */
   picks?: (Partial<Record<'model' | 'mode' | 'effort', string>> & { modeAnyOf?: string[] }) | null;
   /** Swarm: this new chat is a helper of that main chat (swarm/service.ts). Its role is decided here, before its tools are (review break 1). */
   helperOf?: { helperId: string; parent: string } | null;

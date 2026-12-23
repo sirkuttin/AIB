@@ -242,6 +242,7 @@ export const turnMethods = {
       }
     }
     this.$refuseReadOnly();
+    this.$used();
     // Open elsewhere: AIB let go of this chat. Sending takes it back when nobody else holds it; still held: nothing is sent.
     if (this.elsewhere?.released && !this.closed) {
       const back = await this.reclaim(false);

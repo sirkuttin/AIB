@@ -2313,7 +2313,8 @@ export class Swarm {
       }
     }
     const how = obj(state.queue).paused ? 'queued' : 'steer';
-    const [code] = await this.ctx.host.liveCall(how === 'queued' ? 'queue' : 'steer', {
+    // a chat connected only because it was opened is sent nothing: the line waits as context for the owner's next message
+    const [code] = state.quiet ? [0] : await this.ctx.host.liveCall(how === 'queued' ? 'queue' : 'steer', {
       id: parentId,
       text,
       clientMessageId: `swarm-landing-${kind}-${h.id}-${Math.floor(this.clock() / 1000)}`,
@@ -3533,6 +3534,7 @@ ${last}`,
    * when it opens again.
    */
   async #deliverReports(h: Helper, parent: Json): Promise<void> {
+    if (parent.quiet) return; // connected only because the owner opened it: reports go after his next message there
     for (const r of h.reports.filter((r) => !r.delivered)) {
       const queue = obj(parent.queue);
       const how = queue.paused ? 'queued' : 'steer';

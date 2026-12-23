@@ -380,9 +380,10 @@
         "chats resume",
         "notifications work with no window"
       ],
-      "gap": "only the tray-only start with phone access is tested",
+      "gap": "chats opening and connecting after a reboot, and the tray-only start with phone access, are tested; not the tray start resuming chats, nor notifications with no window",
       "partial": [
-        "remote_tray_e2e_test.ts :: phone access on: a tray-only start"
+        "remote_tray_e2e_test.ts :: phone access on: a tray-only start",
+        "wake_on_open_e2e_test.ts :: W1 reboot"
       ]
     },
     {
