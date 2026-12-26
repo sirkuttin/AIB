@@ -28,6 +28,24 @@ import type { Aib } from './aib.ts';
 import { type Picks, type PickKind, picksOf } from '../state/chat_picks.ts';
 import { extract } from '../state/agent_options.ts';
 
+/** One chat's take-over may take this long; past it the others go on (a stuck one never holds them, or a reopen, back). */
+export const ONE_TAKE_OVER = { ms: 180_000 };
+async function withinTakeOver(rebuild: Promise<boolean>, what: string): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<false>((resolve) => {
+    timer = setTimeout(() => {
+      announce('studio', 'keeper: taking over %s is not done after %s s; the other chats go on', what, Math.round(ONE_TAKE_OVER.ms / 1000));
+      resolve(false);
+    }, ONE_TAKE_OVER.ms);
+  });
+  rebuild.catch(() => {}); // late: its failure is logged by the race below when it is in time
+  try {
+    return await Promise.race([rebuild, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export const keeperMethods = {
   // ---- the keeper: chats that outlive this process -------------------------------------------------------------------------
   /**
@@ -355,7 +373,7 @@ export const keeperMethods = {
         // window is open while this runs (main.ts).
         if (rebuilt++) await new Promise((resolve) => setTimeout(resolve, 0));
         if (!check) await testTakeOverDelay();
-        const done = await this.$rebuildChat(info, note, keeper, distro, timer);
+        const done = await withinTakeOver(this.$rebuildChat(info, note, keeper, distro, timer), `${note.provider} ${note.id}`);
         if (done) {
           const rebuilt = this.connections.get(note.id);
           if (!rebuilt || !await this.$dropDuplicate(rebuilt)) adopted++;

@@ -11,7 +11,7 @@
  *   - Maki's hyphenated tool names are AIB's own tools (no approval asked)
  */
 import { assert, assertEquals } from './_assert.ts';
-import { fake, NODE, pause, until } from './_connection.ts';
+import { fake, FAKE_UNIQUE, NODE, pause, until } from './_connection.ts';
 import { Connection, ownToolName } from '../../app/server/acp/connection.ts';
 import { Aib } from '../../app/server/host/aib.ts';
 import { KeeperLink } from '../../app/server/keeper/link.ts';
@@ -20,6 +20,7 @@ import { pidAlive } from '../../app/server/host/host_client.ts';
 import * as artifactKeys from '../../app/server/artifacts/keys.ts';
 import { staleReasons, toolsHash } from '../../app/server/artifacts/served.ts';
 import { toolNames } from '../../app/server/artifacts/mcp.ts';
+import { ONE_TAKE_OVER } from '../../app/server/host/aib_keeper.ts';
 import { offHooks } from '../../app/server/host/aib_helpers.ts';
 import { Registry, readHelpers } from '../../app/server/swarm/registry.ts';
 
@@ -47,7 +48,7 @@ class Lab {
     aib.ownerProbe = () => null;
     aib.connectionFactory = (_command, cwd, provider, options) => {
       const flags = this.flags[Math.min(this.started++, this.flags.length - 1)];
-      const command = flags[0] === '!die' ? [NODE, '-e', 'process.exit(3)'] : fake(...flags); // '!die': an agent that exits at once
+      const command = flags[0] === '!die' ? [NODE, '-e', 'process.exit(3)'] : flags[0] === '!unique' ? [NODE, FAKE_UNIQUE, ...flags.slice(1)] : fake(...flags); // '!die': an agent that exits at once
       return new Connection(command, cwd, provider, { ...options, env: { FAKE_ACP_LOG: this.log } });
     };
     this.aibs.push(aib);
@@ -414,5 +415,78 @@ Deno.test({
     assert(notes(next).some((n) => n.includes('subagent hooks')), 'the chat says why it restarted');
     assertEquals(a.staleWhy(next), []);
     assertEquals(await a.staleScan(), [], 'not restarted again');
+  },
+});
+
+/**
+ * Owner bug 2026-12-25 (update to test 25, WSL and Windows chats): the 30 s stale scan ran while chats were still being taken over. It
+ * closed idle ones to restart them; reopening waits for the take-over, which waited on one of them: three chats stayed closed.
+ */
+async function twoIdleChats(lab: Lab): Promise<string[]> {
+  lab.flags = [['!unique', '--cancel-aware', '--held-turn', '--not-claude']]; // each its own session
+  const a = lab.aib();
+  a.artifactMcpHttp(); // AIB's tools are up before the first chat, so both have them
+  const ids: string[] = [];
+  for (let i = 0; i < 2; i++) {
+    const c = await openChat(lab, a);
+    ids.push(c.id);
+  }
+  a.keeper!.disconnect(); // the old AIB is gone; its chats run on in the keeper
+  for (const c of a.connections.values()) c.sessionLease?.release();
+  a.reconnectStop.set();
+  lab.aibs.splice(lab.aibs.indexOf(a), 1);
+  return ids;
+}
+
+Deno.test({
+  name: 'update: no chat is closed for a restart while chats are still taken over; every idle one restarts afterwards and is open',
+  ...T,
+  async fn() {
+    await keeperBinary();
+    await using lab = new Lab();
+    const ids = await twoIdleChats(lab);
+    const b = lab.aib();
+    const rebuild = b.$rebuildChat;
+    let go = () => {};
+    const slow = new Promise<void>((resolve) => (go = resolve));
+    let taken = 0;
+    b.$rebuildChat = async function (...args: Parameters<typeof rebuild>) {
+      const done = await rebuild.apply(b, args);
+      if (++taken === 1) await slow; // a slow take-over (78 s on the owner's PC): the first chat is back, the next one is not
+      return done;
+    } as typeof rebuild;
+    for (const id of ids) makeStale(b, id); // both ran with an older tool list
+    const adopting = b.adoptKeeper();
+    b.startStaleScan(40);
+    await until(() => taken === 1, 'the first chat is back', 15);
+    await pause(700); // many scans
+    const first = [...b.connections.values()][0];
+    assert(!first.closed && first.ready, 'the chat that is back stays open while the take-over goes on');
+    go();
+    assertEquals(await adopting, 2);
+    await until(() => ids.every((id) => b.served!.restartTried(id) && b.connections.get(id)?.ready && !b.connections.get(id)!.closed), 'both restarted and open', 20);
+    for (const id of ids) assertEquals(notes(b.connections.get(id)!).filter((n) => n === 'Restarted to pick up new AIB tools').length, 1, id);
+  },
+});
+
+Deno.test({
+  name: 'update: one chat whose take-over never ends does not hold back the others',
+  ...T,
+  async fn() {
+    await keeperBinary();
+    await using lab = new Lab();
+    await twoIdleChats(lab);
+    const b = lab.aib();
+    const rebuild = b.$rebuildChat;
+    let n = 0;
+    b.$rebuildChat = ((...args: Parameters<typeof rebuild>) => n++ === 0 ? new Promise<boolean>(() => {}) : rebuild.apply(b, args)) as typeof rebuild;
+    const before = ONE_TAKE_OVER.ms;
+    ONE_TAKE_OVER.ms = 1500;
+    try {
+      assertEquals(await b.adoptKeeper(), 1, 'the other chat is taken over');
+      assert(!b.takingOver());
+    } finally {
+      ONE_TAKE_OVER.ms = before;
+    }
   },
 });

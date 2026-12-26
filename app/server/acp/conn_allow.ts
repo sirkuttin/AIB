@@ -331,14 +331,33 @@ export const allowMethods = {
     return n;
   },
 
-  /** One waiting card answered by the rules (logged as swept), or false. */
-  $sweepOne(this: Connection, key: string, pending: AgentRequest, since?: number): boolean {
+  /**
+   * Cards already waiting that AIB now answers itself: after an update (an older AIB raised them) and when the chat goes to bypass.
+   * Only allows: nothing the owner may be reading is refused under him.
+   */
+  bypassSweep(this: Connection): number {
+    if (!this.allowGate || this.$replaying || this.closed) return 0;
+    let n = 0;
+    for (const [key, pending] of [...this.permissions]) {
+      try {
+        const answer = this.$parentLevelAnswer(pending.params);
+        if (answer?.allow && this.$sweepOne(key, pending, undefined, answer.own ? BYPASS_LEVEL : PARENT_LEVEL)) n++;
+      } catch (error) {
+        log.exception(error, 'Bypass: could not answer a waiting card; it stays');
+      }
+    }
+    if (n) log.info('permission sweep: chat %s answered %d waiting card(s) in bypass', this.id, n);
+    return n;
+  },
+
+  /** One waiting card answered by the rules, or by `rule` when AIB decided it already (logged as swept), or false. */
+  $sweepOne(this: Connection, key: string, pending: AgentRequest, since?: number, rule?: { id: string; label: string }): boolean {
     const gate = this.allowGate!;
     const options = get(pending.params, 'options', []);
     const allow = (Array.isArray(options) ? options : []).find((o) => isDict(o) && o.kind === 'allow_once') as Json | undefined;
     if (!allow || !isStr(allow.optionId)) return false;
     const ctx = since === undefined ? this.allowContext(pending.params) : this.allowContext(pending.params, { since });
-    const result = gate.decide(pending.params, ctx);
+    const result = rule ? { allow: true as const, ruleId: rule.id, label: rule.label, flagged: false } : gate.decide(pending.params, ctx);
     if (!result.allow) return false;
     const seenKey = JSON.stringify(pending.rpcId);
     gate.log.record(this.id, {

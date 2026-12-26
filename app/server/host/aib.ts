@@ -1106,6 +1106,9 @@ export class Aib {
    */
   async restartIfStale(c: Connection, moment: 'scan' | 'before-send' = 'scan'): Promise<boolean> {
     if (!this.served || this.$closed || this.#restarting.has(c.id)) return false;
+    // Never while chats are still being taken over after an update: reopening waits for the take-over, so a chat closed now stays down
+    // for all of it, and one closed under its own take-over blocked both for good (owner 2026-12-25: three chats, a D2 lead among them).
+    if (this.takingOver() || !c.openDone.isSet()) return false;
     const why = this.staleWhy(c);
     // a changed tool server list is tried once per list (a new change tries again); the other reasons once per app version
     const serversOnly = why.length > 0 && why.every((w) => w === 'servers');
@@ -1137,7 +1140,7 @@ export class Aib {
     const { provider, sessionId, cwd } = c;
     if (!sessionId) return false;
     const saved = c.queue.toSaved();
-    log.info('chat %s is stale (%s): restarting it (%s)', c.id, why.join(', '), moment);
+    announce('studio', 'chat %s (%s) is stale (%s): restarting it (%s)', c.id, sessionId, why.join(', '), moment);
     const serversOnly = why.every((w) => w === 'servers');
     // what the restart will say: the tool server change in words ("rea off"), from what the chat was launched with to the list now
     let serversNote = '';
@@ -1162,6 +1165,7 @@ export class Aib {
       next.recordedEvent('studio_note', { message: note, sessionId: next.sessionId });
       if (serversOnly) this.served!.serversRestartNoted(next.id, serversHash, true);
       else this.served!.restartNoted(next.id, true);
+      announce('studio', 'chat %s restarted and is open again', next.id);
       return true;
     } catch (error) {
       const message = errorText(error);

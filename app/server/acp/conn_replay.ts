@@ -535,6 +535,7 @@ export const replayMethods = {
       const answered = this.$answerDeferred(message);
       if (answered instanceof Promise) answered.catch((error) => log.exception(error, 'Client capability request failed'));
     }
+    this.bypassSweep(); // a card an older AIB left waiting in a bypass chat
     this.rebuildTimes.settled = performance.now();
     this.$settleRebuild?.[0]();
     this.$settleRebuild = null;

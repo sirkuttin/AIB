@@ -609,3 +609,40 @@ Deno.test({
     assertEquals(prompts(lab.received()).length, 2);
   },
 });
+
+/** Owner bug 2026-12-25: the D2 head chat's card, raised by an older AIB in bypass, must not outlive the update that fixes it. */
+Deno.test({
+  name: 'update: a card an older AIB left waiting in a bypass chat is answered by the new AIB, once; a question to the owner stays',
+  ...T,
+  async fn() {
+    await keeperBinary();
+    await using lab = new Lab();
+    const modes = (x: Aib) => {
+      x.connectionFactory = (_command, cwd, provider, options) =>
+        new Connection(fake('--cancel-aware', '--claude-modes'), cwd, provider, { ...options, env: { FAKE_ACP_LOG: lab.agentLog } });
+      return x;
+    };
+    const a = modes(lab.aib());
+    const c = await a.connect('claude', lab.work);
+    await c.setMode('bypassPermissions');
+    // deno-lint-ignore no-explicit-any
+    (c as any).$parentLevelAnswer = () => null; // the older AIB: the chat's own calls always asked
+    const out = lab.dir + SEP + 'asks.json';
+    assertEquals((await a.liveCall('prompt', { id: c.id, text: `main-asks:claude:${out}`, clientMessageId: 'm1' }))[0], 200);
+    const titles = (x: Connection) => [...x.permissions.values()].map((p) => String((p.params as Record<string, Json>).toolCall.title)).sort();
+    await until(() => titles(c).includes('zsh loop') && titles(c).includes('AskUserQuestion'), 'the old cards', 10);
+    await pause(300);
+    lab.crash(a);
+
+    const b = modes(lab.aib());
+    assertEquals(await b.adoptKeeper(), 1);
+    const r = b.connections.get(c.id)!;
+    await until(() => titles(r).length === 2, 'the old cards answered', 10);
+    assertEquals(titles(r), ['AskUserQuestion', 'wipe'], 'only what the owner decides still waits');
+    for (const [key] of [...r.permissions]) r.permission(key, 'reject_once');
+    await until(() => !r.busy, 'the turn goes on to its end', 10);
+    assertEquals(JSON.parse(Deno.readTextFileSync(out))['zsh loop'], 'allow_once');
+    const ids = lab.received().filter((m) => String(m.id).startsWith('subq-main-') && !m.method).map((m) => m.id);
+    assertEquals(ids.length, new Set(ids).size, 'each answered once');
+  },
+});

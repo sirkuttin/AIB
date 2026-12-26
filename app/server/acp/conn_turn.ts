@@ -616,6 +616,7 @@ export const turnMethods = {
     });
     this.$modes().currentModeId = modeId;
     this.onSettingsChanged?.(this);
+    this.bypassSweep();
   },
 
   /**
