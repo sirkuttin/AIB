@@ -935,7 +935,48 @@ export function parentLevelDecision(
     return req.paths.every((p) => inside(p, true)) ? { allow: true } : { allow: false, reason: 'an edit outside its own worktree' };
   }
   if (req.kind === 'shell') {
+    if (wipesEverything(commandText(params))) return { allow: false, reason: 'a delete that could wipe a disk or a home folder' };
     return inside(req.cwd, false) ? { allow: true } : { allow: false, reason: 'a command outside its own worktree' };
   }
   return { allow: true }; // reads, fetches, MCP calls, and a request AIB cannot read: the parent would not have been asked either
+}
+
+/** The built-in rule that answers a chat's own call while the chat is in bypass (owner 2026-12-25). */
+export const BYPASS_LEVEL = { id: 'builtin:bypass', label: 'Bypass permissions' } as const;
+
+/**
+ * A delete that could wipe a disk, a home folder or everything: rm / rmdir / Remove-Item whose target is `/`, `~`, $HOME or a drive's
+ * root, also when it only becomes that because a variable the command never sets is empty (`rm -rf $X/`).
+ */
+export function wipesEverything(command: string): boolean {
+  const set = (name: string) => new RegExp(`(^|[\\s;&|({])(\\$env:|\\$)?${name}\\s*=|\\b(for|foreach|read)\\b[^;\\n]*\\b${name}\\b`, 'i').test(command);
+  for (const m of command.matchAll(/(?:^|[\s;&|({`])(?:sudo\s+)?(?:\S*\/)?(?:rm|rmdir|rd|del|remove-item|ri)\s+([^;&|\n)]*)/gi)) {
+    for (const raw of m[1].split(/\s+/)) {
+      const target = raw.replace(/["']/g, '')
+        .replace(/^\$(\{HOME\}|HOME\b|env:USERPROFILE\b)/i, '~')
+        .replace(/\$\{(\w+)\}|\$(?:env:)?(\w+)/g, (all, a, b) => (set(a ?? b) ? all : ''));
+      if (!target && raw && raw.includes('/')) return true;
+      if (/^(\/+|~|\/(home|root|mnt|mnt\/[a-z]|Users)|[a-z]:)([\\/]*(\*|\.\*)?)$/i.test(target)) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * A chat's OWN call while the chat is in bypass: it runs, nobody is asked. An agent can ask even there (Claude Code does for shell it
+ * cannot parse, e.g. a zsh `${(f)x}`), and a card nobody sees stops the chat for hours (owner 2026-12-25: 8 hours lost on a `git show`).
+ * `null`: it still asks: a question to the owner, a plan, a mode switch, and a delete that could wipe everything.
+ */
+export function bypassDecision(params: unknown, ctx: MatchContext): { allow: true } | null {
+  const req = readRequest(params, ctx);
+  if (req.kind === 'special') return req.what === 'Skill' ? { allow: true } : null;
+  if (req.kind !== 'shell') return { allow: true };
+  return wipesEverything(commandText(params)) ? null : { allow: true };
+}
+
+/** The command of a shell request as one line of text. */
+function commandText(params: unknown): string {
+  const call = (params as { toolCall?: { rawInput?: { command?: unknown }; title?: unknown } })?.toolCall;
+  const command = call?.rawInput?.command ?? call?.title;
+  return Array.isArray(command) ? command.join(' ') : String(command ?? '');
 }

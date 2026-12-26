@@ -2,7 +2,7 @@
  * Connection methods: permission requests (allow rules, Linux facts, cards) and elicitations.
  * Moved out of connection.ts (no change).
  */
-import { type MatchContext, PARENT_LEVEL, parentLevelDecision, readRequest } from '../allow/matcher.ts';
+import { type MatchContext, BYPASS_LEVEL, bypassDecision, PARENT_LEVEL, parentLevelDecision, readRequest } from '../allow/matcher.ts';
 import { PARENT_LEVELS } from '../swarm/levels.ts';
 import { baseAgent } from '../agents/claude_family.ts';
 import { isAutoApproved } from '../allow/own_tools.ts';
@@ -79,15 +79,16 @@ export const allowMethods = {
     }
     const inherited = this.$parentLevelAnswer(params);
     if (inherited) {
+      const rule = inherited.allow && inherited.own ? BYPASS_LEVEL : PARENT_LEVEL;
       const no = (Array.isArray(options) ? options : []).find((o) => isDict(o) && o.kind === 'reject_once') as Json | undefined;
       const optionId = inherited.allow ? allow.optionId : no && isStr(no.optionId) ? no.optionId : null;
-      this.$logPermission('auto', params, inherited.allow ? 'allow' : 'deny', inherited.allow ? PARENT_LEVEL.label : inherited.reason);
-      gate.log.record(this.id, { key: once, optionId: optionId ?? '', ruleId: PARENT_LEVEL.id, label: PARENT_LEVEL.label, flagged: false, time: Date.now() });
+      this.$logPermission('auto', params, inherited.allow ? 'allow' : 'deny', inherited.allow ? rule.label : inherited.reason);
+      gate.log.record(this.id, { key: once, optionId: optionId ?? '', ruleId: rule.id, label: rule.label, flagged: false, time: Date.now() });
       this.recordedEvent('permission_auto', {
         sessionId: get(params, 'sessionId'),
         params: { sessionId: get(params, 'sessionId'), toolCall: get(params, 'toolCall') },
-        ruleId: PARENT_LEVEL.id,
-        label: inherited.allow ? PARENT_LEVEL.label : `AIB refused: ${inherited.reason}`,
+        ruleId: rule.id,
+        label: inherited.allow ? rule.label : `AIB refused: ${inherited.reason}`,
         flagged: false,
       });
       this.$answerPermission(message.id, optionId ? { outcome: 'selected', optionId } : { outcome: 'cancelled' }, params);
@@ -127,7 +128,7 @@ export const allowMethods = {
    * in its worktree, default (1) asks exactly what the parent would, plan (0) refuses its edits. The request comes from a subagent's own
    * session (default mode there). Null: not a subagent's request, an unknown mode, or the normal rules decide.
    */
-  $parentLevelAnswer(this: Connection, params: Json): { allow: true } | { allow: false; reason: string } | null {
+  $parentLevelAnswer(this: Connection, params: Json): { allow: true; own?: boolean } | { allow: false; reason: string } | null {
     const mode = get(this.$modes(), 'currentModeId');
     const table = PARENT_LEVELS[baseAgent(this.provider)];
     const level = isStr(mode) && table ? table.findIndex((ids) => ids.includes(mode)) : -1;
@@ -140,7 +141,16 @@ export const allowMethods = {
     // a helper works for its head exactly like a subagent (owner 2026-12-14): its OWN session is decided at the head's level too
     // (the helper's mode follows the head's live mode, swarm/levels.ts), not by the owner-facing rules
     const helper = this.swarm?.role === 'helper';
-    if (!subagent && !helper) return null;
+    if (!subagent && !helper) { // the chat's own call: in bypass it is never a card nobody may see for hours
+      if (level !== 3) return null;
+      try {
+        const own = bypassDecision(params, this.allowContext(params));
+        return own && { ...own, own: true };
+      } catch (error) {
+        log.exception(error, 'Bypass: could not read a request; it asks');
+        return null;
+      }
+    }
     try {
       const ctx = this.allowContext(params);
       // the folders a subagent works in: the chat's own, the one recorded for this call, and every worktree AIB made for its subagents

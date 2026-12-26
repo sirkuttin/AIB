@@ -9,6 +9,7 @@ import { pause, until } from './_connection.ts';
 import { pathOf } from '../../app/server/state/paths.ts';
 import { Box } from './_helper_box.ts';
 import { Connection } from '../../app/server/acp/connection.ts';
+import { wipesEverything } from '../../app/server/allow/matcher.ts';
 import * as logging from '../../app/server/core/log.ts';
 
 const T = { sanitizeResources: false, sanitizeOps: false };
@@ -63,6 +64,8 @@ for (const shape of ['claude', 'codex'] as const) {
       assertEquals(r.got['cd outside'], 'reject_once', 'a command outside its worktree is refused');
       if (shape === 'claude') {
         assertEquals(r.got['Skill'], 'allow_once', 'a Skill call is allowed');
+        assertEquals(r.got['zsh loop'], 'allow_once', 'a command the agent cannot parse is allowed');
+        assertEquals(r.got['wipe'], 'reject_once', 'a delete that could wipe everything is refused');
         assertEquals(r.got['AskUserQuestion'], 'reject_once', 'the helper question is a card in its chat (the test answered it)');
       }
     },
@@ -100,4 +103,38 @@ Deno.test({
     assertEquals(out['Skill'], 'allow_once');
     assertEquals(out['AskUserQuestion'], 'reject_once', 'a bypass subagent question is refused by AIB, never a card');
   },
+});
+
+/** Owner bug 2026-12-25: the D2 head chat, itself in bypass, sat 8 hours on a card for a read-only `git show` loop. */
+Deno.test({
+  ...T,
+  name: 'main chat own request: in bypass nothing waits on the owner but a question and a delete that could wipe everything',
+  async fn() {
+    await using box = new Box();
+    const main = await box.main('bypassPermissions');
+    const log = capture();
+    const r = await ownCalls(box, main, 'claude').finally(log.stop);
+    assertEquals(r.asked.sort(), ['AskUserQuestion', 'wipe'], 'only these reach the owner');
+    for (const ran of ['zsh loop', 'rm -f $S/*', 'cd outside', 'Skill']) assertEquals(r.got[ran], 'allow_once', ran);
+    assertEquals(r.got['worktree remove'], 'reject_once', 'a hard block still denies');
+    assert(log.lines.some((l) => l.includes('permission auto') && l.includes('Bypass permissions')), 'an INFO line says why');
+  },
+});
+
+Deno.test({
+  ...T,
+  name: 'main chat own request: at the ask level it still asks',
+  async fn() {
+    await using box = new Box();
+    const main = await box.main('default');
+    const r = await ownCalls(box, main, 'claude');
+    assert(r.asked.includes('zsh loop') && r.asked.includes('cd outside'), JSON.stringify(r.asked));
+  },
+});
+
+Deno.test('wipesEverything: a disk, a home folder or an unset variable; never an ordinary delete', () => {
+  for (const c of ['rm -rf /', 'rm -rf /*', 'rm -rf ~', 'rm -rf ~/', 'sudo rm -rf "$HOME"', 'rm -rf $X/', 'rm -rf "${X}"/*', 'cd a && rm -rf $X/*', 'rm -rf /mnt/c', 'rm -rf C:/', 'Remove-Item -Recurse C:\\', 'Remove-Item -Recurse $env:USERPROFILE'])
+    assert(wipesEverything(c), c);
+  for (const c of ['S=out; rm -f $S/*', 'rm -rf build', 'rm -rf ./dist/*', 'rm -rf /tmp/x', 'rm -rf ~/x/build', 'for d in a b; do rm -rf $d/; done', 'W=/tmp/a; rm -rf $W/save', 'git rm x', 'echo done; ls /', 'Remove-Item -Recurse C:\\tmp\\x', 'git show a | head'])
+    assert(!wipesEverything(c), c);
 });

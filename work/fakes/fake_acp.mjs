@@ -1290,6 +1290,9 @@ print("hello")
         if (shape === 'claude') {
           mk(3, 'Skill', 'other', 'Skill', { skill: 'x' }, {});
           mk(4, 'AskUserQuestion', 'other', 'AskUserQuestion', { questions: [] }, {});
+          // the D2 head chat's read-only command of 2026-12-25: Claude Code cannot parse zsh's ${(f)f} and asks, in bypass too
+          mk(5, 'zsh loop', 'execute', 'Bash', ...sh('f=$(git diff --name-only); for x in ${(f)f}; do git show HEAD:$x | cut -c1-900; done | head -230'));
+          mk(6, 'wipe', 'execute', 'Bash', ...sh('rm -rf $NOT_SET/*'));
         }
         subAsks = { key, outFile, want: calls.length, got: {}, labels: Object.fromEntries(calls.map((c) => [c.id, c.label])) };
         for (const c of calls) {
